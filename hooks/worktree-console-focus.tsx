@@ -157,7 +157,8 @@ let top = 0
 let follow = true
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
-let taskWindow: { heights: number[]; avail: number } | null = null
+// `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
+let taskWindow: { heights: number[]; avail: number; span?: [number, number] } | null = null
 let ring: string[] = []
 let held: string | null = null
 let known: Set<string> | null = null
@@ -366,7 +367,10 @@ function todoLayout() {
   live.forEach(selectable)
   if (terminal) keys.push('todo:completed')
   if (terminal && todoCompletedOpen) done.forEach(selectable)
-  if (focus.taskBoard?.timeline?.length) keys.push('task-timeline')
+  const timeline = focus.taskBoard?.timeline ?? []
+  if (timeline.length) keys.push('task-timeline')
+  // Expanded events are rows ↑↓ can land on, so the last one is reachable without the wheel.
+  if (timelineOpen) for (const event of timeline.slice(-TIMELINE_MAX)) keys.push(`event:${event.id}`)
   return { todos, live, done, completed, terminal, keys }
 }
 
@@ -684,7 +688,14 @@ export const register: Register = on => {
         : e.element
       if (!target) return { deny: true }
       const res = await next({ ...e, element: target })
-      if (!res.deny) held = target
+      if (!res.deny) {
+        held = target
+        // The task window brings the focused action into view, however far below the card it sits.
+        if (tab === 'task') {
+          follow = true
+          $.ui.invalidate('ui.render')
+        }
+      }
       return res
     }
     if (tab === 'todo') {
@@ -718,6 +729,16 @@ export const register: Register = on => {
     const dir =
       e.origin.kind !== 'person' || to < 0 ? 0 : from === null ? (to === 0 ? 1 : to === n - 1 ? -1 : 0) : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
     const i = rows.findIndex(r => r.key === chosen)
+    // A selected card taller than the window is read row by row before ↑↓ leave it.
+    const span = tab === 'task' && dir !== 0 && taskWindow?.span && !(focus.commander && !m) && !held?.startsWith('commander:') ? taskWindow.span : null
+    if (span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])) {
+      top += dir
+      $.ui.invalidate('ui.render')
+      const stay = `name:${chosen}`
+      const res = await next({ ...e, element: stay })
+      if (!res.deny) held = stay
+      return res
+    }
     const target = dir !== 0 && i >= 0 && !(focus.commander && !m) && !held?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
     if (!target) {
       const res = await next(e)
@@ -790,6 +811,21 @@ export const register: Register = on => {
     const rows = rowsOf(tab)
     const chosen = chosenOf(rows)
     const denseHeight = Math.min(8, Math.max(4, Math.floor(e.props.scroll.bodyRows / 3)))
+    if (focus.taskBoard && !taskCards().some(card => card.key === taskSel)) taskSel = taskCards()[0]?.key ?? null
+    // v 操作 is offered only while the selection has something to act on: a session to show or unarchive, or dense
+    // detail pages to turn. When a poll or a new selection takes the last one away, the mode ends by itself.
+    const taskChoice = tab === 'task' ? taskCards().find(card => card.key === taskSel) : undefined
+    const actionable = tab === 'todo' ? false
+      : tab !== 'task' ? !!byKey(chosen)
+      : !!taskChoice && (!!byKey(taskChoice.key) || dense && detailRows(null, taskChoice).flatMap(value => wrapCells(value, Math.max(1, cols - 2))).length > Math.max(1, denseHeight - 3))
+    if (detailNavigation && !actionable) {
+      detailNavigation = false
+      const back = tab === 'task' ? taskSel : chosen
+      if (back) {
+        held = `name:${back}`
+        void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: `name:${back}` })).catch(() => {})
+      }
+    }
     const meanings = new Map<string, string>()
     const remember = (glyph: string, meaning: string) => {
       // Explain only present animation families, without animating the legend itself.
@@ -855,7 +891,7 @@ export const register: Register = on => {
     ring = [...TABS.map(x => `tab:${x.id}`), ...rows.flatMap((r, i) => [
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
-    ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', 'detail-mode']
+    ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
     const tabs = (
       <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1}>
         {TABS.map(x => (
@@ -918,8 +954,7 @@ export const register: Register = on => {
     const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>
       <Button key="density" hotkey="d" label={dense ? '一般' : '密集'} plain onPress={() => toggle('dense')} />
       <Button key="legend" hotkey="l" label="圖例" plain onPress={() => toggle('legend')} />
-      {/* 待辦 rows have no detail actions, so its mode would only trap the ring. */}
-      {tab !== 'todo' && <Button key="detail-mode" hotkey="v" label={detailNavigation ? '回清單' : '操作'} plain onPress={async () => {
+      {actionable && <Button key="detail-mode" hotkey="v" label={detailNavigation ? '回清單' : '操作'} plain onPress={async () => {
         detailNavigation = !detailNavigation
         $.ui.invalidate('ui.render')
         const key = tab === 'task' ? taskSel : chosen
@@ -1050,7 +1085,7 @@ export const register: Register = on => {
       // `seen` names its glyphs in the legend and claims animation only while it is in view.
       type Block = { rows: number; draw: () => unknown; select?: string; buttons?: { key: string; press: () => void }[]; seen?: () => void }
       const blocks: Block[] = []
-      const shell = (chosenKey: string | null) => {
+      const shell = (chosenKey: string | null, span?: [number, number]) => {
         const heights = blocks.map(block => block.rows)
         let from = 0
         let to = blocks.length
@@ -1071,7 +1106,7 @@ export const register: Register = on => {
           visibleTasks = []
           for (const block of blocks.slice(from, to)) block.seen?.()
           windowRows = Math.min(avail, rowsBetween(heights, from, to - 1))
-          taskWindow = { heights, avail }
+          taskWindow = { heights, avail, span }
           const legendRows = legendOpen ? 1 + meanings.size + (focus.commander ? 3 : 0) : 0
           if (legendRows <= reserved) break
         }
@@ -1252,7 +1287,14 @@ export const register: Register = on => {
             {quiet('arrow', ` ${timelineOpen ? '▾' : '▸'}`)}
           </Box>, [], { key: 'task-timeline', press: pressTimeline })
           if (timelineOpen) {
-            for (const event of timeline.slice(-TIMELINE_MAX)) add(text(`task-event:${event.id}`, `${event.occurredAt} r${event.revision} ${event.command ?? '更新'}${event.result?.id ? `（${event.result.id}）` : ''}`, BOARD_THEME.text3))
+            for (const event of timeline.slice(-TIMELINE_MAX)) {
+              const key = `event:${event.id}`
+              const pick = { key, press: select(key, () => {}) }
+              add(<Box key={`task-event:${event.id}`} flexDirection="row" height={1} width={cols} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+                <Button key={key} label="" plain autoFocus={todoSel === key ? true : undefined} onPress={pick.press} />
+                <Text color={BOARD_THEME.text3} wrap="truncate-end">{cut(`${event.occurredAt} r${event.revision} ${event.command ?? '更新'}${event.result?.id ? `（${event.result.id}）` : ''}`, cols)}</Text>
+              </Box>, [], pick)
+            }
             if (timeline.length > TIMELINE_MAX) add(text('task-timeline-older', `較早 ${timeline.length - TIMELINE_MAX} 筆未顯示`, BOARD_THEME.text3))
           }
         }
@@ -1270,6 +1312,7 @@ export const register: Register = on => {
       const sourceProblems = model.problems.length - 2 * (model.runAlerts?.length ?? 0)
       const problemState = (i: number): TaskState => i >= sourceProblems && model.runAlerts?.[Math.floor((i - sourceProblems) / 2)]?.status === 'unknown' ? 'unknown' : 'anomaly'
       const put = (rows: number, draw: () => unknown, extra: Omit<Block, 'rows' | 'draw'> = {}) => blocks.push({ rows, draw, ...extra })
+      let selectedSpan: [number, number] | undefined
       put(1, () => <Box key="task-header" flexDirection="row" height={1} width={cols} flexShrink={0}>
         <Text color={BOARD_THEME.text1}>{title + ' '.repeat(Math.max(1, cols - width(title) - width(clockLabel + clock)))}</Text>
         {!!clockLabel && quiet('clock-label', clockLabel)}
@@ -1375,7 +1418,6 @@ export const register: Register = on => {
               {quiet('unit', ' 項')}
             </Box>}
             {!!detail && text(`task-detail:${section.key}:${i}`, `   ${detail}`, own === 'anomaly' ? BOARD_THEME.error : own === 'permission' || own === 'blocked' ? BOARD_THEME.blocked : BOARD_THEME.text2)}
-            {!dense && chosen && details(byKey(card.key), card)}
           </Box>
         )
       }
@@ -1384,8 +1426,8 @@ export const register: Register = on => {
         if (section.key === 'done' && !doneOpen) continue
         section.cards.forEach((card, i) => {
           const session = byKey(card.key)
-          const expanded = !dense && taskSel === card.key ? detailRows(session, card).reduce((n, value) => n + lineCount(value, Math.max(1, cols - 2)), 0) + (session ? session.archived ? 2 : 1 : 0) : 0
-          put(1 + (progressBelow(card) ? 1 : 0) + (detailLine(card) ? 1 : 0) + expanded, () => taskCard(section, card, i), {
+          const first = blocks.length
+          put(1 + (progressBelow(card) ? 1 : 0) + (detailLine(card) ? 1 : 0), () => taskCard(section, card, i), {
             select: card.key,
             buttons: [{ key: `name:${card.key}`, press: pickTaskCard(card.key) }],
             seen: () => {
@@ -1399,6 +1441,20 @@ export const register: Register = on => {
               if (event) remember(event.glyph, events.get(card.key)?.kind === 'arrival' ? '新到' : '剛完成')
             },
           })
+          if (dense || taskSel !== card.key) return
+          // The expanded details are one block per row, so a card taller than the window still scrolls into view row by row.
+          const detailRow = (key: string, content: JSX.Element) => <Box key={key} flexDirection="row" height={1} width={cols} paddingLeft={2} backgroundColor={BOARD_THEME.SEL} flexShrink={0}>{content}</Box>
+          detailRows(session, card).flatMap(value => wrapCells(value, Math.max(1, cols - 2))).forEach((value, n) =>
+            put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={BOARD_THEME.text1} wrap="truncate-end">{value}</Text>)))
+          if (session) {
+            const show = { key: `show:${session.key}`, press: () => void printCard($, session) }
+            put(1, () => detailRow(`detail:${card.key}:show`, <Button key={show.key} label="查看問題" plain onPress={show.press} />), { select: show.key, buttons: [show] })
+          }
+          if (session?.archived) {
+            const unarchive = { key: `unarchive:${session.key}`, press: () => void unarchiveCard($, session) }
+            put(1, () => detailRow(`detail:${card.key}:unarchive`, <Button key={unarchive.key} label="取消封存" plain onPress={unarchive.press} />), { select: unarchive.key, buttons: [unarchive] })
+          }
+          selectedSpan = [first, blocks.length - 1]
         })
       }
       ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...model.sections.flatMap(section => [
@@ -1406,8 +1462,8 @@ export const register: Register = on => {
         ...(section.key === 'done' && !doneOpen ? [] : section.cards.flatMap(card => [
           `name:${card.key}`, ...(!dense && card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)?.archived ? [`unarchive:${card.key}`] : [])] : []),
         ])),
-      ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', 'detail-mode']
-      return shell(taskSel)
+      ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+      return shell(detailNavigation && /^(show|unarchive):/.test(held ?? '') ? held : taskSel, selectedSpan)
     }
     const inner = Math.max(1, cols - 3)
     const card = (r: Session, i: number) => {
