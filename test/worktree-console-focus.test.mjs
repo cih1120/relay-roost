@@ -102,6 +102,7 @@ for (const name of [
   "密集詳情與有 session 的卡也不列預設下一步、空 worktree／session 與無理由停泊",
   "讀圖例時按 d 回到清單，↓ 換到下一項",
   "讀圖例時 poll 拿掉選取列，工作線與待辦都結束閱讀並從新選取列以 ↓ 換列",
+  "待辦讀圖例時背景工作線選取消失，不打斷閱讀；工作線讀圖例時背景待辦選取消失亦同",
 ]) {
   test(`focus pane mod test passes: ${name}`, () => {
     assert.ok(out.includes(`(pass) ${name}`), out);

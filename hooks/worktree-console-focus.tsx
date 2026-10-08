@@ -888,10 +888,11 @@ export const register: Register = on => {
       held = next
       if (next) void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: next })).catch(() => {})
     }
+    // On 待辦 the 工作線 selection only changes in the background; the open tab's reading and focus stay put.
     if (focus.taskBoard && !taskCards().some(card => card.key === taskSel)) {
       const gone = taskSel
       taskSel = taskCards()[0]?.key ?? null
-      replaceSelection(gone && `name:${gone}`, taskSel && `name:${taskSel}`)
+      if (tab === 'task') replaceSelection(gone && `name:${gone}`, taskSel && `name:${taskSel}`)
     }
     // v 操作 is offered only while the selection has something to act on: a session to show or unarchive, or dense
     // detail pages to turn. When a poll or a new selection takes the last one away, the mode ends by itself.

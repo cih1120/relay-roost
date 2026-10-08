@@ -2958,3 +2958,44 @@ test('讀圖例時 poll 拿掉選取列，工作線與待辦都結束閱讀並�
   expect(await shownInWindow(ui, 'task-row:busy:0')).toBe(true)
   await ui.unmount()
 })
+
+test('待辦讀圖例時背景工作線選取消失，不打斷閱讀；工作線讀圖例時背景待辦選取消失亦同', async ($, on) => {
+  const lines = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [] }
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...lines, todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
+  const clock = await start($, on, w)
+  await openPane($)
+  // Short enough that both tabs carry the legend in their content.
+  const ui = await $.ui.mount({ ...taskPane(46, 13, 'inline'), surface: 'terminal' })
+  const legendShown = async () => (await ui.findAll({ type: 'Box' })).some(box => /^(legend:|commander-help:).*:row$/.test(box.key ?? ''))
+  // The 工作線 selection is 卡住; reading starts on 待辦, then a poll removes that card.
+  await hotkey(ui, 't')
+  await personFocus($, 'name:line:waiting')
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('name:line:blocked')
+  await hotkey(ui, 'g')
+  await personFocus($, 'todo:fork panel v2')
+  await ringMove($, ui, w)
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, sections: lines.sections.filter(section => section.key !== 'blocked') } }
+  await clock.advance(5000)
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('todo:task-state M1')
+  expect(await legendShown()).toBe(true)
+  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
+  await hotkey(ui, 'l')
+  // The 待辦 selection is task-state M1; reading starts on 工作線, then a poll removes that group.
+  await hotkey(ui, 't')
+  await personFocus($, 'name:line:waiting')
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, todos: reviewTodos().filter(group => group.id !== 'task-state M1') } }
+  await clock.advance(5000)
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('name:line:waiting')
+  expect(await legendShown()).toBe(true)
+  await ui.unmount()
+})
