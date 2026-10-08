@@ -729,8 +729,12 @@ export const register: Register = on => {
     const dir =
       e.origin.kind !== 'person' || to < 0 ? 0 : from === null ? (to === 0 ? 1 : to === n - 1 ? -1 : 0) : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
     const i = rows.findIndex(r => r.key === chosen)
+    // On the 工作線 list the selected card's 查看／取消封存 stops belong to the card, not to the controls below it:
+    // ↑↓ pass over them, and only past the last card do they go on to the commander buttons.
+    const cardAction = tab === 'task' && /^(show|unarchive):/.test(e.element ?? '')
+    const inList = !!m || cardAction
     // A selected card taller than the window is read row by row before ↑↓ leave it.
-    const span = tab === 'task' && dir !== 0 && taskWindow?.span && !(focus.commander && !m) && !held?.startsWith('commander:') ? taskWindow.span : null
+    const span = tab === 'task' && dir !== 0 && taskWindow?.span && !(focus.commander && !inList) && !held?.startsWith('commander:') ? taskWindow.span : null
     if (span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])) {
       top += dir
       $.ui.invalidate('ui.render')
@@ -739,7 +743,13 @@ export const register: Register = on => {
       if (!res.deny) held = stay
       return res
     }
-    const target = dir !== 0 && i >= 0 && !(focus.commander && !m) && !held?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
+    if (cardAction && focus.commander && dir === 1 && i === rows.length - 1) {
+      const onward = ring.slice(to).find(item => !/^(show|unarchive):/.test(item))
+      const res = await next({ ...e, element: onward })
+      if (!res.deny) held = onward ?? null
+      return res
+    }
+    const target = dir !== 0 && i >= 0 && !(focus.commander && !inList) && !held?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
     if (!target) {
       const res = await next(e)
       if (!res.deny) held = to < 0 ? null : e.element ?? null
@@ -1366,8 +1376,9 @@ export const register: Register = on => {
       // Rows mirror the 待辦 group rows: 「n/m 項」 and the time sit right-aligned in fixed columns from 60 cells; narrower,
       // the time stays right and 「n/m 項」 moves to its own line. Dense rows stay one line.
       const progressBelow = (card: TaskCard) => !dense && cols < 60 && !!card.progress
-      // A selected card whose detail carried the default lists it once, in its expanded block.
-      const detailLine = (card: TaskCard) => dense || taskSel === card.key && shownDetail(card) !== card.detail ? '' : shownDetail(card)
+      // The selected card lists its detail in full in the expanded rows, so the cut summary line would repeat it.
+      const detailLine = (card: TaskCard) => dense || taskSel === card.key ? '' : shownDetail(card)
+      const detailTone = (own: TaskState) => own === 'anomaly' ? BOARD_THEME.error : own === 'permission' || own === 'blocked' ? BOARD_THEME.blocked : BOARD_THEME.text2
       const taskCard = (section: TaskBoard['sections'][number], card: TaskCard, i: number) => {
         const own = card.state ?? section.key
         const icon = cardIcon(card, section.key)
@@ -1417,7 +1428,7 @@ export const register: Register = on => {
               {count('progress', progress)}
               {quiet('unit', ' 項')}
             </Box>}
-            {!!detail && text(`task-detail:${section.key}:${i}`, `   ${detail}`, own === 'anomaly' ? BOARD_THEME.error : own === 'permission' || own === 'blocked' ? BOARD_THEME.blocked : BOARD_THEME.text2)}
+            {!!detail && text(`task-detail:${section.key}:${i}`, `   ${detail}`, detailTone(own))}
           </Box>
         )
       }
@@ -1444,8 +1455,10 @@ export const register: Register = on => {
           if (dense || taskSel !== card.key) return
           // The expanded details are one block per row, so a card taller than the window still scrolls into view row by row.
           const detailRow = (key: string, content: JSX.Element) => <Box key={key} flexDirection="row" height={1} width={cols} paddingLeft={2} backgroundColor={BOARD_THEME.SEL} flexShrink={0}>{content}</Box>
-          detailRows(session, card).flatMap(value => wrapCells(value, Math.max(1, cols - 2))).forEach((value, n) =>
-            put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={BOARD_THEME.text1} wrap="truncate-end">{value}</Text>)))
+          // The rows carrying the card's own detail keep its warning colour (授權、卡住、異常), now that no summary line shows it.
+          const ownTone = detailTone(card.state ?? section.key)
+          detailRows(session, card).flatMap(value => wrapCells(value, Math.max(1, cols - 2)).map(line => ({ line, color: value === card.detail && ownTone !== BOARD_THEME.text2 ? ownTone : BOARD_THEME.text1 }))).forEach(({ line, color }, n) =>
+            put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={color} wrap="truncate-end">{line}</Text>)))
           if (session) {
             const show = { key: `show:${session.key}`, press: () => void printCard($, session) }
             put(1, () => detailRow(`detail:${card.key}:show`, <Button key={show.key} label="查看問題" plain onPress={show.press} />), { select: show.key, buttons: [show] })

@@ -1986,7 +1986,9 @@ test('permission 工作線是首要時只有圖標變暗，換到待回答從實
   // The section header says 等待授權 too; the label that must keep its colour is the row's third text, after mark and glyph.
   expect((await ui.find({ key: 'task-row:permission:0' }))!.text).toMatch(/授權.* 等待授權$/)
   expect((await ui.find({ key: 'task-row:permission:0' }))!.children.filter(node => node.type === 'Text')[2]!.props.color).toBe(BOARD_THEME.blocked)
-  expect((await ui.find({ key: 'task-detail:permission:0' }))!.children[0]!.props.color).toBe(BOARD_THEME.blocked)
+  // The card is selected, so its reason shows once, in the expanded rows, still in the warning colour.
+  expect(await ui.find({ key: 'task-detail:permission:0' })).toBeUndefined()
+  expect((await ui.find({ key: 'detail:line:permission:0' }))!.children[0]!.props.color).toBe(BOARD_THEME.blocked)
   expect((await ui.find({ key: 'task-row:waiting:0' }))!.text).toContain('◊ ')
   w.focus.current = 'line:waiting'
   await clock.advance(3800)
@@ -2707,5 +2709,50 @@ test('時間線展開 20 筆時 ↑↓ 走到最後一筆並以選取底色標�
     expect(w.focused.at(-1)).toBe('event:e20')
     await ui.press({ key: 'task-timeline' })
     await ui.unmount()
+  }
+})
+
+test('總指揮模式下超高 session 卡在中間、最後與封存雙操作時，↓ 先讀完卡再換卡或到總指揮按鈕', async ($, on) => {
+  const question = '這張卡的問題很長需要好幾列才讀得完，'.repeat(12)
+  const cases = [
+    { name: '中間', archived: false, last: false },
+    { name: '最後', archived: false, last: true },
+    { name: '封存', archived: true, last: true },
+  ]
+  const focusFor = ({ name, archived, last }: typeof cases[number]) => {
+    const long = card(`長卡${name}`, { question, archived })
+    const tall = { key: long.key, name: long.tag, line: null, detail: '', star: 0, at: null }
+    const other = { key: `line:${name}`, name: '另一張', line: null, detail: '', star: 0, at: null }
+    const model = { ...taskBoard(), key: `/task/${name}`, pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
+      { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: last ? [other, tall] : [tall, other] },
+    ] }
+    return { long, other, focus: focusOf(long.tag, [], { sessions: [long], taskBoard: model, commander: commander(), panelPreferences: { dense: false, legendOpen: false, used: true } }) }
+  }
+  const w = world(focusFor(cases[0]!).focus)
+  const clock = await start($, on, w)
+  await openPane($)
+  for (const each of cases) {
+    const { archived, last } = each
+    const { long, other, focus } = focusFor(each)
+    w.focus = focus
+    await clock.advance(5000)
+    for (const cols of [80, 46]) {
+      const ui = await $.ui.mount({ ...taskPane(cols, 14), surface: 'terminal' })
+      await hotkey(ui, 't')
+      await ui.press({ key: `name:${long.key}` })
+      await personFocus($, `name:${long.key}`)
+      const seen: string[] = []
+      for (let i = 0; i < 40 && !(await textInContent(ui, archived ? '取消封存' : '查看問題')); i++) {
+        await ringMove($, ui, w)
+        seen.push(w.focused.at(-1)!)
+      }
+      expect(await textInContent(ui, `session：${long.key}`)).toBe(true)
+      if (archived) expect(await textInContent(ui, '取消封存')).toBe(true)
+      expect(seen.length).toBeGreaterThan(0)
+      expect([...new Set(seen)]).toEqual([`name:${long.key}`])
+      await ringMove($, ui, w)
+      expect(w.focused.at(-1)).toBe(last ? 'commander:pin' : `name:${other.key}`)
+      await ui.unmount()
+    }
   }
 })

@@ -94,6 +94,7 @@ for (const name of [
   "單卡高於視窗時 80 與 46 欄都能用 ↓、wheel 讀到尾端詳情，v 能揭露查看問題",
   "工作線沒有 session 的項目不提供 v 操作，操作消失時自動回清單",
   "時間線展開 20 筆時 ↑↓ 走到最後一筆並以選取底色標出",
+  "總指揮模式下超高 session 卡在中間、最後與封存雙操作時，↓ 先讀完卡再換卡或到總指揮按鈕",
 ]) {
   test(`focus pane mod test passes: ${name}`, () => {
     assert.ok(out.includes(`(pass) ${name}`), out);
