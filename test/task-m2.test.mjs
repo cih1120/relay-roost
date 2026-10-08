@@ -1,0 +1,529 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { scopeName } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
+import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
+import { handoffTask, prepareHandoff, recordHandoff, acceptHandoff } from "../skills/worktree-console/scripts/task-claims.mjs";
+import { launchTaskRun, protectOwnerRuns, inspectLocalRun } from "../skills/worktree-console/scripts/task-runs.mjs";
+import { beginTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
+import { readTaskFolder } from "../skills/worktree-console/scripts/task-board.mjs";
+import { taskBoardModel, taskBoardText } from "../skills/worktree-console/scripts/task-view.mjs";
+
+const owner = { host: "herdr", id: "source-session" };
+const successor = { host: "herdr", id: "next-session" };
+const executor = { host: "external", id: "runner-session" };
+async function waitForProcessExit(pid) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const observed = spawnSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8" });
+    if (observed.status === 1 || observed.status === 0 && observed.stdout.trim().startsWith("Z")) return;
+    assert.equal(observed.status, 0, observed.stderr);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`背景程序 ${pid} 未結束`);
+}
+
+function setup(t, beforeCleanup = async () => {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-m2-")));
+  t.after(async () => {
+    await beforeCleanup();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const now = new Date().toISOString();
+  fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify({ schemaVersion: 1, taskId: "task-m2", revision: 0, title: "交棒保護", timezone: "Asia/Taipei", createdAt: now, updatedAt: now, items: [], questions: [], decisions: [], authorizations: [], lines: [], runs: [], reports: [], claims: [], events: [] }));
+  let serial = 0;
+  const command = (name, data, actor = owner) => executeTaskCommand(root, name, { commandId: `test-${++serial}`, expectedRevision: readTask(root).revision, actor, data });
+  command("item add", { id: "leaf", kind: "leaf", title: "驗證交棒", order: 0, nextAction: "執行工作", sourceRef: "spec.md", completionPolicy: [{ criterion: "符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }] });
+  const request = { owner, role: "commander", sourceGeneration: 0, requestId: "shared-handoff", reason: "接續任務" };
+  const start = (mode = "session-bound") => command("run start", { id: "run", itemId: "leaf", mode, owner, executor: mode === "independent" ? executor : owner, hostIds: { pane: "old:pane", session: owner.id, socket: "/tmp/synthetic.sock", scope: "test" } });
+  return { root, command, request, start };
+}
+function confirmed(root, request) {
+  const prepared = prepareHandoff(root, request);
+  recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
+  acceptHandoff(root, prepared.claim.id, successor);
+  return prepared.claim.id;
+}
+
+test("M2 relay 與 auto-handoff 並行只產生一個 successor", async (t) => {
+  const { root, request } = setup(t);
+  let launches = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const host = { async launch(claim) { launches++; assert.equal(readTask(root).claims[0].handoffRequest.id, claim.handoffRequest.id); await gate; return { successor, confirmed: true }; }, async inspect() { return null; } };
+  const relay = handoffTask(root, request, host);
+  const auto = await handoffTask(root, { ...request, requestId: "auto-request" }, host);
+  assert.equal(auto.claim.phase, "unknown");
+  release();
+  const result = await relay;
+  assert.equal(launches, 1);
+  assert.equal(result.claim.phase, "confirmed");
+  assert.deepEqual(readTask(root).claims.map((claim) => claim.successor), [successor]);
+});
+
+test("M2 不明 launch 只查原請求，不再啟動", async (t) => {
+  const { root, request } = setup(t);
+  let launches = 0;
+  const inspected = [];
+  const host = { async launch() { launches++; throw new Error("回覆遺失"); }, async inspect(claim) { inspected.push(claim.handoffRequest.id); return null; } };
+  await handoffTask(root, request, host);
+  await handoffTask(root, { ...request, requestId: "manual-request" }, host);
+  assert.equal(launches, 1);
+  assert.deepEqual(inspected, ["shared-handoff"]);
+  assert.equal(readTask(root).claims[0].nextAction, "核對原交棒請求");
+});
+
+test("M2 新 owner 確認後拒絕舊 owner 改隊列", (t) => {
+  const { root, command, request } = setup(t);
+  confirmed(root, request);
+  assert.throws(() => command("item update", { id: "leaf", changes: { nextAction: "舊指令" } }), { code: "OWNER_RETIRED" });
+  command("item update", { id: "leaf", changes: { nextAction: "新指令" } }, successor);
+  assert.equal(readTask(root).items[0].nextAction, "新指令");
+});
+
+test("M2 獨立 run 在 owner 換代後仍可提交 M1 報告", (t) => {
+  const { root, command, request, start } = setup(t);
+  start("independent");
+  const durable = JSON.parse(fs.readFileSync(path.join(root, "runs/run/request.json"), "utf8"));
+  assert.deepEqual(durable.owner, owner);
+  assert.equal(durable.attemptId, readTask(root).items[0].attemptId);
+  confirmed(root, request);
+  const result = command("run submit", { id: "run", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } }, executor);
+  assert.equal(result.result.status, "review");
+  assert.equal(readTask(root).runs[0].status, "completed");
+  assert.equal(readTask(root).reports[0].history, false);
+});
+
+test("M2 session-bound run 存活時保留舊 pane", async (t) => {
+  const { root, start } = setup(t);
+  start();
+  const context = beginTaskHandoff(root, owner, "relay", {});
+  let closed = false;
+  const protection = await closeTaskSource(context, { inspectRun: async () => "live", notify: async () => {}, close: async () => { closed = true; } });
+  assert.equal(closed, false);
+  assert.equal(protection.keepPane, true);
+  assert.deepEqual(protection.retained, ["run"]);
+  assert.equal(protection.reason, "原 pane 仍持有未收回工作");
+});
+
+test("M2 宿主缺 pane 或 session 換代不能把存活 runner 判死", async (t) => {
+  const { root, command } = setup(t);
+  const socket = "/tmp/m2-inspection.sock";
+  const scope = "m2-inspection";
+  const original = { socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION };
+  process.env.HERDR_SOCKET_PATH = socket;
+  process.env.HERDR_SESSION = scope;
+  t.after(() => {
+    if (original.socket === undefined) delete process.env.HERDR_SOCKET_PATH; else process.env.HERDR_SOCKET_PATH = original.socket;
+    if (original.scope === undefined) delete process.env.HERDR_SESSION; else process.env.HERDR_SESSION = original.scope;
+  });
+  const processStart = spawnSync("ps", ["-p", String(process.pid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
+  command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope, pid: process.pid, processStart } });
+  for (const snapshot of [
+    { panes: [], agents: [] },
+    { panes: [{ pane_id: "old:pane" }], agents: [] },
+    { panes: [{ pane_id: "old:pane" }], agents: [{ pane_id: "old:pane", agent_session: { value: "other-session" } }] },
+  ]) {
+    const protection = await protectOwnerRuns(root, owner, { inspectRun: (run) => inspectLocalRun(run, snapshot), notify: async () => {} });
+    assert.equal(protection.keepPane, true);
+    assert.equal(readTask(root).runs[0].status, "unknown");
+  }
+});
+
+test("M2 relay 殺死 session-bound run 時立即通知且首屏顯示中斷", async (t) => {
+  const { root, start } = setup(t);
+  start();
+  const notified = [];
+  const protection = await protectOwnerRuns(root, owner, { inspectRun: async () => "dead", notify: async (notice) => { notified.push(notice); } });
+  assert.equal(protection.keepPane, false);
+  assert.deepEqual(notified, [{ runId: "run", status: "interrupted", nextAction: "核對日誌並重開工作" }]);
+  const view = taskBoardModel({ folder: readTaskFolder(root) });
+  assert.equal(view.runAlerts[0].status, "interrupted");
+  assert.match(taskBoardText(view, 80).join("\n"), /執行中斷.*核對日誌並重開工作/);
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行中斷.*核對日誌並重開工作/);
+});
+
+test("M2 重播同一交棒請求不再執行宿主操作", async (t) => {
+  const { root, request } = setup(t);
+  let operations = 0;
+  const host = { async launch() { operations++; return { successor, confirmed: true }; }, async inspect() { operations++; throw new Error("不應呼叫"); } };
+  await handoffTask(root, request, host);
+  const before = readTask(root);
+  const replay = await handoffTask(root, request, host);
+  assert.equal(replay.replay, true);
+  assert.equal(operations, 1);
+  assert.deepEqual(readTask(root), before);
+});
+
+test("M2 confirmed 後中斷可恢復來源保護且不重開 successor", async (t) => {
+  const { root, start, request } = setup(t);
+  start();
+  confirmed(root, request);
+  const context = beginTaskHandoff(root, owner, request.requestId, {});
+  assert.equal(context.launch, false);
+  const notices = [];
+  let closes = 0;
+  const host = { inspectRun: async () => "dead", notify: async (notice) => notices.push(notice), close: async () => { closes++; } };
+  await closeTaskSource(context, host);
+  assert.equal(readTask(root).claims[0].sourceProtection.phase, "completed");
+  assert.equal(readTask(root).runs[0].status, "interrupted");
+  assert.equal(notices.length, 1);
+  await closeTaskSource(beginTaskHandoff(root, owner, request.requestId, {}), host);
+  assert.equal(closes, 1);
+  assert.equal(readTask(root).claims.length, 1);
+});
+
+test("M2 異常已落盤但通知未送達時 confirmed 重播補送", async (t) => {
+  const { root, start, request } = setup(t);
+  start();
+  confirmed(root, request);
+  const context = beginTaskHandoff(root, owner, request.requestId, {});
+  await closeTaskSource(context, { inspectRun: async () => "dead", notify: async () => { throw new Error("通知前中斷"); }, close: async () => {} });
+  assert.equal(readTask(root).runs[0].status, "interrupted");
+  const notices = [];
+  await closeTaskSource(context, { inspectRun: async () => "dead", notify: async (notice) => notices.push(notice), close: async () => {} });
+  assert.deepEqual(notices, [{ runId: "run", status: "interrupted", nextAction: "核對日誌並重開工作" }]);
+  assert.equal(readTask(root).claims[0].sourceProtection.phase, "completed");
+});
+
+test("M2 無法核實 run 時標記 unknown、下一步並保留 pane", async (t) => {
+  const { root, start } = setup(t);
+  start();
+  const context = beginTaskHandoff(root, owner, "relay", {});
+  const protection = await closeTaskSource(context, { inspectRun: async () => { throw new Error("宿主失聯"); }, notify: async () => {}, close: async () => assert.fail("不可關閉") });
+  assert.equal(protection.keepPane, true);
+  assert.equal(readTask(root).runs[0].status, "unknown");
+  assert.equal(readTask(root).runs[0].nextAction, "核對原執行身分");
+  assert.equal(taskBoardModel({ folder: readTaskFolder(root) }).runAlerts[0].status, "unknown");
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行狀態未確認.*核對原執行身分/);
+});
+
+test("M2 run 啟動前保存 request，不明啟動不再呼叫 launcher", async (t) => {
+  const { root, start } = setup(t);
+  start("independent");
+  let launches = 0;
+  const host = { async launch(run) { launches++; assert.equal(JSON.parse(fs.readFileSync(path.join(root, "runs/run/request.json"))).id, run.id); throw new Error("不明啟動"); }, async inspect(run) { assert.equal(run.id, "run"); return null; } };
+  await launchTaskRun(root, "run", host);
+  await launchTaskRun(root, "run", host);
+  assert.equal(launches, 1);
+  assert.equal(readTask(root).runs[0].status, "unknown");
+});
+
+for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop hook：${{ live: "活 child 保留舊 pane", dead: "關 pane 殺死 hook 與 child 仍通知並列首屏", unknown: "無法核實 child 保留舊 pane", recovery: "done 記錄不略過 confirmed 的未完成來源保護" }[mode]}`, async (t) => {
+  const { root, command } = setup(t);
+  const host = path.join(root, "host");
+  const registry = path.join(root, "registry");
+  const projects = path.join(root, "projects");
+  const home = path.join(root, "handoff");
+  fs.mkdirSync(host); fs.mkdirSync(registry);
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  const pid = mode === "dead" ? Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout) : process.pid;
+  const processStart = spawnSync("ps", ["-p", String(process.pid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
+  command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", ...(["live", "dead"].includes(mode) ? { pid, processStart } : {}) } });
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+    panes: [{ pane_id: "old:pane", tab_id: "old:tab", workspace_id: "w1", cwd: root, foreground_cwd: root, label: "驗收交棒" }],
+    agents: [{ pane_id: "old:pane", agent: "claude", name: "source", cwd: root, agent_status: "idle", agent_session: { kind: "id", value: owner.id } }],
+    workspaces: [{ workspace_id: "w1" }],
+  }));
+  fs.writeFileSync(path.join(registry, "source.json"), JSON.stringify({ host: "herdr", handle: "old:pane", task: root,
+    scope: { socket_path: socket, session: "test" }, session_id: owner.id, at: new Date().toISOString() }));
+  const transcript = path.join(root, "source.jsonl");
+  fs.writeFileSync(transcript, JSON.stringify({ type: "user", uuid: "manual", entrypoint: "cli", message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } }) + "\n");
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_WORKSPACE_ID: "w1", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test",
+    HERDR_BIN: fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url)), FAKE_HERDR_DIR: host,
+    COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), CLAUDE_PROJECTS_DIR: projects,
+    FAKE_HERDR_TRANSCRIPTS: projects, AUTO_HANDOFF_HOME: home, WORKTREE_CONSOLE_HOME: path.join(root, "console"),
+    AUTO_HANDOFF_POLL_MS: "10", AUTO_HANDOFF_DELIVER_MS: "1000", AUTO_HANDOFF_READY_MS: "1000" };
+  const stop = () => spawnSync(process.execPath, [fileURLToPath(new URL("../hooks/auto-handoff.mjs", import.meta.url)), "stop"], {
+    env, encoding: "utf8", input: JSON.stringify({ session_id: owner.id, transcript_path: transcript, cwd: root }) });
+  const first = stop();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(first.stdout).decision, "block");
+  const note = path.join(home, "scopes", scopeName(root), "notes", `${owner.id}.md`);
+  fs.mkdirSync(path.dirname(note), { recursive: true }); fs.writeFileSync(note, "# 交棒\n\n保留原工作。\n");
+  if (mode === "recovery") {
+    const stateFile = path.join(home, "scopes", scopeName(root), "sessions", `${owner.id}.json`);
+    const st = JSON.parse(fs.readFileSync(stateFile));
+    st.done = true;
+    fs.writeFileSync(stateFile, JSON.stringify(st));
+    const prepared = prepareHandoff(root, { owner, role: "commander", sourceGeneration: 0, requestId: `handoff:${owner.id}`,
+      hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
+    recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
+    acceptHandoff(root, prepared.claim.id, successor);
+    const state = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
+    state.panes.push({ pane_id: "next:pane", tab_id: "next:tab", workspace_id: "w1", cwd: root });
+    state.agents.push({ pane_id: "next:pane", agent_status: "idle", agent_session: { kind: "id", value: successor.id } });
+    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(state));
+  }
+  if (mode === "dead") {
+    const closeRequest = path.join(root, "close-run.json");
+    const ids = await isolatedSource(t, root, { ...env, FAKE_HERDR_CLOSE_RUN_REQUEST: closeRequest,
+      M2_SOURCE_STOP_INPUT: JSON.stringify({ session_id: owner.id, transcript_path: transcript, cwd: root }) });
+    const start = spawnSync("ps", ["-p", String(ids.childPid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
+    fs.writeFileSync(closeRequest, JSON.stringify({ root, receipt: { verified: true, hostIds: { pid: ids.childPid, processStart: start } } }));
+    const state = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
+    state.shellPids = { "old:pane": ids.sourcePid };
+    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(state));
+    fs.writeFileSync(path.join(root, "close-source"), "");
+    await waitForProcessExit(ids.sourcePid);
+    await waitForProcessExit(ids.childPid);
+    const event = path.join(home, "scopes", scopeName(root), "events", `${owner.id}.json`);
+    const deadline = Date.now() + 10000;
+    while ((!fs.existsSync(event) || JSON.parse(fs.readFileSync(event)).status !== "done") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.ok(sends.some((entry) => entry.pane !== "old:pane" && /執行中斷/.test(entry.text)));
+  } else {
+    const second = stop();
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(JSON.parse(second.stdout).systemMessage, /保留舊分頁/);
+  }
+  const state = readTask(root);
+  assert.equal(state.claims[0].phase, "confirmed");
+  assert.equal(state.runs[0].status, { live: "running", dead: "interrupted", unknown: "unknown", recovery: "unknown" }[mode]);
+  const hostState = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
+  assert.equal(hostState.panes.some((pane) => pane.pane_id === "old:pane"), mode !== "dead");
+  assert.equal(hostState.agents.length, mode === "dead" ? 1 : 2);
+  if (mode !== "live") {
+    const view = taskBoardModel({ folder: readTaskFolder(root) });
+    assert.equal(view.runAlerts[0].status, state.runs[0].status);
+    assert.match(taskBoardText(view, 80).join("\n"), mode === "dead" ? /執行中斷/ : /執行狀態未確認/);
+  }
+  const event = JSON.parse(fs.readFileSync(path.join(home, "scopes", scopeName(root), "events", `${owner.id}.json`)));
+  assert.equal(event.oldPaneKept, mode !== "dead");
+  assert.deepEqual(event.retainedRuns, mode === "dead" ? [] : ["run"]);
+  if (mode === "recovery") {
+    const calls = fs.readFileSync(path.join(host, "calls.log"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(calls.some((call) => call[0] === "tab" && call[1] === "create" || call[0] === "agent" && call[1] === "start"), false);
+    assert.equal(state.claims[0].sourceProtection.phase, "retained");
+  }
+});
+
+test("M2 CLI dispatch 獨立 runner 在舊 pane 關閉後落盤並提交", async (t) => {
+  let runnerPid;
+  let shellPid;
+  const { root, request } = setup(t, async () => {
+    if (!shellPid) return;
+    try { process.kill(-shellPid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    if (runnerPid) await waitForProcessExit(runnerPid);
+    await waitForProcessExit(shellPid);
+  });
+  const host = path.join(root, "host");
+  fs.mkdirSync(host);
+  const fake = fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url));
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+    panes: [{ pane_id: "old:pane", tab_id: "old:tab", workspace_id: "w1", cwd: root, foreground_cwd: root }],
+    agents: [{ pane_id: "old:pane", agent: "claude", name: "source", cwd: root, agent_status: "idle", agent_session: { kind: "id", value: owner.id } }],
+    workspaces: [{ workspace_id: "w1" }],
+  }));
+  const gate = path.join(root, "deliver");
+  const startFile = path.join(root, "launch.json");
+  fs.writeFileSync(startFile, JSON.stringify({ commandId: "dispatch-start", expectedRevision: readTask(root).revision, actor: owner, data: {
+    id: "dispatch", itemId: "leaf", owner, executor, mode: "independent",
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test" },
+    launch: { cwd: root, argv: [process.execPath, "-e", `const fs=require('node:fs'); const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(gate)})){clearInterval(timer);fs.writeFileSync(${JSON.stringify(path.join(root, "result.txt"))},'交付結果');process.exit(0)}},20);setTimeout(()=>process.exit(1),10000);`],
+      report: { evidence: ["result.txt"], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } } },
+  } }));
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", HERDR_BIN: fake,
+    FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console") };
+  const started = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "start", "--dir", root, "--file", startFile], { env, encoding: "utf8" });
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const launch = JSON.parse(started.stdout).launch;
+  shellPid = JSON.parse(fs.readFileSync(path.join(host, "state.json"))).shellPids[launch.hostIds.pane];
+  assert.equal(launch.launchPhase, "launched");
+  runnerPid = launch.hostIds.pid;
+  assert.ok(Number.isInteger(runnerPid));
+  assert.notEqual(launch.hostIds.pane, "old:pane");
+  confirmed(root, request);
+  const closed = spawnSync(fake, ["pane", "close", "old:pane"], { env, encoding: "utf8" });
+  assert.equal(closed.status, 0, closed.stderr);
+  fs.writeFileSync(gate, "");
+  const deadline = Date.now() + 5000;
+  while (readTask(root).runs[0].status !== "completed" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitForProcessExit(runnerPid);
+  await waitForProcessExit(shellPid);
+  runnerPid = undefined;
+  shellPid = undefined;
+  const state = readTask(root);
+  assert.equal(state.runs[0].status, "completed");
+  assert.equal(state.reports[0].history, false);
+  assert.equal(state.items[0].status, "review");
+  assert.equal(fs.readFileSync(path.join(root, "result.txt"), "utf8"), "交付結果");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.length, 1);
+});
+
+async function isolatedSource(t, root, env) {
+  const log = fs.openSync(path.join(root, "source.log"), "w");
+  const source = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/worktree-console/m2-source.mjs", import.meta.url)), root], { env, detached: true, stdio: ["ignore", log, log] });
+  fs.closeSync(log);
+  source.unref();
+  t.after(async () => {
+    const observed = spawnSync("ps", ["-p", String(source.pid), "-o", "stat="], { encoding: "utf8" });
+    if (observed.status === 0 && !observed.stdout.trim().startsWith("Z")) {
+      try { process.kill(-source.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+    await waitForProcessExit(source.pid);
+  });
+  const ready = path.join(root, "source-ready.json");
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(ready) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(fs.existsSync(ready), "來源程序須啟動 child");
+  const ids = JSON.parse(fs.readFileSync(ready));
+  t.after(() => { try { process.kill(ids.childPid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; } });
+  return ids;
+}
+
+test("M2 fake pane close 確實終止來源程序群組與 child", async (t) => {
+  const { root } = setup(t);
+  const host = path.join(root, "host");
+  fs.mkdirSync(host);
+  const env = { ...process.env, FAKE_HERDR_DIR: host };
+  const ids = await isolatedSource(t, root, env);
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({ panes: [{ pane_id: "old:pane" }], agents: [], shellPids: { "old:pane": ids.sourcePid } }));
+  const closed = spawnSync(fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url)), ["pane", "close", "old:pane"], { env, encoding: "utf8" });
+  assert.equal(closed.status, 0, closed.stderr);
+  await waitForProcessExit(ids.sourcePid);
+  await waitForProcessExit(ids.childPid);
+});
+
+for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺死來源 hook 與 child 後由存活端保存並通知" : "M2 外部保護拒絕關閉已改綁其他任務的同 session pane", async (t) => {
+  const { root, request, command } = setup(t);
+  const host = path.join(root, "host");
+  const registry = path.join(root, "registry");
+  fs.mkdirSync(host); fs.mkdirSync(registry);
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  const fake = fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url));
+  const closeRequest = path.join(root, "close-run.json");
+  const otherTask = path.join(root, "other-task");
+  if (mode === "rebind") fs.mkdirSync(otherTask);
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test",
+    HERDR_BIN: fake, FAKE_HERDR_DIR: host, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"),
+    ...(mode === "death" ? { FAKE_HERDR_CLOSE_RUN_REQUEST: closeRequest } : { FAKE_HERDR_REBIND_AFTER_NOTICE: otherTask }) };
+  const ids = await isolatedSource(t, root, env);
+  const processStart = spawnSync("ps", ["-p", String(ids.childPid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
+  // The launch receipt arrives after the close preflight, while the child is still alive.
+  const exitedPid = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: exitedPid, processStart } });
+  const prepared = prepareHandoff(root, { ...request, hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
+  recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
+  acceptHandoff(root, prepared.claim.id, successor);
+  fs.writeFileSync(closeRequest, JSON.stringify({ root, receipt: { verified: true,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: ids.childPid, processStart } } }));
+  fs.writeFileSync(path.join(registry, "source.json"), JSON.stringify({ host: "herdr", handle: "old:pane", task: root,
+    scope: { socket_path: socket, session: "test" }, session_id: owner.id, at: new Date().toISOString() }));
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+    panes: ["old:pane", "next:pane"].map((pane_id) => ({ pane_id, cwd: root, tab_id: pane_id, workspace_id: "w1" })),
+    agents: [{ pane_id: "old:pane", agent_session: { kind: "id", value: owner.id } }, { pane_id: "next:pane", agent_session: { kind: "id", value: successor.id }, agent_status: "idle" }],
+    shellPids: { "old:pane": ids.sourcePid },
+  }));
+  fs.writeFileSync(path.join(root, "close-source"), "");
+  try { await waitForProcessExit(ids.sourcePid); }
+  catch (error) { assert.fail(`${error.message}\n${fs.readFileSync(path.join(root, "source.log"), "utf8")}\n${fs.readFileSync(path.join(host, "calls.log"), "utf8")}`); }
+  if (mode === "rebind") {
+    const state = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
+    assert.equal(state.panes.some((pane) => pane.pane_id === "old:pane"), true);
+    assert.equal(spawnSync("ps", ["-p", String(ids.childPid), "-o", "stat="], { encoding: "utf8" }).status, 0);
+    assert.equal(readTask(root).claims[0].sourceProtection.phase, "closing");
+    return;
+  }
+  try { await waitForProcessExit(ids.childPid); }
+  catch (error) { assert.fail(`${error.message}\n${fs.readFileSync(path.join(root, "source.log"), "utf8")}`); }
+  const deadline = Date.now() + 10000;
+  while (readTask(root).claims[0].sourceProtection?.phase !== "completed" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(readTask(root).claims[0].sourceProtection?.phase, "completed");
+  assert.equal(readTask(root).runs[0].status, "interrupted");
+  assert.equal(taskBoardModel({ folder: readTaskFolder(root) }).runAlerts[0].status, "interrupted");
+  const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.ok(sends.some((entry) => entry.pane === "next:pane" && /執行中斷.*\n下一步：核對日誌並重開工作/.test(entry.text)));
+});
+
+for (const phase of ["closing", "notifying", "source-notifying"]) test(`M2 產品入口恢復原 claim：${phase}，普通 Stop 不重送失敗通知`, async (t) => {
+  const { root, command } = setup(t);
+  const host = path.join(root, "host");
+  const registry = path.join(root, "registry");
+  fs.mkdirSync(host); fs.mkdirSync(registry);
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  const sourcePresent = phase === "source-notifying";
+  const actor = sourcePresent ? owner : successor;
+  const pane = sourcePresent ? "old:pane" : "next:pane";
+  const deadPid = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: deadPid, processStart: "已退出" } });
+  const prepared = prepareHandoff(root, { owner, role: "commander", sourceGeneration: 0, requestId: `handoff:${owner.id}`,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
+  recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
+  acceptHandoff(root, prepared.claim.id, successor);
+  const state = readTask(root);
+  state.claims[0].sourceProtection = { phase: phase === "closing" ? "closing" : "notifying" };
+  if (phase === "closing") state.claims[0].sourceWorker = { pid: deadPid, stamp: "已退出" };
+  if (phase !== "closing") {
+    state.runs[0].status = "interrupted";
+    state.runs[0].nextAction = "核對日誌並重開工作";
+    state.runs[0].pendingNotice = { runId: "run", status: "interrupted", nextAction: "核對日誌並重開工作" };
+  }
+  fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify(state));
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+    panes: (sourcePresent ? ["old:pane", "next:pane"] : ["next:pane"]).map((pane_id) => ({ pane_id, tab_id: pane_id, cwd: root, foreground_cwd: root, workspace_id: "w1" })),
+    agents: (sourcePresent ? [owner, successor] : [successor]).map((identity) => ({ pane_id: identity.id === owner.id ? "old:pane" : "next:pane", agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: identity.id } })),
+  }));
+  fs.writeFileSync(path.join(registry, "actor.json"), JSON.stringify({ host: "herdr", handle: pane, task: root,
+    scope: { socket_path: socket, session: "test" }, session_id: actor.id, at: new Date().toISOString() }));
+  const home = path.join(root, "handoff");
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: pane, HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test",
+    HERDR_BIN: fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url)), FAKE_HERDR_DIR: host,
+    COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), AUTO_HANDOFF_HOME: home,
+    WORKTREE_CONSOLE_HOME: path.join(root, "console") };
+  const goal = path.join(root, "goal.txt");
+  fs.writeFileSync(goal, "/goal 接續原任務");
+  if (phase !== "closing") {
+    const blocked = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
+    blocked.agents.find((agent) => agent.pane_id === "next:pane").agent_status = "blocked";
+    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(blocked));
+    const failed = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
+      "handoff", "--path", root, "--from", "old:pane", "--file", goal], { env, encoding: "utf8" });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stdout + failed.stderr, /原交棒通知未送達/);
+    assert.equal(readTask(root).claims[0].sourceProtection.phase, "notifying");
+    assert.ok(readTask(root).runs[0].pendingNotice);
+    blocked.agents.find((agent) => agent.pane_id === "next:pane").agent_status = "idle";
+    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(blocked));
+  }
+  if (sourcePresent) {
+    const transcript = path.join(root, "source.jsonl");
+    fs.writeFileSync(transcript, JSON.stringify({ type: "user", uuid: "consumed", entrypoint: "cli", message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } }) + "\n");
+    const sessionFile = path.join(home, "scopes", scopeName(root), "sessions", `${owner.id}.json`);
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+    fs.writeFileSync(sessionFile, JSON.stringify({ done: true, consumed: "consumed", pending: { since: Date.now(), manual: true } }));
+    const stopped = spawnSync(process.execPath, [fileURLToPath(new URL("../hooks/auto-handoff.mjs", import.meta.url)), "stop"],
+      { env, encoding: "utf8", input: JSON.stringify({ session_id: owner.id, transcript_path: transcript, cwd: root }) });
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.equal(fs.existsSync(path.join(host, "sends.jsonl")), false, "普通 Stop 不可補送失敗通知");
+    assert.equal(readTask(root).claims[0].sourceProtection.phase, "notifying");
+  }
+  const replay = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
+    "handoff", "--path", root, "--from", "old:pane", "--file", goal], { env, encoding: "utf8" });
+  assert.equal(replay.status, 0, replay.stdout + replay.stderr);
+  const recovered = readTask(root);
+  assert.equal(recovered.claims[0].id, prepared.claim.id);
+  assert.equal(recovered.claims.length, 1);
+  assert.equal(recovered.claims[0].sourceProtection.phase, "completed");
+  assert.equal(recovered.runs[0].status, "interrupted");
+  assert.equal(recovered.runs[0].pendingNotice, undefined);
+  const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(sends.filter((entry) => entry.pane === "next:pane" && /執行中斷/.test(entry.text)).length, 1);
+  const calls = fs.readFileSync(path.join(host, "calls.log"), "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(calls.some((call) => call[0] === "tab" && call[1] === "create" || call[0] === "agent" && call[1] === "start"), false);
+});

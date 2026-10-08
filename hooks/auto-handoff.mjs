@@ -5,6 +5,51 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cacheHandoffActor, checkMutation, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
+import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
+
+let handoffScope = null;
+const currentScope = () => handoffScope ?? readCommanderScope();
+let cacheAction = false;
+
+function handoffDecision(input, destination = false) {
+  const scope = readCommanderScope();
+  if (scope.reason) return scope.mutation({});
+  if (!scope.entries.length && !scope.receipts.length && !scope.notice) return { ok: true };
+  const term = terminalOf();
+  if (!term?.handle) return scope.mutation({ path: input.cwd, alive: true });
+  const manager = {
+    selfHandle: () => term.handle,
+    snapshot() {
+      if (term.kind === "herdr") {
+        const res = herdr(["api", "snapshot"]);
+        if (!res.ok) throw new Error("無法讀取 herdr");
+        const snap = res.result.snapshot;
+        return {
+          terminals: (snap.panes ?? []).map((p) => {
+            const a = (snap.agents ?? []).find((a) => a.pane_id === p.pane_id);
+            const [tabId, leafId] = p.pane_id.split(":");
+            return { handle: p.pane_id, tabId, leafId, cwd: p.foreground_cwd || p.cwd, sessionId: a?.agent_session?.value, agentAlive: a?.agent_session?.kind === "id" };
+          }),
+          ps: [],
+        };
+      }
+      const terms = orca(["terminal", "list"]);
+      const ps = orca(["worktree", "ps"]);
+      if (!terms.ok || !ps.ok) throw new Error("無法讀取 Orca");
+      return { terminals: terms.result.terminals ?? [], ps: ps.result.worktrees ?? [] };
+    },
+  };
+  const actor = cacheAction ? cacheHandoffActor(term.handle, input.session_id || input.session) : null;
+  return checkMutation(manager, destination ? { handle: input.newHandle, continuationOf: term.handle } : { handle: term.handle }, destination ? { sessionId: input.newSessionId, sourceSessionId: input.session_id || input.session } : { sessionId: input.session_id || input.session }, actor);
+}
+
+function requireHandoff(input, destination = false) {
+  const decision = handoffDecision(input, destination);
+  if (!decision.ok) throw new Error(decision.reason);
+  if (destination && decision.sessionId) input.newSessionId = decision.sessionId;
+}
 
 const SMALL_WINDOW = 200_000;
 const LARGE_WINDOW = 1_000_000;
@@ -45,9 +90,9 @@ function writeJson(file, value) {
 }
 
 const configFile = () => path.join(handoffHome(), "config.json");
-const stateFile = (id) => path.join(handoffHome(), "sessions", `${id}.json`);
-export const notePath = (id) => path.join(handoffHome(), "notes", `${id}.md`);
-const eventFile = (id) => path.join(handoffHome(), "events", `${id}.json`);
+const stateFile = (id) => scopeStatePath(handoffHome(), path.join("sessions", `${id}.json`), currentScope());
+export const notePath = (id) => scopeStatePath(handoffHome(), path.join("notes", `${id}.md`), currentScope());
+const eventFile = (id) => scopeStatePath(handoffHome(), path.join("events", `${id}.json`), currentScope());
 
 export function readConfig() {
   const c = readJson(configFile(), {});
@@ -402,6 +447,7 @@ function swapConsole(oldHandle, newHandle) {
 function failer(ctx) {
   const { session, note, goal } = ctx;
   return (step, detail) => {
+    try { markTaskHandoffUnknown(ctx.taskHandoff); } catch (error) { detail = `${detail ?? ""}；${error.message}`; }
     updateEvent(session, { status: "failed", step, detail });
     tellUser(
       [
@@ -414,16 +460,40 @@ function failer(ctx) {
   };
 }
 
+function handoffNames(ctx, tabLabel) {
+  const entries = readEntries(ctx.transcript);
+  const title = entries.findLast((e) => e.type === "custom-title" && (!e.sessionId || e.sessionId === ctx.session) && typeof e.customTitle === "string" && e.customTitle.trim())?.customTitle;
+  const oldName = (title || tabLabel || "交棒接手").replace(/（已交接）$/, "");
+  const version = /v(\d+)$/.exec(oldName);
+  const newName = version
+    ? oldName.slice(0, version.index) + `v${BigInt(version[1]) + 1n}`
+    : `${oldName} v2`;
+  return { oldName, newName };
+}
+
+function namingError(ctx, step, result) {
+  if (result.ok) return;
+  const errors = readJson(eventFile(ctx.session), {}).namingErrors ?? [];
+  updateEvent(ctx.session, { namingErrors: [...errors, { step, error: result.error }] });
+}
+
 // Every step must succeed before the old tab closes; on failure the old tab stays and the step is named.
 async function orcaHandoff(ctx) {
   const { session, oldHandle, cwd, mode, note, goal, question, isConsole, cache } = ctx;
   const steps = [];
   const fail = failer(ctx);
+  const allowed = (destination = false) => {
+    const decision = handoffDecision(ctx, destination);
+    if (!decision.ok) return fail("確認任務範圍", decision.reason), false;
+    if (destination && decision.sessionId) ctx.newSessionId = decision.sessionId;
+    return true;
+  };
 
   const term = findTerminal(oldHandle);
   const worktree = term?.worktreePath || cwd;
   const command = `cd ${shellQuote(cwd)} && claude${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
   steps.push("開新分頁");
+  if (!allowed()) return;
   const created = orca(["terminal", "create", "--worktree", `path:${worktree}`, "--command", command]);
   const newTerm = created.ok ? created.result.terminal : null;
   if (!newTerm?.handle) return fail("開新分頁", created.error?.code);
@@ -436,6 +506,7 @@ async function orcaHandoff(ctx) {
   if (!ready.ok || JSON.stringify(ready.result).includes('"satisfied":false')) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
   const instruction = takeoverInstruction({ note, question, goal, isConsole, cache });
+  if (!allowed(true)) return;
   const sent = orca(["terminal", "send", "--terminal", newTerm.handle, "--text", instruction, "--enter"]);
   if (!sent.ok || sent.result?.send?.accepted === false) return fail("送出接手指令", sent.error?.code ?? "not-accepted");
 
@@ -448,6 +519,7 @@ async function orcaHandoff(ctx) {
   if (goal) {
     const read = await until(() => paneAgent(newPane)?.state === "done", Number(process.env.AUTO_HANDOFF_FIRST_TURN_MS || 600000));
     if (!read) return fail("等新 session 讀完交棒說明", "逾時");
+    if (!allowed(true)) return;
     const goalSent = orca(["terminal", "send", "--terminal", newTerm.handle, "--text", `/goal ${goal}`, "--enter"]);
     if (!goalSent.ok || goalSent.result?.send?.accepted === false) return fail("送出 /goal", goalSent.error?.code ?? "not-accepted");
     const set = await until(() => GOAL_SET.test(screen(newTerm.handle)), Number(process.env.AUTO_HANDOFF_GOAL_MS || 30000));
@@ -457,6 +529,7 @@ async function orcaHandoff(ctx) {
     }
   }
 
+  if (!allowed()) return;
   if (isConsole) swapConsole(oldHandle, newTerm.handle);
   updateEvent(session, { status: "done" });
   const closer = spawn(orcaBin(), ["terminal", "close", "--terminal", oldHandle, "--tab", "--json"], { detached: true, stdio: "ignore" });
@@ -511,22 +584,81 @@ function herdrScreen(pane) {
   return res.ok ? res.text : "";
 }
 
+// Tab labels affect every pane: only rename an exclusive, freshly resolved tab.
+function handoffTab(ctx, pane, step, exclusive = false) {
+  const got = herdr(["api", "snapshot"]);
+  const panes = got.result?.snapshot?.panes;
+  const tab = panes?.find((p) => p.pane_id === pane)?.tab_id;
+  if (!got.ok || !tab || (exclusive && panes.some((p) => p.tab_id === tab && p.pane_id !== pane))) {
+    namingError(ctx, step, { ok: false, error: got.error ?? { code: "unsafe_tab", message: "無法核實專屬分頁，略過改名" } });
+    return null;
+  }
+  return tab;
+}
+
+function renameHandoffTab(ctx, pane, name, step) {
+  const tab = handoffTab(ctx, pane, step, true);
+  if (tab) namingError(ctx, step, herdr(["tab", "rename", tab, name]));
+}
+
 // herdr's version of the same steps: a tab in this workspace, claude started in it, prompts through `agent prompt`.
 async function herdrHandoff(ctx) {
   const { session, oldHandle, cwd, mode, note, goal, question, isConsole, cache } = ctx;
   const fail = failer(ctx);
+  const allowed = (destination = false) => {
+    const decision = handoffDecision(ctx, destination);
+    if (!decision.ok) return fail("確認任務範圍", decision.reason), false;
+    if (destination && decision.sessionId) ctx.newSessionId = decision.sessionId;
+    return true;
+  };
   const ws = process.env.HERDR_WORKSPACE_ID;
-  const tab = herdr(["tab", "create", ...(ws ? ["--workspace", ws] : []), "--cwd", cwd, "--no-focus"]);
+  const oldTab = handoffTab(ctx, oldHandle, "解析舊分頁");
+  const label = oldTab ? herdr(["tab", "get", oldTab]) : { ok: true };
+  namingError(ctx, "讀取舊分頁名稱", label);
+  const { oldName, newName } = handoffNames(ctx, label.result?.tab?.label);
+  if (!allowed()) return;
+  const instruction = takeoverInstruction({ note, question, goal, isConsole, cache });
+  let taskHandoff;
+  try {
+    taskHandoff = beginTaskHandoff(currentScope().task, { host: "herdr", id: session }, `handoff:${session}`, {
+      pane: oldHandle, session, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
+      promptHash: handoffPayloadHash(instruction), goalHash: goal ? handoffPayloadHash(goal) : null,
+    });
+    ctx.taskHandoff = taskHandoff;
+  } catch (error) { return fail("認領交棒", error.message); }
+  if (taskHandoff && !taskHandoff.launch) {
+    if (taskHandoff.claim.phase === "confirmed") {
+      ctx.newHandle = taskHandoff.claim.hostIds.successorPane;
+      ctx.newSessionId = taskHandoff.claim.successor.id;
+      return finish(ctx.newHandle, true);
+    }
+    const snapshot = herdr(["api", "snapshot"]);
+    const observed = inspectTaskHandoff(taskHandoff, snapshot.ok ? snapshot.result?.snapshot : null);
+    if (observed?.successor && taskHandoff.claim.hostIds.promptHash === handoffPayloadHash(instruction)
+      && received(paneTranscript(observed.pane).entries, instruction)
+      && (!goal || taskHandoff.claim.hostIds.goalHash === handoffPayloadHash(goal) && GOAL_SET.test(herdrScreen(observed.pane)))) {
+      ctx.newHandle = observed.pane;
+      ctx.newSessionId = observed.successor.id;
+      return finish(observed.pane);
+    }
+    markTaskHandoffUnknown(taskHandoff);
+    updateEvent(session, { status: "unknown", claimId: taskHandoff.claim.id, newHandle: observed?.pane, inspected: snapshot.ok });
+    return tellUser("交棒結果未確認；請核對原交棒請求，未另開分頁。");
+  }
+  const tab = herdr(["tab", "create", ...(ws ? ["--workspace", ws] : []), "--cwd", cwd, ...(taskHandoff ? ["--label", taskHandoff.claim.hostIds.launchLabel] : []), "--no-focus"]);
   const pane = tab.ok ? tab.result?.root_pane?.pane_id : null;
   if (!pane) return fail("開新分頁", tab.error?.code);
   ctx.newHandle = pane;
+  recordTaskPane(taskHandoff, pane);
   updateEvent(session, { status: "switching", newHandle: pane, newPaneKey: pane });
+  if (!allowed(true)) return;
 
   const name = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
-  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), ...(mode ? ["--", "--permission-mode", mode] : [])]);
+  if (!allowed(true)) return;
+  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", "-n", newName, ...(mode ? ["--permission-mode", mode] : [])]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
-  const instruction = takeoverInstruction({ note, question, goal, isConsole, cache });
+  if (!allowed(true)) return;
   const sent = herdr(["agent", "prompt", pane, instruction]);
   if (!sent.ok) return fail("送出接手指令", sent.error?.code ?? "not-accepted");
 
@@ -540,6 +672,7 @@ async function herdrHandoff(ctx) {
       return ["done", "idle"].includes(t.status) && last?.type === "assistant" && ENDED.has(last.message?.stop_reason);
     }, Number(process.env.AUTO_HANDOFF_FIRST_TURN_MS || 600000));
     if (!read) return fail("等新 session 讀完交棒說明", "逾時");
+    if (!allowed(true)) return;
     const goalSent = herdr(["agent", "prompt", pane, `/goal ${goal}`]);
     if (!goalSent.ok) return fail("送出 /goal", goalSent.error?.code ?? "not-accepted");
     const set = await until(() => GOAL_SET.test(herdrScreen(pane)), Number(process.env.AUTO_HANDOFF_GOAL_MS || 30000));
@@ -549,15 +682,49 @@ async function herdrHandoff(ctx) {
     }
   }
 
-  if (isConsole) swapConsole(oldHandle, pane);
-  updateEvent(session, { status: "done" });
-  const closer = spawn(herdrBin(), ["pane", "close", oldHandle], { detached: true, stdio: "ignore" });
-  closer.unref();
+  return finish(pane);
+  async function finish(pane, recovering = false) {
+  if (!recovering) {
+    if (!allowed(true)) return;
+    if (!allowed()) return;
+    renameHandoffTab(ctx, pane, newName, "命名新分頁");
+    renameHandoffTab(ctx, oldHandle, `${oldName}（已交接）`, "標記舊分頁已交接");
+    if (isConsole) swapConsole(oldHandle, pane);
+  }
+  const notifications = [];
+  try {
+    if (taskHandoff && !recovering) {
+      const target = herdr(["agent", "get", pane]);
+      const successorId = ctx.newSessionId ?? target.result?.agent?.agent_session?.value;
+      if (!successorId) return fail("確認接手身分", "新 session 身分未確認");
+      confirmTaskHandoff(taskHandoff, { host: "herdr", id: successorId });
+    }
+    const protection = await closeTaskSource(taskHandoff, {
+      external: !!taskHandoff,
+      eventFile: eventFile(session),
+      close() {
+        if (!allowed()) throw new Error("舊 pane 範圍未確認");
+        const closer = spawn(herdrBin(), ["pane", "close", oldHandle], { detached: true, stdio: "ignore" });
+        closer.unref();
+      },
+    });
+    for (const notice of protection.notices ?? []) notifications.push(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
+    updateEvent(session, { status: "done", ...(taskHandoff ? { claimId: taskHandoff.claim.id, oldPaneKept: protection.keepPane, keepReason: protection.reason, retainedRuns: protection.retained } : {}) });
+    if (protection.keepPane) notifications.push(`交棒完成；${protection.reason}，保留舊分頁。`);
+    notifications.push(...(protection.notificationErrors ?? []));
+    if (notifications.length) tellUser(notifications.join("\n"));
+  } catch (error) { return fail("保護原工作", [error.message, ...notifications].join("\n")); }
+  }
 }
 
 async function stop(input) {
   const session = input.session_id;
   if (!session || !input.transcript_path) return;
+  cacheAction = !!cacheTrigger(readEntries(input.transcript_path, true));
+  const decision = handoffDecision(input);
+  if (!decision.ok) return tellUser(decision.reason);
+  const actor = cacheAction ? cacheHandoffActor(terminalOf()?.handle, input.session_id) : null;
+  handoffScope = readCommanderScope(actor ?? { sessionId: input.session_id });
   let st = readJson(stateFile(session), {});
   const entries = readEntries(input.transcript_path, true);
   if (!interactive(entries)) return;
@@ -565,8 +732,12 @@ async function stop(input) {
   const cacheHit = cacheTrigger(entries);
   const cache = !!cacheHit && cacheHit.id !== st.consumed;
   const manual = !cache && !!trigger && trigger !== st.consumed;
-  if (st.done && !manual && !cache) return;
-  if (st.done) st = { consumed: st.consumed };
+  const task = currentScope().task;
+  const resumeProtection = st.done && st.pending && task && fs.existsSync(path.join(task, "task-state.json"))
+    && readTask(task).claims.some((claim) => claim.phase === "confirmed" && claim.owner.host === "herdr" && claim.owner.id === session
+      && !["completed", "retained", "notifying"].includes(claim.sourceProtection?.phase));
+  if (st.done && !manual && !cache && !resumeProtection) return;
+  if (st.done && !resumeProtection) st = { consumed: st.consumed };
 
   if (!st.pending) {
     const m = measure(entries);
@@ -590,6 +761,7 @@ async function stop(input) {
     if (cache) st.consumed = cacheHit.id;
     const full = readEntries(input.transcript_path);
     st.pending.goal = activeGoal(full);
+    requireHandoff(input);
     writeJson(stateFile(session), st);
     const term = terminalOf();
     if (term?.handle) {
@@ -612,14 +784,17 @@ async function stop(input) {
   if (!written) {
     p.stops += 1;
     if (p.stops < NOTE_STOPS) {
+      requireHandoff(input);
       writeJson(stateFile(session), st);
       return block(remindReason({ note }));
     }
+    requireHandoff(input);
     fs.mkdirSync(path.dirname(note), { recursive: true });
     fs.writeFileSync(note, fallbackNote(readEntries(input.transcript_path), input.cwd, p.goal));
     p.fallback = true;
   }
   const reason = p.manual ? "使用者手動交棒" : p.cache ? "prompt 快取將到期" : `context 用量 ${p.percent}%（上限 ${p.window} tokens）`;
+  requireHandoff(input);
   if (!fs.readFileSync(note, "utf8").includes(APPENDIX)) {
     fs.appendFileSync(note, appendix({ reason, cwd: input.cwd, question: p.question, goal: p.goal }));
   }
@@ -641,6 +816,7 @@ async function stop(input) {
   }
   await (term.kind === "herdr" ? herdrHandoff : orcaHandoff)({
     session,
+    transcript: input.transcript_path,
     oldHandle,
     cwd: input.cwd,
     mode: input.permission_mode,
@@ -654,8 +830,16 @@ async function stop(input) {
 
 // The note lives outside the project, so default permission mode would stop to ask before writing it.
 function preToolUse(input) {
+  cacheAction = !!cacheTrigger(readEntries(input.transcript_path ?? "", true));
+  const actor = cacheAction ? cacheHandoffActor(terminalOf()?.handle, input.session_id) : null;
+  handoffScope = readCommanderScope(actor ?? { sessionId: input.session_id });
   const file = input.tool_input?.file_path;
   if (!input.session_id || !file || path.resolve(file) !== notePath(input.session_id)) return;
+  const decision = handoffDecision(input);
+  if (!decision.ok) {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } }));
+    return;
+  }
   process.stdout.write(
     JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "auto-handoff note" } }),
   );
@@ -717,7 +901,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
       process.exit(1);
     }
   } catch (error) {
-    if (["stop", "session-start", "pre-tool-use"].includes(command)) process.stderr.write(`auto-handoff: ${error?.message ?? error}\n`);
+    if (command === "stop" && error?.message?.startsWith("任務範圍：")) tellUser(error.message);
+    else if (["stop", "session-start", "pre-tool-use"].includes(command)) process.stderr.write(`auto-handoff: ${error?.message ?? error}\n`);
     else throw error;
   }
 }

@@ -3,6 +3,8 @@
 // Like the real one, pane send-text and send-keys print nothing when they succeed.
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
+import { launchTaskRun } from "../../../skills/worktree-console/scripts/task-runs.mjs";
 
 const dir = process.env.FAKE_HERDR_DIR;
 const args = process.argv.slice(2);
@@ -61,6 +63,11 @@ if (cmd === "pane read") {
 if (cmd === "pane send-text") {
   if (process.env.FAKE_HERDR_SEND_FAIL) error("pane_not_found");
   fs.appendFileSync(path.join(dir, "sends.jsonl"), `${JSON.stringify({ via: "send-text", pane: args[2], text: args[3] })}\n`);
+  if (process.env.FAKE_HERDR_RUN_SHELL === "1") {
+    state.shellCommands ??= {};
+    state.shellCommands[args[2]] = args[3];
+    save(state);
+  }
   process.exit(0);
 }
 if (cmd === "pane send-keys") {
@@ -71,17 +78,55 @@ if (cmd === "pane send-keys") {
     agent.agent_status = "working";
     save(state);
   }
+  if (process.env.FAKE_HERDR_RUN_SHELL === "1" && args[3] === "Enter" && state.shellCommands?.[args[2]]) {
+    const child = spawn("/bin/sh", ["-c", state.shellCommands[args[2]]], { detached: true, stdio: "ignore" });
+    state.shellPids ??= {};
+    state.shellPids[args[2]] = child.pid;
+    delete state.shellCommands[args[2]];
+    save(state);
+    child.unref();
+  }
   process.exit(0);
 }
 if (cmd === "pane close") {
+  if (process.env.FAKE_HERDR_CLOSE_RUN_REQUEST) {
+    const { root, receipt } = JSON.parse(fs.readFileSync(process.env.FAKE_HERDR_CLOSE_RUN_REQUEST, "utf8"));
+    await launchTaskRun(root, "run", { launch: async () => receipt, inspect: async () => receipt });
+  }
   state.panes = state.panes.filter((p) => p.pane_id !== args[2]);
   state.agents = state.agents.filter((a) => a.pane_id !== args[2]);
   save(state);
+  const group = state.shellPids?.[args[2]];
+  if (group) {
+    try { process.kill(-group, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    delete state.shellPids[args[2]];
+    save(state);
+  }
   ok({ type: "ok" });
+}
+if (cmd === "tab get") {
+  const pane = state.panes.find((p) => p.tab_id === args[2]);
+  if (!pane) error("not_found");
+  ok({ tab: { tab_id: pane.tab_id, label: pane.label } });
+}
+if (cmd === "tab rename") {
+  if (process.env.FAKE_HERDR_RENAME_FAIL) error("rename_failed");
+  const panes = state.panes.filter((p) => p.tab_id === args[2]);
+  if (!panes.length) error("not_found");
+  for (const pane of panes) pane.label = args[3];
+  save(state);
+  ok({ tab: { tab_id: args[2], label: args[3] } });
 }
 if (cmd === "tab create") {
   const pane = newPane(opt("--workspace") ?? "w1", opt("--cwd"), opt("--label"));
   save(state);
+  if (process.env.FAKE_HERDR_CLAIM_CREATED_TASK) {
+    fs.writeFileSync(path.join(process.env.COMMANDER_REGISTRY_DIR, "claimed-new-pane.json"), JSON.stringify({
+      host: "herdr", handle: pane.pane_id, task: process.env.FAKE_HERDR_CLAIM_CREATED_TASK,
+      scope: { socket_path: process.env.HERDR_SOCKET_PATH, session: process.env.HERDR_SESSION },
+      session_id: null, at: new Date().toISOString(),
+    }));
+  }
   ok({ type: "tab_created", tab: { tab_id: pane.tab_id }, root_pane: pane });
 }
 if (cmd === "workspace create") {
@@ -101,6 +146,13 @@ if (cmd === "agent start") {
   const agent = { agent: "claude", name: args[2], pane_id: pane, cwd: p?.cwd, agent_status: "idle", agent_session: { kind: "id", value: resumed ?? `sess-${pane.replace(/:/g, "-")}` }, argv };
   state.agents.push(agent);
   save(state);
+  if (process.env.FAKE_HERDR_CLAIM_STARTED_TASK) {
+    fs.writeFileSync(path.join(process.env.COMMANDER_REGISTRY_DIR, "claimed-new-pane.json"), JSON.stringify({
+      host: "herdr", handle: pane, task: process.env.FAKE_HERDR_CLAIM_STARTED_TASK,
+      scope: { socket_path: process.env.HERDR_SOCKET_PATH, session: process.env.HERDR_SESSION },
+      session_id: agent.agent_session.value, at: new Date().toISOString(),
+    }));
+  }
   ok({ type: "agent_started", agent });
 }
 if (cmd === "agent wait") ok({ type: "agent_waited", agent: agentOf(args[2]) });
@@ -115,9 +167,15 @@ if (cmd === "agent prompt") {
   if (agent.agent_status === "blocked") error("agent_blocked");
   const text = args[3];
   fs.appendFileSync(path.join(dir, "sends.jsonl"), `${JSON.stringify({ via: "prompt", pane: agent.pane_id, text })}\n`);
+  if (process.env.FAKE_HERDR_REBIND_AFTER_NOTICE && text.startsWith("工作 ")) {
+    const file = path.join(process.env.COMMANDER_REGISTRY_DIR, "source.json");
+    const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify({ ...entry, task: process.env.FAKE_HERDR_REBIND_AFTER_NOTICE }));
+  }
   if (text.startsWith("/goal ")) {
     fs.writeFileSync(screenFile(agent.pane_id), process.env.FAKE_HERDR_PASTE ? "❯ [Pasted text #1 +3 lines]\n  paste again to expand\n" : "⎿ Goal set: …\n❯\n");
   } else converse(agent, text);
+  if (process.env.FAKE_HERDR_ECHO_PROMPT) fs.writeFileSync(screenFile(agent.pane_id), `❯ ${text}\n收到\n${"─".repeat(40)}\n❯ \n${"─".repeat(40)}\n`);
   agent.agent_status = process.env.FAKE_HERDR_TRANSCRIPTS ? "done" : "working";
   save(state);
   ok({ type: "agent_prompted", agent });

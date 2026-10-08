@@ -484,10 +484,64 @@ test("auto-handoff hook 在 herdr：同工作區開新分頁接手、送 /goal�
   assert.equal(sends[1].text, `/goal ${GOAL}`);
   const calls = fs.readFileSync(path.join(dir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const start = calls.find((c) => c[0] === "agent" && c[1] === "start");
-  assert.deepEqual(start.slice(-3), ["--", "--permission-mode", "acceptEdits"]);
-  assert.equal(calls.find((c) => c[0] === "tab")[3], "w3");
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
+  assert.equal(calls.find((c) => c[0] === "tab" && c[1] === "create")[3], "w3");
   for (let i = 0; i < 100 && JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")).panes.some((p) => p.pane_id === "w3:p1"); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")).panes.some((p) => p.pane_id === "w3:p1"), false, "舊分頁關掉");
+});
+
+test("auto-handoff 名稱沿用最後自訂標題或分頁標籤，升版且改名失敗不阻止交棒", async () => {
+  const cases = [
+    { titles: ["舊名稱 v1", "結帳系統｜總指揮 v129"], label: "錯的 v9", expected: "結帳系統｜總指揮 v130", old: "結帳系統｜總指揮 v129" },
+    { titles: [], label: "任務｜worker v6（已交接）", expected: "任務｜worker v7", old: "任務｜worker v6" },
+    { titles: [], label: "沒有版本", expected: "沒有版本 v2", old: "沒有版本" },
+    { titles: ["自訂 v3"], label: "其他", expected: "自訂 v4", old: "自訂 v3", fail: true },
+    { titles: [], label: "實際來源 v8", expected: "實際來源 v9", old: "實際來源 v8", wrongTab: true },
+    { titles: [], label: "共用分頁 v2", expected: "共用分頁 v3", old: "共用分頁 v2", shared: true },
+  ];
+  for (const c of cases) {
+    const w = world([], { extraPanes: [] });
+    const state = w.state();
+    state.panes[0].label = c.label;
+    if (c.wrongTab || c.shared) {
+      state.panes.push({ pane_id: "w1:p9", tab_id: c.shared ? "w1:t1" : "w1:t9", workspace_id: "w1", cwd: app(), label: "其他 session" });
+      state.agents.push({ pane_id: "w1:p9", agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: "other-session" } });
+    }
+    fs.writeFileSync(path.join(w.dir, "state.json"), JSON.stringify(state));
+    const home = path.join(w.dir, "handoff");
+    const transcript = path.join(w.dir, "old.jsonl");
+    fs.writeFileSync(transcript, [
+      ...c.titles.map((customTitle) => ({ type: "custom-title", customTitle, sessionId: "old" })),
+      { ...user("<command-name>/handoff</command-name>"), uuid: "manual" },
+      said("交棒"),
+    ].map(JSON.stringify).join("\n") + "\n");
+    const env = { ...w.base, AUTO_HANDOFF_HOME: home, HERDR_TAB_ID: c.wrongTab ? "w1:t9" : "w1:t1",
+      FAKE_HERDR_TRANSCRIPTS: w.base.CLAUDE_PROJECTS_DIR, AUTO_HANDOFF_POLL_MS: "10",
+      AUTO_HANDOFF_DELIVER_MS: "500", ...(c.fail ? { FAKE_HERDR_RENAME_FAIL: "1" } : {}) };
+    const stop = () => spawnSync(process.execPath, [autoHandoff, "stop"], {
+      env, encoding: "utf8", input: JSON.stringify({ session_id: "old", transcript_path: transcript, cwd: app() }),
+    });
+    assert.equal(JSON.parse(stop().stdout).decision, "block");
+    fs.mkdirSync(path.join(home, "notes"), { recursive: true });
+    fs.writeFileSync(path.join(home, "notes", "old.md"), "# 交棒\n");
+    const result = stop();
+    assert.equal(result.stdout, "", result.stderr);
+    const event = JSON.parse(fs.readFileSync(path.join(home, "events", "old.json"), "utf8"));
+    assert.equal(event.status, "done");
+    const start = w.calls().find((a) => a[0] === "agent" && a[1] === "start");
+    assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", c.expected]);
+    const renames = w.calls().filter((a) => a[0] === "tab" && a[1] === "rename");
+    assert.equal(renames[0][3], c.expected);
+    if (c.shared) {
+      assert.equal(renames.some((a) => a[2] === "w1:t1"), false);
+      assert.equal(event.namingErrors.at(-1).error.code, "unsafe_tab");
+    } else assert.deepEqual(renames.at(-1), ["tab", "rename", "w1:t1", `${c.old}（已交接）`]);
+    if (c.wrongTab || c.shared) assert.equal(w.state().panes.find((p) => p.pane_id === "w1:p9").label, "其他 session");
+    if (c.fail) assert.equal(event.namingErrors.length, 2);
+    else assert.equal(w.state().panes.find((p) => p.pane_id === event.newHandle).label, c.expected);
+    for (let i = 0; i < 100 && w.state().panes.some((p) => p.pane_id === "w1:p1"); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(w.state().panes.some((p) => p.pane_id === "w1:p1"), false);
+  }
 });
 
 test("auto-handoff hook 在 Orca 與 herdr 以外：說明只支援 Orca 與 herdr，並附交棒說明路徑", () => {

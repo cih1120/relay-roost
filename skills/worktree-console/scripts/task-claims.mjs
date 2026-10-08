@@ -1,0 +1,97 @@
+import { createHash } from "node:crypto";
+import { withTaskLock, fail } from "./task-store.mjs";
+import { generateTaskViews } from "./task-generated.mjs";
+import { validateTaskState } from "./task-schema.mjs";
+
+export const sameIdentity = (a, b) => !!a && !!b && a.host === b.host && a.id === b.id;
+export const claimKey = (taskId, role, generation) => createHash("sha256").update(JSON.stringify([taskId, role, generation])).digest("hex");
+
+// Result submission is executor-owned, not commander-owned.
+export function checkQueueOwner(state, actor) {
+  if (state.claims.some((claim) => claim.phase === "confirmed" && sameIdentity(claim.owner, actor))) {
+    fail("OWNER_RETIRED", "已交棒的 owner 不可再改隊列");
+  }
+}
+
+function mutate(root, actor, action) {
+  return withTaskLock(root, (state, commit) => {
+    const change = action(state);
+    if (!change.apply) return change.result;
+    return commit({ validate: validateTaskState, commandId: change.commandId, expectedRevision: state.revision, actor,
+      requestHash: change.commandId, generate: (next) => generateTaskViews(root, next),
+      apply: change.apply }).result;
+  });
+}
+
+export function prepareHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }) {
+  return mutate(root, owner, (state) => {
+    const existing = state.claims.find((claim) => claim.role === role && claim.generation === sourceGeneration);
+    const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
+    if (existing) {
+      if (!sameIdentity(existing.owner, owner)) fail("OWNER_MISMATCH", "交棒來源身分不符");
+      if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
+    }
+    checkQueueOwner(state, owner);
+    const previous = state.claims.filter((claim) => claim.role === role).sort((a, b) => b.generation - a.generation)[0];
+    if (previous && previous !== existing && (previous.phase !== "confirmed" || sourceGeneration !== previous.generation + 1 || !sameIdentity(previous.successor, owner))) {
+      fail("GENERATION_CONFLICT", "交棒 generation 或 owner 不符");
+    }
+    if (!previous && sourceGeneration !== 0) fail("GENERATION_CONFLICT", "首個交棒須從 generation 0 開始");
+    if (typeof requestId !== "string" || !requestId.trim()) fail("REQUEST_REQUIRED", "交棒須提供 requestId");
+    return { commandId: `claim:${id}:prepare`, apply(next, now) {
+      const claim = { id, role, generation: sourceGeneration, owner, successor: null, phase: "launching",
+        hostIds: { ...hostIds, launchLabel: `h-${createHash("sha256").update(id).digest("hex").slice(0, 10)}` }, handoffRequest: { id: requestId, reason, requestedAt: now, sourceGeneration } };
+      if (existing) Object.assign(next.claims.find((entry) => entry.id === id), claim);
+      else next.claims.push(claim);
+      return { claim, launch: true, replay: false };
+    } };
+  });
+}
+
+export function recordHandoff(root, id, owner, { successor, phase = "unknown", hostIds, nextAction = "核對原交棒請求" }) {
+  return mutate(root, owner, (state) => {
+    const claim = state.claims.find((entry) => entry.id === id);
+    if (!claim || !sameIdentity(claim.owner, owner)) fail("OWNER_MISMATCH", "交棒來源身分不符");
+    if (claim.phase === "confirmed") return { result: claim };
+    if (claim.successor && successor && !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_CONFLICT", "不可更換交棒 successor");
+    if (!["unknown", "launched"].includes(phase)) fail("CLAIM_PHASE", "交棒結果 phase 不符");
+    return { commandId: `claim:${id}:${state.revision}`, apply(next) {
+      const row = next.claims.find((entry) => entry.id === id);
+      if (successor) row.successor = successor;
+      if (hostIds) row.hostIds = { ...row.hostIds, ...hostIds };
+      row.phase = phase; row.nextAction = nextAction;
+      return row;
+    } };
+  });
+}
+
+export function acceptHandoff(root, id, successor) {
+  return mutate(root, successor, (state) => {
+    const claim = state.claims.find((entry) => entry.id === id);
+    if (!claim || !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_MISMATCH", "接手 session 身分不符");
+    if (claim.phase === "confirmed") return { result: claim };
+    if (claim.phase !== "launched") fail("CLAIM_UNVERIFIED", "尚未核實 successor");
+    return { commandId: `claim:${id}:accept`, apply(next, now) {
+      const row = next.claims.find((entry) => entry.id === id);
+      row.phase = "confirmed"; row.confirmedAt = now; delete row.nextAction;
+      return row;
+    } };
+  });
+}
+
+// All entry points reserve before any host operation. A lost launch reply is inspected only.
+export async function handoffTask(root, request, host) {
+  const prepared = prepareHandoff(root, request);
+  let claim = prepared.claim;
+  if (claim.phase === "confirmed") return { claim, replay: true };
+  let observation;
+  try { observation = await (prepared.launch ? host.launch(claim) : host.inspect(claim)); }
+  catch { observation = null; }
+  if (!observation?.successor) {
+    claim = recordHandoff(root, claim.id, request.owner, { phase: "unknown", hostIds: observation?.hostIds });
+    return { claim, replay: !prepared.launch };
+  }
+  claim = recordHandoff(root, claim.id, request.owner, { successor: observation.successor, hostIds: observation.hostIds, phase: "launched" });
+  if (observation.confirmed === true) claim = acceptHandoff(root, claim.id, observation.successor);
+  return { claim, replay: !prepared.launch };
+}
