@@ -49,7 +49,7 @@ export async function protectOwnerRuns(root, owner, host) {
         return { retained };
       } });
     const notices = (updates.length ? readTask(root) : state).runs
-      .filter((run) => run.mode === "session-bound" && belongsToOwner(run, owner) && run.pendingNotice)
+      .filter((run) => run.mode === "session-bound" && belongsToOwner(run, owner) && ["interrupted", "unknown"].includes(run.status) && run.pendingNotice)
       .map((run) => run.pendingNotice);
     return { keepPane: retained.length > 0, retained, notices, reason: retained.length ? "原 pane 仍持有未收回工作" : null };
   });
@@ -57,6 +57,12 @@ export async function protectOwnerRuns(root, owner, host) {
   const notificationErrors = [];
   for (const notice of result.notices) {
     try {
+      const current = withTaskLock(root, (state) => {
+        const run = state.runs.find((entry) => entry.id === notice.runId);
+        return run && ["interrupted", "unknown"].includes(run.status) && belongsToOwner(run, owner)
+          && JSON.stringify(run.pendingNotice) === JSON.stringify(notice);
+      });
+      if (!current) continue;
       await host.notify(notice);
       withTaskLock(root, (state, commit) => {
         const run = state.runs.find((entry) => entry.id === notice.runId);
@@ -99,9 +105,11 @@ export async function launchTaskRun(root, runId, host) {
       requestHash: JSON.stringify(receipt), generate: (next) => generateTaskViews(root, next), apply(next) {
         const row = next.runs.find((entry) => entry.id === run.id);
         const verified = receipt?.verified === true && (row.mode !== "independent" || receipt.externalRunner === true);
+        const live = verified && (reservation.launch || receipt.status === "live");
         row.launchPhase = verified ? "launched" : "unknown";
-        row.status = verified ? "running" : "unknown";
-        row.nextAction = verified ? "等待原工作交付" : "核對原執行身分";
+        row.status = live ? "running" : row.status === "interrupted" || receipt?.status === "dead" ? "interrupted" : "unknown";
+        row.nextAction = live ? "等待原工作交付" : row.status === "interrupted" ? "核對日誌並重開工作" : "核對原執行身分";
+        if (live) delete row.pendingNotice;
         if (receipt?.hostIds) row.hostIds = { ...row.hostIds, ...receipt.hostIds };
         atomicWrite(taskPath(root, `runs/${row.id}/receipt.json`, true), JSON.stringify({ runId: row.id, receipt: receipt ?? null }) + "\n");
         return row;

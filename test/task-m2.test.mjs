@@ -307,7 +307,7 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
   }
 });
 
-test("M2 CLI dispatch 獨立 runner 在舊 pane 關閉後落盤並提交", async (t) => {
+for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確" : "省略"}目錄的獨立 runner 在舊 pane 關閉後落盤並提交`, async (t) => {
   let runnerPid;
   let shellPid;
   const { root, request } = setup(t, async () => {
@@ -336,7 +336,9 @@ test("M2 CLI dispatch 獨立 runner 在舊 pane 關閉後落盤並提交", async
   } }));
   const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", HERDR_BIN: fake,
     FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console") };
-  const started = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "start", "--dir", root, "--file", startFile], { env, encoding: "utf8" });
+  fs.mkdirSync(env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json"), JSON.stringify({ enabled: true, task: root }));
+  const started = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "start", ...(explicit ? [`--dir=${root}`] : []), `--file=${startFile}`], { env, encoding: "utf8" });
   assert.equal(started.status, 0, started.stdout + started.stderr);
   const launch = JSON.parse(started.stdout).launch;
   shellPid = JSON.parse(fs.readFileSync(path.join(host, "state.json"))).shellPids[launch.hostIds.pane];
@@ -449,7 +451,7 @@ for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺
   assert.ok(sends.some((entry) => entry.pane === "next:pane" && /執行中斷.*\n下一步：核對日誌並重開工作/.test(entry.text)));
 });
 
-for (const phase of ["closing", "notifying", "source-notifying"]) test(`M2 產品入口恢復原 claim：${phase}，普通 Stop 不重送失敗通知`, async (t) => {
+for (const phase of ["closing", "notifying", "source-notifying", "completed"]) test(phase === "completed" ? "M2 通知失敗後 CLI 補收結果與驗收，恢復交棒不再通知" : `M2 產品入口恢復原 claim：${phase}，普通 Stop 不重送失敗通知`, async (t) => {
   const { root, command } = setup(t);
   const host = path.join(root, "host");
   const registry = path.join(root, "registry");
@@ -498,6 +500,20 @@ for (const phase of ["closing", "notifying", "source-notifying"]) test(`M2 產�
     assert.match(failed.stdout + failed.stderr, /原交棒通知未送達/);
     assert.equal(readTask(root).claims[0].sourceProtection.phase, "notifying");
     assert.ok(readTask(root).runs[0].pendingNotice);
+    if (phase === "completed") {
+      const submission = path.join(root, "submit.json");
+      fs.writeFileSync(submission, JSON.stringify({ commandId: "補收結果", expectedRevision: readTask(root).revision, actor: owner, data: {
+        id: "run", reportId: "補收報告", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" },
+      } }));
+      const submitted = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "submit", `--dir=${root}`, `--file=${submission}`], { env, encoding: "utf8" });
+      assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
+      assert.equal(readTask(root).runs[0].pendingNotice, undefined);
+      const acceptance = path.join(root, "accept.json");
+      fs.writeFileSync(acceptance, JSON.stringify({ commandId: "驗收補收結果", expectedRevision: readTask(root).revision, actor: successor, data: { id: "補收報告", by: "Morgan" } }));
+      const accepted = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "report", "accept", `--dir=${root}`, `--file=${acceptance}`], { env, encoding: "utf8" });
+      assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+      assert.equal(readTask(root).items[0].status, "done");
+    }
     blocked.agents.find((agent) => agent.pane_id === "next:pane").agent_status = "idle";
     fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(blocked));
   }
@@ -520,10 +536,83 @@ for (const phase of ["closing", "notifying", "source-notifying"]) test(`M2 產�
   assert.equal(recovered.claims[0].id, prepared.claim.id);
   assert.equal(recovered.claims.length, 1);
   assert.equal(recovered.claims[0].sourceProtection.phase, "completed");
-  assert.equal(recovered.runs[0].status, "interrupted");
+  assert.equal(recovered.runs[0].status, phase === "completed" ? "completed" : "interrupted");
   assert.equal(recovered.runs[0].pendingNotice, undefined);
-  const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
-  assert.equal(sends.filter((entry) => entry.pane === "next:pane" && /執行中斷/.test(entry.text)).length, 1);
+  const sends = fs.existsSync(path.join(host, "sends.jsonl")) ? fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : [];
+  assert.equal(sends.filter((entry) => entry.pane === "next:pane" && /執行中斷/.test(entry.text)).length, phase === "completed" ? 0 : 1);
   const calls = fs.readFileSync(path.join(host, "calls.log"), "utf8").trim().split("\n").map(JSON.parse);
   assert.equal(calls.some((call) => call[0] === "tab" && call[1] === "create" || call[0] === "agent" && call[1] === "start"), false);
+});
+
+for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省略"}目錄啟動後死亡並交棒標記中斷，重播 launch 不讓舊回條復活`, async (t) => {
+  const { root } = setup(t);
+  const host = path.join(root, "host");
+  const registry = path.join(root, "registry");
+  fs.mkdirSync(host); fs.mkdirSync(registry);
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  const fake = fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url));
+  const consoleFile = fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url));
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test",
+    HERDR_BIN: fake, FAKE_HERDR_DIR: host, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"),
+    WORKTREE_CONSOLE_HOME: path.join(root, "console"), AUTO_HANDOFF_HOME: path.join(root, "handoff") };
+  fs.mkdirSync(env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json"), JSON.stringify({ enabled: true, task: root }));
+  const directoryArgs = explicit ? [`--dir=${root}`] : [];
+  fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+    panes: ["old:pane", "next:pane"].map((pane_id) => ({ pane_id, tab_id: pane_id, cwd: root, foreground_cwd: root, workspace_id: "w1" })),
+    agents: [owner, successor].map((identity) => ({ pane_id: identity.id === owner.id ? "old:pane" : "next:pane", agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: identity.id } })),
+  }));
+  fs.writeFileSync(path.join(registry, "source.json"), JSON.stringify({ host: "herdr", handle: "old:pane", task: root,
+    scope: { socket_path: socket, session: "test" }, session_id: owner.id, at: new Date().toISOString() }));
+  const payloadFile = path.join(root, "payload.pid");
+  let runnerPid;
+  t.after(async () => {
+    for (const pid of [runnerPid, fs.existsSync(payloadFile) ? Number(fs.readFileSync(payloadFile)) : null].filter(Boolean)) {
+      try { process.kill(pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+      await waitForProcessExit(pid);
+    }
+  });
+  const file = path.join(root, "start.json");
+  fs.writeFileSync(file, JSON.stringify({ commandId: "啟動死亡案例", expectedRevision: readTask(root).revision, actor: owner, data: {
+    id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test" },
+    launch: { cwd: root, argv: [process.execPath, "-e", `require('node:fs').writeFileSync(${JSON.stringify(payloadFile)},String(process.pid));setInterval(()=>{},1000)`],
+      report: { evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } },
+  } }));
+  const started = spawnSync(process.execPath, [consoleFile, "task", "run", "start", ...directoryArgs, `--file=${file}`], { env, encoding: "utf8" });
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const launch = JSON.parse(started.stdout).launch;
+  assert.equal(launch.status, "running");
+  runnerPid = launch.hostIds.pid;
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(payloadFile) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(fs.existsSync(payloadFile), "真正 runner 須啟動工作程序");
+  const replayFile = path.join(root, "replay.json");
+  fs.writeFileSync(replayFile, JSON.stringify({ data: { id: "run" } }));
+  const liveReplay = spawnSync(process.execPath, [consoleFile, "task", "run", "launch", ...directoryArgs, `--file=${replayFile}`], { env, encoding: "utf8" });
+  assert.equal(liveReplay.status, 0, liveReplay.stdout + liveReplay.stderr);
+  assert.equal(JSON.parse(liveReplay.stdout).result.status, "running");
+  assert.equal(JSON.parse(liveReplay.stdout).result.hostIds.pid, runnerPid);
+  process.kill(runnerPid, "SIGKILL");
+  await waitForProcessExit(runnerPid);
+  process.kill(Number(fs.readFileSync(payloadFile)), "SIGKILL");
+  const prepared = prepareHandoff(root, { owner, role: "commander", sourceGeneration: 0, requestId: `handoff:${owner.id}`,
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
+  recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
+  acceptHandoff(root, prepared.claim.id, successor);
+  fs.writeFileSync(path.join(registry, "successor.json"), JSON.stringify({ host: "herdr", handle: "next:pane", task: root,
+    scope: { socket_path: socket, session: "test" }, session_id: successor.id, at: new Date().toISOString() }));
+  const goal = path.join(root, "goal.txt");
+  fs.writeFileSync(goal, "/goal 接續原任務");
+  const recovered = spawnSync(process.execPath, [consoleFile, "handoff", "--path", root, "--from", "old:pane", "--file", goal],
+    { env: { ...env, HERDR_PANE_ID: "next:pane" }, encoding: "utf8" });
+  assert.equal(recovered.status, 0, recovered.stdout + recovered.stderr);
+  assert.equal(readTask(root).runs[0].status, "interrupted");
+  fs.writeFileSync(file, JSON.stringify({ data: { id: "run" } }));
+  const replay = spawnSync(process.execPath, [consoleFile, "task", "run", "launch", ...directoryArgs, `--file=${file}`], { env, encoding: "utf8" });
+  assert.equal(replay.status, 0, replay.stdout + replay.stderr);
+  assert.equal(JSON.parse(replay.stdout).result.status, "interrupted");
+  assert.equal(readTask(root).runs[0].nextAction, "核對日誌並重開工作");
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行中斷/);
 });

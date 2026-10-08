@@ -11,7 +11,7 @@ export function parseCoreTaskArgs(args) {
   for (const key of ["todo-graph", "json", "expand", "timeline"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options });
 }
-export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed } = {}) {
+export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph } = {}) {
   try {
     const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args);
     let result;
@@ -23,11 +23,11 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
     else {
       const root = v.dir ?? selectedTask(env); if (!root) fail("TASK_REQUIRED", "請先 task-new 或 task-bind 明確啟用任務模式");
       if (command === "task-todos") {
-        const result = execute(root, "read");
+        const result = await execute(root, "read");
         const { state } = result;
         const file = taskPath(root, ".console/config.json");
         const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-        console.log(v.json ? JSON.stringify(taskTree(state)) : renderTaskGraph(state, { graph: config.todoGraph ?? false, timeline: v.timeline || config.todoGraph }));
+        console.log(v.json ? JSON.stringify(taskTree(state)) : render(state, { graph: config.todoGraph ?? false, timeline: v.timeline || config.todoGraph }));
         for (const error of [...(result.viewErrors ?? []), ...(result.collectionErrors ?? [])]) console.error(error);
         return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
       }
@@ -52,7 +52,7 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
         if (v.by) data.by = v.by;
         envelope = { commandId: randomUUID(), expectedRevision: state.revision, actor: { host: "local", id: "task-cli" }, data };
       }
-      result = execute(root, operation, envelope ?? {});
+      result = await execute(root, operation, envelope ?? {});
     }
     console.log(JSON.stringify(result)); return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
   } catch (error) { console.log(JSON.stringify({ ok: false, code: error.code ?? "ERROR", message: error.message, errors: error.errors })); return 1; }

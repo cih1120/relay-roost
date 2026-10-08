@@ -84,7 +84,10 @@ for (const explicit of [false, true]) test(`M3a fork 查看待辦保留執行異
     if (point === "beforeRename" && path.basename(file) === "task-state.json") throw Object.assign(new Error("合成寫入失敗"), { code: "EIO" });
   } }), { code: "EIO" });
   assert.equal(readTask(root).runs[1].status, "running");
-  cli(env, "task-todos", ...(explicit ? ["--dir", bound, `--dir=${root}`] : []));
+  const output = cli(env, "task-todos", ...(explicit ? ["--dir", bound, `--dir=${root}`] : []));
+  assert.match(output, new RegExp(state.runs[0].id));
+  assert.match(output, /執行中斷/);
+  assert.match(output, /重新執行中斷工作/);
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行異常/);
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /重新執行中斷工作/);
   assert.equal(readTask(root).runs[1].status, "completed");
@@ -119,7 +122,8 @@ for (const invalid of ["lineId", "generation"]) test(`M3a fork validate 拒絕�
   else state.claims[0].generation = -1;
   assert.deepEqual(validateCoreState(state), { ok: true, errors: [] });
   fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify(state));
-  const result = spawnSync(process.execPath, [path.join(scripts, "console.mjs"), "task", "validate", "--dir", root], { env, encoding: "utf8" });
+  writeTaskMode({ enabled: true, task: createCoreTask("綁定核心", { env }) }, env);
+  const result = spawnSync(process.execPath, [path.join(scripts, "console.mjs"), "task", "validate", "--dir", env.WORKTREE_CONSOLE_TASKS_DIR, `--dir=${root}`], { env, encoding: "utf8" });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).code, "INVALID_STATE");
   assert.match(result.stdout, new RegExp(invalid));
@@ -148,6 +152,8 @@ test("M3a 綁定 fork 指定核心目錄使用核心驗證器且最後目錄優�
   writeTaskMode({ enabled: true, task: fork }, env);
   assert.match(cli(env, "task-todos", `--dir=${fork}`, "--dir", core), /parent/);
   assert.match(cli(env, "task-todos", `--dir=${core}`), /parent/);
+  assert.equal(JSON.parse(cli(env, "task", "validate", `--dir=${fork}`, "--dir", core)).ok, true);
+  assert.equal(JSON.parse(cli(env, "task", "validate", `--dir=${core}`)).ok, true);
 });
 
 test("M3a task-todos 收集失敗輸出原因並退出 2", t => {

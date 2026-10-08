@@ -98,29 +98,32 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
     } catch (error) { console.error(error.message); process.exit(1); }
   }
   if (command === "task") {
-    const fileIndex = rest.indexOf("--file");
-    const dirIndex = rest.indexOf("--dir");
-    const root = dirIndex >= 0 ? rest[dirIndex + 1] : mode.task;
+    let parsed;
+    try { parsed = parseCoreTaskArgs(rest); }
+    catch { process.exit(await coreTaskMain(command, rest)); }
+    const root = parsed.values.dir ?? mode.task;
     let fork = false;
     try { fork = root && readTask(root).runs !== undefined; } catch {}
     if (fork) {
-      const { taskMain, executeTaskCommand } = await import("./task-commands.mjs");
-      if (fileIndex >= 0 && dirIndex >= 0) process.exit(await taskMain(rest));
-      process.exit(await coreTaskMain(command, rest, { execute: executeTaskCommand }));
+      const { taskMain } = await import("./task-commands.mjs");
+      process.exit(await taskMain(rest, { parsed }));
     }
-    process.exit(await coreTaskMain(command, rest));
+    process.exit(await coreTaskMain(command, rest, { parsed }));
   }
   if (command !== "task-todos" || (mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))))) {
-    let execute, parsed;
+    let execute, parsed, render;
     if (command === "task-todos") {
       try { parsed = parseCoreTaskArgs(rest); }
       catch { process.exit(await coreTaskMain(command, rest)); }
       const root = parsed.values.dir ?? mode.task;
       let fork = false;
       try { fork = root && readTask(root).runs !== undefined; } catch {}
-      if (fork) ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
+      if (fork) {
+        ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
+        ({ renderForkTaskGraph: render } = await import("./task-generated.mjs"));
+      }
     }
-    process.exit(await coreTaskMain(command, rest, { execute, parsed }));
+    process.exit(await coreTaskMain(command, rest, { execute, parsed, render }));
   }
 }
 const { values, positionals } = parseArgs({

@@ -2,6 +2,9 @@
 
 ## Unreleased (fork-local)
 
+- 修正 fork `task` 以單次解析的最終目錄選擇執行器，核心／fork 雙向切換、等號與重複參數不再繞過驗證；明確與省略目錄共用 `run start`／`run launch` 宿主操作。
+- 重播 run 啟動回條時重新核對宿主、PID 與程序啟動身分，舊回條不撤銷已確認中斷；提交結果同交易撤銷過期通知，投遞前再核對目前狀態。
+- fork `task-todos` 終端首屏列出執行異常、run 身分與下一步；補上 CLI／宿主生命週期及完成後不補送通知回歸，移除不再走目錄掃描的失效 N1 測試。
 - 修正 M3a 指定待辦目錄時的執行器選擇：入口與執行層共用參數解析，`--dir X`、`--dir=X` 與重複參數最後值一致；跨核心／fork 綁定保留各自驗證、異常區與 durable 補收，補上收集失敗 stderr／退出碼 2 回歸。
 - 修正 M3a fork 待辦入口：注入 fork executor，查看待辦保留執行異常並補收 durable 結果；fork read／validate 與鎖內初讀使用 fork validator，核心仍不匯入 fork 模組。待辦生成或收件失敗顯示原因並非零退出，失敗交易不留下時間線事件。
 - 新增 M3a 可抽取共用核心：精簡 schema、交易／完成傳播、typed item／直接 report、生成 board、文字待辦與 committed timeline；fork 以具名驗證／生成接點擴充，runs／claims／commander 與精確窄欄限制不進核心 import。

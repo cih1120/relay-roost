@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
-import { parseArgs } from "node:util";
+import { coreTaskMain } from "./task-core-cli.mjs";
 import { atomicWrite, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
@@ -100,6 +100,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       add(state, "reports", report);
       run.endedAt = submittedAt; run.status = "completed";
       delete run.nextAction;
+      delete run.pendingNotice;
       run.resultRef = `runs/${run.id}/result.json`;
       evaluateCompletion(root, item, report, submittedAt, data.review);
       checked(state, validateTaskState);
@@ -156,23 +157,15 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
   }, validateTaskState);
   return commitTask(root, transaction(root, command, envelope, options));
 }
-export async function taskMain(args) {
-  try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { dir: { type: "string" }, file: { type: "string" } } });
-    if (!values.dir) fail("TASK_REQUIRED", "task 必須明確指定 --dir <任務資料夾>");
-    const command = positionals.join(" ");
-    const envelope = values.file ? JSON.parse(fs.readFileSync(values.file, "utf8")) : {};
+export async function taskMain(args, options = {}) {
+  return coreTaskMain("task", args, { ...options, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
-      ? { result: await launchTaskRun(values.dir, envelope.data.id, taskRunHost(values.dir)), revision: readTask(values.dir, validateTaskState).revision, viewErrors: [] }
-      : executeTaskCommand(values.dir, command, envelope);
+      ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
+      : executeTaskCommand(root, command, envelope);
     if (command === "run start" && envelope.data?.launch) {
-      result.launch = await launchTaskRun(values.dir, result.result.id, taskRunHost(values.dir));
-      result.revision = readTask(values.dir, validateTaskState).revision;
+      result.launch = await launchTaskRun(root, result.result.id, taskRunHost(root));
+      result.revision = readTask(root, validateTaskState).revision;
     }
-    console.log(JSON.stringify(result));
-    return result.viewErrors.length || result.collectionErrors?.length ? 2 : 0;
-  } catch (error) {
-    console.log(JSON.stringify({ ok: false, code: error.code ?? "ERROR", message: error.message, errors: error.errors }));
-    return 1;
-  }
+    return result;
+  } });
 }

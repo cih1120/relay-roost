@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { taskPath, fail } from "./task-store.mjs";
 import { runHerdr, herdrTerminals } from "./herdr.mjs";
 import { checkMutation } from "./commander-scope.mjs";
+import { inspectLocalRun } from "./task-runs.mjs";
 
 const runner = fileURLToPath(new URL("./task-runner.mjs", import.meta.url));
 const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -56,15 +57,17 @@ export function taskRunHost(root) {
       return { hostIds: { pane } };
     },
     async inspect(run) {
+      const snapshot = runHerdr(["api", "snapshot"]);
       let pane = run.hostIds.pane;
       if (run.mode === "independent") {
-        const snapshot = runHerdr(["api", "snapshot"]);
         if (!snapshot.ok) return null;
         const matches = snapshot.result?.snapshot?.panes?.filter((entry) => entry.label === run.launchLabel && (entry.foreground_cwd || entry.cwd) === run.launch.cwd) ?? [];
         if (matches.length !== 1) return null;
         pane = matches[0].pane_id;
       }
-      return receipt(root, run, pane);
+      const observed = receipt(root, run, pane);
+      if (!observed) return null;
+      return { ...observed, status: inspectLocalRun({ ...run, hostIds: observed.hostIds }, snapshot.ok ? snapshot.result?.snapshot : null) };
     },
   };
 }

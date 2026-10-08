@@ -458,27 +458,6 @@ test("M1 不可讀使用者目錄不阻斷殘檔清理或交易", (t) => {
   assert.equal(fs.readFileSync(file, "utf8"), "使用者原文");
 });
 
-test("N1 清理時使用者目錄換成連結，不刪任務外文件", (t) => {
-  const { root, cmd } = setup(t);
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-outside-"));
-  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-  const dir = path.join(root, "使用者資料");
-  fs.mkdirSync(dir);
-  const name = `board.md.wtc-${process.pid}-${Buffer.from("舊程序").toString("base64url")}-00000000-0000-0000-0000-000000000000.tmp`;
-  const file = path.join(outside, name);
-  fs.writeFileSync(file, "任務外原文");
-  const original = fs.readdirSync;
-  const entries = original.call(fs, root, { withFileTypes: true });
-  fs.rmdirSync(dir);
-  fs.symlinkSync(outside, dir);
-  t.mock.method(fs, "readdirSync", function (target, options) {
-    if (target === fs.realpathSync(root) && options?.withFileTypes) return entries;
-    return original.call(fs, target, options);
-  });
-  cmd("decision record", { text: "安全清理", sourceRef: "spec.md" });
-  assert.equal(fs.readFileSync(file, "utf8"), "任務外原文");
-  assert.equal(readTask(root).decisions[0].text, "安全清理");
-});
 
 test("N2 自訂看板的 180 字元 basename 可實際生成", (t) => {
   const { root, cmd } = setup(t);
