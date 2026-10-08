@@ -145,10 +145,11 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
         }
         process.exit(await coreTaskMain(command, rest, { parsed }));
       }
-      let execute, render, view;
+      let execute, view;
+      const { renderForkTaskGraph: render, forkTaskStateView } = await import("./task-generated.mjs");
       if (fork) {
         ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
-        ({ renderForkTaskGraph: render, forkTaskStateView: view } = await import("./task-generated.mjs"));
+        view = forkTaskStateView;
       }
       process.exit(await coreTaskMain(command, rest, { execute, parsed, render, view }));
     }

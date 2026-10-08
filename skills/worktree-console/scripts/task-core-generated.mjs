@@ -20,12 +20,13 @@ export function taskStateView(state) {
     pending: (state.questions ?? []).filter((question) => question.status === "open").map((question) => question.text),
   };
 }
-const glyphs = { queued: "○", doing: "✳", waiting: "◆", blocked: "!", parked: "·", review: "◇", done: "✓", cancelled: "×" };
-export function renderTaskGraph(state, { timeline = true, graph = true } = {}) {
+const coreGlyphs = { queued: "○", doing: "✳", waiting: "◆", blocked: "!", parked: "·", review: "◇", done: "✓", cancelled: "×" };
+/** Text graph of the task; a host may pass its own status glyphs and star, the defaults stay the core set. */
+export function renderTaskGraph(state, { timeline = true, graph = true, glyphs = coreGlyphs, star = "★" } = {}) {
   const view = taskStateView(state);
   const lines = [`${view.title}（${view.taskId}）`, `revision ${view.revision}`];
   function row(item, prefix) {
-    lines.push(`${prefix}${glyphs[item.status]} ${item.title}${item.progress ? ` ${item.progress.done}/${item.progress.total}` : ""}${item.star ? " ★" : ""}${item.status === "review" ? " 待驗收" : ""}${item.nextAction ? ` — ${item.nextAction}` : ""}${item.review ? `；驗收者 ${item.review.reviewer}；再看 ${item.review.revisitAt}` : ""}`);
+    lines.push(`${prefix}${glyphs[item.status]} ${item.title}${item.progress ? ` ${item.progress.done}/${item.progress.total}` : ""}${item.star ? ` ${star}` : ""}${item.status === "review" ? " 待驗收" : ""}${item.nextAction ? ` — ${item.nextAction}` : ""}${item.review ? `；驗收者 ${item.review.reviewer}；再看 ${item.review.revisitAt}` : ""}`);
     item.children.forEach((child, index) => row(child, graph ? (index === item.children.length - 1 ? "╰─ " : "├─ ") : "  "));
   }
   view.tree.forEach((item) => row(item, ""));

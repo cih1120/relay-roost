@@ -73,7 +73,7 @@ test("父項區分同名子項，重名保留歧義，NFC 不合併全形文字"
 test("等待卡住與星號後代自動展開，三層分支保留父層接線", () => {
   const tree = parseTodos("## 待辦\n1. 主項\n   - 甲\n     - 等待 <!-- todo status=waiting -->\n     - 卡住 <!-- todo status=blocked -->\n   - 乙\n     - 核對");
   tree[0].children[1].children[0].star = true;
-  assert.equal(renderTodos(tree), "◆ 1 待回答 · ! 1 受阻 · · 1 · ★ 1 未核對\n\n· 主項\n├─ · 甲\n│ ├─ ◆ 等待\n│ ╰─ ! 卡住\n╰─ · 乙\n  ╰─ · 核對 ★1");
+  assert.equal(renderTodos(tree), "◊ 1 待回答 · ! 1 受阻 · · 1 · ✶ 1 未核對\n\n· 主項\n├─ · 甲\n│ ├─ ◊ 等待\n│ ╰─ ! 卡住\n╰─ · 乙\n  ╰─ · 核對 ✶1");
 });
 
 function fixture(t) {
@@ -94,7 +94,7 @@ test("工作線未核對報告標星，核對後消失，改寫後恢復", (t) =
   let tree = readTaskTodos(dir);
   assert.equal(tree[0].children[0].star, true);
   assert.equal(tree[0].children[1].star, false);
-  assert.match(renderTodos(tree), /★1/);
+  assert.match(renderTodos(tree), /✶1/);
   ackReport(dir, "lines/施工/report.md");
   assert.equal(readTaskTodos(dir)[0].children[0].star, false);
   put("lines/施工/report.md", "Status: done\n補充結果");
@@ -123,7 +123,7 @@ test("36／46／80 欄中文截斷不越界，窄版保留狀態與星數", () =
       const output = renderTodos(tree, { columns, expand });
       assert.ok(output.split("\n").every((line) => displayWidth(line) <= columns));
       assert.match(output, /…/);
-      assert.match(output, /!.*★1/);
+      assert.match(output, /!.*✶1/);
       assert.equal(output.includes("大 "), false);
     }
   }
@@ -131,7 +131,7 @@ test("36／46／80 欄中文截斷不越界，窄版保留狀態與星數", () =
 
 test("待辦狀態使用指定靜態符號", () => {
   const tree = parseTodos("## 待辦\n" + ["todo", "doing", "waiting", "blocked", "review", "parked", "done", "dropped", "unset"].map((status, i) => `${i + 1}. 狀態 <!-- todo status=${status} -->`).join("\n"));
-  assert.deepEqual(renderTodos(tree).split("\n").slice(2).filter((line) => line !== "│").map((line) => line[0]), ["○", "▶", "◆", "!", "◇", "=", "✓", "×", "·"]);
+  assert.deepEqual(renderTodos(tree).split("\n").slice(2).filter((line) => line !== "│").map((line) => line[0]), ["◦", "➞", "◊", "!", "⍚", "=", "✓", "✗", "·"]);
 });
 
 test("未綁定命令明確拒絕，不嘗試連線終端", (t) => {
@@ -141,4 +141,14 @@ test("未綁定命令明確拒絕，不嘗試連線終端", (t) => {
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr + result.stdout, /尚未綁定任務/);
+});
+
+test("80 欄摘要把未核對數靠右、前面不留孤立的「·」；較窄時仍以 · 接續", () => {
+  const tree = parseTodos("## 待辦\n1. 主項 <!-- todo status=doing line=施工 -->\n2. 等待 <!-- todo status=waiting -->");
+  tree[0].star = true;
+  const wide = renderTodos(tree, { columns: 80 }).split("\n")[0];
+  assert.equal(displayWidth(wide), 80);
+  assert.match(wide, /^◊ 1 待回答 · ➞ 1 進行 {2,}✶ 1 未核對$/);
+  assert.doesNotMatch(wide, /·\s+✶/);
+  assert.equal(renderTodos(tree, { columns: 46 }).split("\n")[0], "◊ 1 待回答 · ➞ 1 · ✶ 1 未核對");
 });

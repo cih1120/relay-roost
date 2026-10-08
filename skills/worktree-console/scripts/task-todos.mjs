@@ -3,8 +3,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { displayWidth, graphemes } from "./display-width.mjs";
 import { unacked, readTaskFolder } from "./task-board.mjs";
+import { TODO_GLYPHS as glyphs, STAR } from "./fork-glyphs.mjs";
 
-const glyphs = { todo: "○", doing: "▶", waiting: "◆", blocked: "!", review: "◇", parked: "=", done: "✓", dropped: "×", unset: "·" };
+const STATUSES = new Set(["todo", "doing", "waiting", "blocked", "review", "parked", "done", "dropped", "unset"]);
 
 function itemOf(text) {
   const metadata = {};
@@ -12,7 +13,7 @@ function itemOf(text) {
     for (const match of fields.matchAll(/\b(id|status|line)=([^\s]+)/g)) metadata[match[1]] = match[2];
     return "";
   }).trim().replace(/\s+/g, " ");
-  return { id: metadata.id || null, title, status: Object.hasOwn(glyphs, metadata.status) ? metadata.status : "unset", line: metadata.line ?? null, star: false, children: [] };
+  return { id: metadata.id || null, title, status: STATUSES.has(metadata.status) ? metadata.status : "unset", line: metadata.line ?? null, star: false, children: [] };
 }
 
 // Title-based identities survive reordering, but renaming without an explicit id changes identity.
@@ -106,19 +107,21 @@ export function renderTodos(tree, { columns = 46, expand = false } = {}) {
   const labels = { waiting: "待回答", blocked: "受阻", review: "待驗收", doing: "進行", todo: "待辦", parked: "停泊", unset: "未設定" };
   const summary = Object.entries(labels).filter(([status]) => counts[status]).map(([status, label]) =>
     `${glyphs[status]} ${counts[status]}${columns >= 80 || (columns > 36 && ["waiting", "blocked", "review"].includes(status)) ? ` ${label}` : ""}`);
-  if (!summary.length) summary.push("沒有未完成項目");
-  if (reportCount) summary.push(`★ ${reportCount}${columns > 36 ? " 未核對" : ""}`);
-  output.push(truncate(summary.join(" · "), columns), "");
+  const open = summary.length ? summary.join(" · ") : "沒有未完成項目";
+  const star = reportCount ? `${STAR} ${reportCount}${columns > 36 ? " 未核對" : ""}` : "";
+  const gap = columns - displayWidth(open) - displayWidth(star);
+  // A full-width summary right-aligns the unread count instead of chaining it, so no separator dangles before it.
+  output.push(truncate(!star ? open : columns >= 80 && gap >= 2 ? open + " ".repeat(gap) + star : `${open} · ${star}`, columns), "");
   function stars(item) { return Number(item.star) + item.children.reduce((sum, child) => sum + stars(child), 0); }
   function attention(item) { return item.star || ["waiting", "blocked", "review"].includes(item.status) || item.children.some(attention); }
   function row(item, prefix, continuation = "") {
     const collapsed = item.children.length && (item.status === "done" || (!expand && !attention(item)));
     const count = collapsed ? stars(item) : Number(item.star);
-    const suffix = `${item.ambiguous ? " (?)" : ""}${collapsed ? `（${item.children.length} 子項）` : ""}${count ? ` ★${count}` : ""}`;
+    const suffix = `${item.ambiguous ? " (?)" : ""}${collapsed ? `（${item.children.length} 子項）` : ""}${count ? ` ${STAR}${count}` : ""}`;
     const lead = `${prefix}${prefix ? " " : ""}${glyphs[item.status]} `;
     const fixed = displayWidth(lead + suffix);
     if (fixed <= columns) output.push(lead + truncate(item.title, columns - fixed) + suffix);
-    else output.push(truncate(`${glyphs[item.status]}${count ? ` ★${count}` : ""}`, columns));
+    else output.push(truncate(`${glyphs[item.status]}${count ? ` ${STAR}${count}` : ""}`, columns));
     if (!collapsed && item.children.length) {
       item.children.forEach((node, index) => {
         const last = index === item.children.length - 1;

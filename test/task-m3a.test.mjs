@@ -14,6 +14,7 @@ import { prepareHandoff } from "../skills/worktree-console/scripts/task-claims.m
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 import { validateTaskState as validateCoreState } from "../skills/worktree-console/scripts/task-core-schema.mjs";
 import { readTaskTodos, renderTodos } from "../skills/worktree-console/scripts/task-todos.mjs";
+import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 function isolated(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-m3a-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); const env = { ...process.env, CLAUDE_HOME: dir, WORKTREE_CONSOLE_HOME: path.join(dir, "console"), WORKTREE_CONSOLE_TASKS_DIR: path.join(dir, "tasks") }; for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID", "COMMANDER_REGISTRY_DIR", "COMMANDER_RECEIPTS_DIR"]) delete env[key]; return { dir, env }; }
 function cli(env, ...args) { const result = spawnSync(process.execPath, [path.join(scripts, "console.mjs"), ...args], { env, encoding: "utf8" }); assert.equal(result.status, 0, result.stdout + result.stderr); return result.stdout.trim(); }
 function command(root, operation, data) { return executeCoreCommand(root, operation, { commandId: crypto.randomUUID(), expectedRevision: readTask(root).revision, actor: { host: "local", id: "驗收者" }, data }); }
@@ -29,7 +30,7 @@ test("M3a 無 registry 三步首次使用顯示兩小項進度與建立時間線
   const { env } = isolated(t); cli(env, "task-mode", "enable", "--todo-graph"); const root = JSON.parse(cli(env, "task-new", "登入改善任務")).task;
   const group = JSON.parse(cli(env, "task", "item", "add", "--title", "登入改善", "--id", "login")).result.id;
   cli(env, "task", "item", "add", "--title", "整理錯誤訊息", "--parent", group, "--criterion", "訊息清楚"); cli(env, "task", "item", "add", "--title", "修正重複送出", "--parent", group, "--criterion", "只送一次");
-  const output = cli(env, "task-todos"); assert.match(output, /登入改善 0\/2/); assert.match(output, /├─ ○ 整理錯誤訊息/); assert.match(output, /╰─ ○ 修正重複送出/); assert.match(output, /建立任務/);
+  const output = cli(env, "task-todos"); assert.match(output, /登入改善 0\/2/); assert.match(output, /├─ ◦ 整理錯誤訊息/); assert.match(output, /╰─ ◦ 修正重複送出/); assert.match(output, /建立任務/);
   const state = readTask(root); for (const key of ["runs", "claims", "lines", "questions", "decisions", "authorizations"]) assert.equal(Object.hasOwn(state, key), false);
   const events = state.events;
   assert.throws(() => command(root, "item add", { id: "未提交", kind: "leaf", parentId: "missing", title: "不應出現", order: 0, nextAction: "驗收", sourceRef: "README.md", completionPolicy: [{ criterion: "證據", target: "report.md", evidenceType: "report", verifier: "human" }] }), { code: "INVALID_STATE" });
@@ -110,11 +111,13 @@ test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收並計入完�
   const tree = readTaskTodos(dir);
   assert.equal(tree[0].children[5].status, "parked");
   const output = renderTodos(tree, { columns: 120 });
-  assert.equal(output.split("\n")[0], "◆ 1 待回答 · ! 1 受阻 · ◇ 1 待驗收 · ▶ 1 進行 · ○ 1 待辦 · = 1 停泊 · ★ 1 未核對");
+  const summary = output.split("\n")[0];
+  assert.match(summary, /^◊ 1 待回答 · ! 1 受阻 · ⍚ 1 待驗收 · ➞ 1 進行 · ◦ 1 待辦 · = 1 停泊 +✶ 1 未核對$/);
+  assert.equal(displayWidth(summary), 120);
   assert.match(output, /├─ = 工作 parked/);
-  assert.match(output, /╰─ ✓ 工作 done ★1/);
-  assert.match(renderTodos(tree, { columns: 46 }).split("\n")[0], /^◆ 1 待回答 · ! 1 受阻 · ◇ 1 待驗收 · ▶ 1/);
-  assert.match(renderTodos(tree, { columns: 36 }).split("\n")[0], /^◆ 1 · ! 1 · ◇ 1 · ▶ 1 · ○ 1 · = 1/);
+  assert.match(output, /╰─ ✓ 工作 done ✶1/);
+  assert.match(renderTodos(tree, { columns: 46 }).split("\n")[0], /^◊ 1 待回答 · ! 1 受阻 · ⍚ 1 待驗收 · ➞ 1/);
+  assert.match(renderTodos(tree, { columns: 36 }).split("\n")[0], /^◊ 1 · ! 1 · ⍚ 1 · ➞ 1 · ◦ 1 · = 1/);
 });
 
 for (const invalid of ["lineId", "generation"]) test(`M3a fork validate 拒絕核心有效的錯誤 ${invalid}`, t => {
