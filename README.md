@@ -93,6 +93,23 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 
 `templates/prompt.md` is a complete working example: what to ask about, how to write testable acceptance criteria, and the goal file layout.
 
+## Fork notes
+
+### 三步開始待辦線圖
+
+1. 說「啟用待辦線圖」：agent 執行 `console.mjs task-mode enable --todo-graph`。
+2. 說「建立登入改善任務：整理錯誤訊息、修正重複送出」：agent 用 `task-new` 與 `task item add` 建立有完成條件的待辦，回傳實際位置。
+3. 說「看待辦」：`task-todos` 顯示文字階層、`0/2` 與已提交事件時間線。
+
+不需要 Herdr pane、commander registry 或手改 JSON。README 只放目的、範圍、spec；`task-state.json` 是正本，`board.md` 是生成離線快照。
+`task report submit --item <id> --evidence <path> --reviewer <role>` 可直接回報；`task report accept --id <report-id> --by <role>` 同交易完成小項與父項。讀過（ack）不等於驗收。
+設定放在 `$WORKTREE_CONSOLE_HOME/task-mode.json`，未設定預設關閉、不改原 session 操作；`task-new`／`task-bind` 明確啟用。
+任務位置優先序為 `WORKTREE_CONSOLE_TASKS_DIR`、設定的 `tasksDir`、`${CLAUDE_HOME:-~/.claude}/worktree-console/tasks`。
+每任務 `.console/config.json` 有 `todoGraph:false`／`boardPath:"board.md"` 預設；啟用線圖時，新任務繼承全域設定。關線圖不停止驗收傳播。
+`task-bind <資料夾>` 選取已有 `task-state.json` 的資料夾；Markdown-only 匯入與 Focus 線圖屬後續階段，不會直接覆寫舊文件。
+共用核心檔案為 `task-core-{schema,commands,generated,home,cli}.mjs`、`task-store.mjs`、`task-completion.mjs` 和 `display-width.mjs`。
+`task-{schema,commands,generated,home}.mjs` 的 commander 綁定、runs／claims、待答／決策台帳與窄欄硬限制留在 fork；既有 session 範圍不由共用任務選取改變。
+
 ## Development
 
 ```sh

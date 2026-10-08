@@ -1,0 +1,35 @@
+---
+name: task-writing
+description: Create and update worktree-console tasks, completion criteria, reports and acceptance through the task CLI. Use for enabling todo graphs, breaking work into items, reporting results, or writing task summaries.
+---
+
+# Task writing
+
+## First use: three steps
+
+1. When asked to enable todo graphs, run `console.mjs task-mode enable --todo-graph`.
+2. Create the requested task with `task-new <title>`. Add items with `task item add --title <verb + object> --criterion <observable completion condition>`; use a group only when it has children (`--parent <group-id>`). Write purpose, scope and specification links in README, not progress.
+3. Run `task-todos`. Show the actual task folder, leaf progress and committed timeline. No manual JSON editing or session registry is needed.
+
+Commands use `node <plugin>/skills/worktree-console/scripts/console.mjs`.
+For a known existing state folder, use `task-bind <folder>`; Markdown-only folders need a separately previewed import, not an overwrite.
+
+## Update and verify
+
+1. Read `task read` and the current evidence. Keep stable IDs independent of names; ordering is not a dependency.
+2. Give each leaf a completion criterion, target, evidence type and verifier before work. Give the next action one executable verb and object. Keep summaries single-line and free of terminal controls; put detail in linked evidence.
+3. Submit results with `task report submit --item <id> --evidence <path> --reviewer <role>`. Attempt/spec identities default to the current item; pass `--attempt` and `--spec-revision` for a delayed result so it stays historical.
+4. The assigned reviewer runs `task report accept --id <report-id> --by <role>` or `report reject --reason <unmet condition>`. An exit code, a worker's claim or `report ack` is not acceptance. Successful acceptance completes the leaf and eligible parent in one transaction.
+5. Reopen changed scope with `task item reopen --id <id> --reason <reason>`; old results cannot complete the new attempt. Empty/all-cancelled groups are not 100% complete. Model overall acceptance as another leaf when needed.
+
+State changes use typed CLI commands; `task --file` is for structured agent requests.
+On a revision conflict, reread and decide again. `task-state.json` is authoritative;
+board is a generated offline snapshot with taskId, revision and generation time.
+Use README for human context; do not edit board or duplicate progress in README.
+Acceptance does not grant commit, deployment or cleanup permission.
+
+## Fork-only text policy
+
+When writing a task with work lines, runner/commander ownership or Herdr session
+labels, read [fork-writing.md](fork-writing.md) for narrow display-cell limits and
+naming rules. Those restrictions do not apply to the shared standalone task core.

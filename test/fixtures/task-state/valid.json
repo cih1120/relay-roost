@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "taskId": "synthetic-task",
+  "revision": 3,
+  "title": "合成驗證任務",
+  "timezone": "Asia/Taipei",
+  "createdAt": "2026-10-01T09:00:00+08:00",
+  "updatedAt": "2026-10-02T10:00:00+08:00",
+  "items": [
+    { "id": "group", "kind": "group", "title": "合成大項", "order": 0, "status": "doing", "nextAction": "驗收子項", "sourceRef": "README.md", "attemptId": "group-a1", "specRevision": 1, "blockedBy": [] },
+    { "id": "leaf", "kind": "leaf", "parentId": "group", "lineId": "line", "title": "合成小項", "order": 0, "status": "done", "nextAction": "保留證據", "sourceRef": "spec.md", "attemptId": "leaf-a2", "specRevision": 2, "blockedBy": [], "scheduledFor": "2026-10-02", "dueAt": "2026-10-02T18:00:00+08:00", "revisitAt": "2026-10-03T09:00:00+08:00", "reopened": { "reason": "規格已更新", "previousAttemptId": "leaf-a1" }, "completionPolicy": [{ "criterion": "輸出符合規格", "target": "result.json", "evidenceType": "檔案", "verifier": "測試程式" }] }
+  ],
+  "questions": [{ "id": "question", "text": "採用哪個合成方案？", "options": ["甲", "乙"], "recommendation": "甲", "status": "answered", "answer": "甲", "sourceRef": "spec.md", "affectedItemIds": ["leaf"] }],
+  "decisions": [{ "id": "decision", "text": "採用甲", "decidedAt": "2026-10-02T09:00:00+08:00", "sourceRef": "合成回答", "supersedes": [], "affectedItemIds": ["leaf"] }],
+  "authorizations": [{ "id": "authorization", "text": "允許合成檔案驗證", "decidedAt": "2026-10-02T09:00:00+08:00", "sourceRef": "合成授權", "supersedes": [], "affectedItemIds": ["leaf"], "scope": "僅隔離測試" }],
+  "lines": [{ "id": "line", "label": "合成工作線", "worktree": "synthetic/worktree", "ownerRole": "worker" }],
+  "runs": [{ "id": "run", "itemId": "leaf", "attemptId": "leaf-a2", "specRevision": 2, "executor": { "host": "synthetic", "id": "executor" }, "mode": "independent", "startedAt": "2026-10-02T09:00:00+08:00", "endedAt": "2026-10-02T09:30:00+08:00", "resultRef": "runs/run/result.json", "status": "completed" }],
+  "reports": [{ "id": "report", "itemId": "leaf", "runId": "run", "attemptId": "leaf-a2", "specRevision": 2, "outcome": "符合條件", "evidence": ["runs/run/result.json"], "acceptance": { "status": "accepted", "by": "合成驗收者", "at": "2026-10-02T10:00:00+08:00" }, "ack": false }],
+  "claims": [{ "id": "claim", "role": "commander", "owner": { "host": "synthetic", "id": "owner" }, "generation": 1, "handoffRequest": null, "successor": null, "phase": "active" }],
+  "events": [{ "id": "event", "revision": 3, "entity": { "type": "items", "id": "leaf" }, "actor": { "host": "synthetic", "id": "owner" }, "occurredAt": "2026-10-02T09:30:00+08:00", "recordedAt": "2026-10-02T10:00:00+08:00", "commandId": "synthetic-command" }]
+}

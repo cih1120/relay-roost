@@ -1,0 +1,178 @@
+import fs from "node:fs";
+import { randomUUID, createHash } from "node:crypto";
+import { parseArgs } from "node:util";
+import { atomicWrite, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
+import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
+import { generateTaskViews } from "./task-generated.mjs";
+import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
+import { activeRun, launchTaskRun } from "./task-runs.mjs";
+import { taskRunHost } from "./task-run-host.mjs";
+import { applyTaskOperation } from "./task-core-commands.mjs";
+import { validateTaskState } from "./task-schema.mjs";
+
+const text = (value, name) => {
+  if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
+  return value;
+};
+function keys(value, allowed) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("INVALID_COMMAND", "指令資料必須是物件");
+  for (const key of Object.keys(value)) if (!allowed.includes(key)) fail("INVALID_COMMAND", `不支援欄位：${key}`);
+}
+function find(state, collection, id) {
+  const row = state[collection].find((entry) => entry.id === id);
+  if (!row) fail("NOT_FOUND", `找不到 ${collection}：${id}`);
+  return row;
+}
+function add(state, collection, row) {
+  text(row.id, "id");
+  if (state[collection].some((entry) => entry.id === row.id)) fail("DUPLICATE_ID", "ID 已存在");
+  state[collection].push(row);
+  return { id: row.id };
+}
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+  return value;
+}
+function requestHash(command, envelope) {
+  return createHash("sha256").update(JSON.stringify(canonical({ command, actor: envelope.actor, data: envelope.data }))).digest("hex");
+}
+function durableResult(root, run) {
+  const file = taskPath(root, `runs/${run.id}/result.json`);
+  if (!fs.existsSync(file)) return null;
+  const result = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (result.run?.id !== run.id || result.run.itemId !== run.itemId || result.run.attemptId !== run.attemptId || result.run.specRevision !== run.specRevision
+    || result.report?.runId !== run.id || result.report.itemId !== run.itemId || result.report.attemptId !== run.attemptId || result.report.specRevision !== run.specRevision
+    || result.submission?.data?.id !== run.id || !Number.isFinite(Date.parse(result.submittedAt))
+    || result.requestHash !== requestHash("run submit", result.submission)) fail("INVALID_RESULT", "durable 結果的來源或指令身分不符");
+  return result;
+}
+function typedOperation(root, state, command, data, now, actor, fault, submission) {
+  switch (command) {
+    case "question answer": {
+      keys(data, ["id", "answer", "operations"]);
+      const question = find(state, "questions", data.id);
+      if (question.status !== "open") fail("QUESTION_CLOSED", "問題已回答或撤回");
+      question.answer = text(data.answer, "answer"); question.status = "answered";
+      const results = [];
+      if (data.operations !== undefined && !Array.isArray(data.operations)) fail("INVALID_COMMAND", "operations 必須是陣列");
+      for (const op of data.operations ?? []) {
+        keys(op, ["command", "data"]);
+        if (!["item add", "item update", "item move", "item reopen", "item cancel", "decision record"].includes(op.command)) fail("INVALID_COMMAND", "回答只接受項目與決策 typed operations");
+        results.push(typedOperation(root, state, op.command, op.data, now, actor, fault));
+      }
+      return { id: question.id, operations: results };
+    }
+    case "decision record": {
+      keys(data, ["id", "text", "sourceRef", "supersedes", "affectedItemIds"]);
+      return add(state, "decisions", { ...data, id: data.id ?? randomUUID(), decidedAt: now, supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
+    }
+    case "run start": {
+      keys(data, ["id", "itemId", "executor", "mode", "owner", "hostIds", "launch"]);
+      const item = find(state, "items", data.itemId);
+      if (item.kind !== "leaf" || ["done", "cancelled", "review"].includes(item.status)) fail("RUN_STATE", "只有未完成小項可啟動 run");
+      if (state.runs.some((run) => run.itemId === item.id && run.attemptId === item.attemptId && activeRun(run))) fail("RUN_ACTIVE", "目前 attempt 已有未收回 run");
+      const run = { ...data, owner: data.owner ?? actor, hostIds: data.hostIds ?? (process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, session: actor.id, socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION ?? "" } : {}), id: data.id ?? randomUUID(), attemptId: item.attemptId, specRevision: item.specRevision, startedAt: now, endedAt: null, resultRef: null, status: "running" };
+      if (run.launch) {
+        keys(run.launch, ["argv", "cwd", "report"]);
+        keys(run.launch.report, ["evidence", "review"]);
+        if (item.completionPolicy.some((criterion) => criterion.verifier !== "sha256") && !run.launch.report.review) fail("REVIEW_REQUIRED", "runner 交付須指定驗收者與下一步");
+        run.launchLabel = `r-${createHash("sha256").update(JSON.stringify([state.taskId, run.id])).digest("hex").slice(0, 10)}`;
+        run.hostIds.ownerPane = run.hostIds.pane;
+      }
+      checkQueueOwner(state, run.owner);
+      add(state, "runs", run);
+      checked(state, validateTaskState);
+      atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
+      item.status = "doing"; item.nextAction = "等待 run 交付結果";
+      return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision };
+    }
+    case "run submit": {
+      keys(data, ["id", "reportId", "outcome", "evidence", "review"]);
+      const run = find(state, "runs", data.id);
+      if (!activeRun(run)) fail("RUN_FINISHED", "run 已提交結果");
+      if (!sameIdentity(run.executor, actor)) fail("EXECUTOR_MISMATCH", "只有原 run 執行者可提交結果");
+      const item = find(state, "items", run.itemId);
+      const durable = durableResult(root, run);
+      if (durable && (durable.submission.commandId !== submission.commandId || durable.requestHash !== requestHash(command, submission))) fail("DURABLE_RESULT_PENDING", "此 run 已有待補收結果，請先 read，不可另交第二份");
+      const submittedAt = durable?.submittedAt ?? now;
+      const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome: data.outcome, evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
+      add(state, "reports", report);
+      run.endedAt = submittedAt; run.status = "completed";
+      delete run.nextAction;
+      run.resultRef = `runs/${run.id}/result.json`;
+      evaluateCompletion(root, item, report, submittedAt, data.review);
+      checked(state, validateTaskState);
+      if (!durable) atomicWrite(taskPath(root, run.resultRef, true), JSON.stringify({ run, report, submittedAt, submission, requestHash: requestHash(command, submission) }, null, 2) + "\n", fault);
+      return { id: report.id, history: report.history, status: item.status };
+    }
+    default:
+      if (command === "item reopen" && data.attemptId && state.runs.some((run) => run.itemId === data.id && run.attemptId === data.attemptId)) fail("REUSED_ATTEMPT", "重開不可重用 attempt");
+      return applyTaskOperation(root, state, command, data, now);
+  }
+}
+function transaction(root, command, envelope, options) {
+  keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
+  if (command !== "read") {
+    keys(envelope.actor, ["host", "id"]);
+    text(envelope.actor.host, "actor.host"); text(envelope.actor.id, "actor.id");
+  }
+  const generate = (state) => {
+    const errors = [];
+    try { atomicWrite(taskPath(root, ".console/events.json"), JSON.stringify(state.events, null, 2) + "\n", options.fault); }
+    catch (error) { errors.push(`事件鏡像：${error.message}`); }
+    return [...errors, ...generateTaskViews(root, state, options.viewFault)];
+  };
+  return { ...envelope, validate: validateTaskState, requestHash: requestHash(command, envelope), fault: options.fault, generate, apply(state, now) {
+    if (command !== "run submit") checkQueueOwner(state, envelope.actor);
+    const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope);
+    propagateCompletion(state);
+    return result;
+  } };
+}
+export function executeTaskCommand(root, command, envelope = {}, options = {}) {
+  if (command === "handoff prepare") return { result: prepareHandoff(root, { ...envelope.data, owner: envelope.actor }), revision: readTask(root, validateTaskState).revision, viewErrors: [] };
+  if (command === "handoff accept") return { result: acceptHandoff(root, envelope.data.id, envelope.actor), revision: readTask(root, validateTaskState).revision, viewErrors: [] };
+  if (["read", "validate"].includes(command)) return withTaskLock(root, (initial, commit) => {
+    const collectionErrors = [];
+    for (const run of initial.runs.filter(activeRun)) {
+      try {
+        const durable = durableResult(root, run);
+        let submission = durable?.submission;
+        const pendingPath = taskPath(root, `runs/${run.id}/submission.json`);
+        if (!submission && fs.existsSync(pendingPath)) {
+          const pending = JSON.parse(fs.readFileSync(pendingPath, "utf8"));
+          if (pending.run?.id !== run.id || pending.run.itemId !== run.itemId || pending.run.attemptId !== run.attemptId || pending.run.specRevision !== run.specRevision || pending.submission?.data?.id !== run.id) fail("INVALID_RESULT", "runner 結果來源身分不符");
+          submission = pending.submission;
+        }
+        if (!submission) continue;
+        const current = readTask(root, validateTaskState);
+        commit(transaction(root, "run submit", { ...submission, expectedRevision: current.revision }, options));
+      } catch (error) { collectionErrors.push(`run ${run.id}：${error.message}`); }
+    }
+    const state = readTask(root, validateTaskState);
+    const viewErrors = transaction(root, "read", {}, options).generate(state);
+    return command === "read" ? { state, revision: state.revision, viewErrors, collectionErrors } : { ok: collectionErrors.length === 0, revision: state.revision, viewErrors, collectionErrors };
+  }, validateTaskState);
+  return commitTask(root, transaction(root, command, envelope, options));
+}
+export async function taskMain(args) {
+  try {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { dir: { type: "string" }, file: { type: "string" } } });
+    if (!values.dir) fail("TASK_REQUIRED", "task 必須明確指定 --dir <任務資料夾>");
+    const command = positionals.join(" ");
+    const envelope = values.file ? JSON.parse(fs.readFileSync(values.file, "utf8")) : {};
+    const result = command === "run launch"
+      ? { result: await launchTaskRun(values.dir, envelope.data.id, taskRunHost(values.dir)), revision: readTask(values.dir, validateTaskState).revision, viewErrors: [] }
+      : executeTaskCommand(values.dir, command, envelope);
+    if (command === "run start" && envelope.data?.launch) {
+      result.launch = await launchTaskRun(values.dir, result.result.id, taskRunHost(values.dir));
+      result.revision = readTask(values.dir, validateTaskState).revision;
+    }
+    console.log(JSON.stringify(result));
+    return result.viewErrors.length || result.collectionErrors?.length ? 2 : 0;
+  } catch (error) {
+    console.log(JSON.stringify({ ok: false, code: error.code ?? "ERROR", message: error.message, errors: error.errors }));
+    return 1;
+  }
+}

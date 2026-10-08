@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 99,
+  "taskId": "synthetic-invalid",
+  "revision": 0,
+  "title": "合成未知版本任務",
+  "timezone": "Asia/Taipei",
+  "createdAt": "2026-10-01T09:00:00+08:00",
+  "updatedAt": "2026-10-01T09:00:00+08:00",
+  "items": [],
+  "questions": [],
+  "decisions": [],
+  "authorizations": [],
+  "lines": [],
+  "runs": [],
+  "reports": [],
+  "claims": [],
+  "events": []
+}
