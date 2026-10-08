@@ -4,6 +4,8 @@ description: 立刻把目前的 Claude Code session 交棒給新 session：先�
 ---
 
 # Handoff
+撰寫交接原因、名稱或交接訊息前，先讀 [task-writing](../task-writing/SKILL.md)。
+
 
 交棒的實際流程由本 plugin 的 Stop hook（`hooks/auto-handoff.mjs`）執行，這個 skill 只負責觸發與設定。
 

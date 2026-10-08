@@ -4,6 +4,8 @@ description: 在單一 Claude Code session 透過 orca CLI 或 herdr 當中控�
 ---
 
 # Worktree Console
+撰寫任務欄位、工作線名稱或狀態訊息前，先讀 [task-writing](../task-writing/SKILL.md)。
+
 
 把這個 session 當中控台：一張 Linear 票對應一個 worktree 與一個長駐的 claude 子 session。中控台負責開票對齊、轉達問題、送指令、看板與關閉，不能做的事見〈界線〉。一個中控台管 Orca 裡所有 repo 的 claude session。
 
