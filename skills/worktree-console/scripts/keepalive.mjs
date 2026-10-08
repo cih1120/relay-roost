@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { CACHE_HANDOFF_TEXT } from "../../../hooks/auto-handoff.mjs";
 import { KEEPALIVE_REPLY, KEEPALIVE_TEXT, sessionTag, sessionTranscript, takeoverPrompt, watcherPrompt } from "./lib.mjs";
+import { readCommanderScope } from "./commander-scope.mjs";
 
 // The prompt cache lives an hour from the last model call; 10 minutes are left for polling and writing the handoff note.
 export const KEEPALIVE_AFTER_MS = 50 * 60 * 1000;
@@ -82,7 +83,7 @@ export function keepaliveStep(
   rows,
   prev,
   now = Date.now(),
-  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)) } = {},
+  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)), scope = readCommanderScope() } = {},
 ) {
   const state = {};
   const actions = [];
@@ -90,6 +91,7 @@ export function keepaliveStep(
   const seen = new Set();
   for (const row of rows) {
     for (const session of row.sessions) {
+      if (!scope.mutation({ handle: session.handle, cwd: row.path, agent: session.agent }).ok) continue;
       seen.add(session.paneKey);
       const agent = session.agent;
       const status = session.realStatus ?? session.status;
@@ -114,7 +116,7 @@ export function keepaliveStep(
       } else if (rec.phase === "kept" && agent && stopAt === rec.keptAt && keepable(session, status) && now - rec.keptAt >= KEEPALIVE_AFTER_MS) {
         const tokens = contextOf(row, session);
         if (typeof tokens === "number" && tokens >= HANDOFF_TOKENS) {
-          rec = { ...rec, phase: "handing", handAt: now, tokens };
+          rec = { ...rec, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
           actions.push({ type: "handoff", row, session, tag, text: CACHE_HANDOFF_TEXT, tokens });
         } else rec = { ...rec, phase: "expired", tokens: tokens ?? null };
       }

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { git, ownRecord, readDisposable, readTasks, realpath, writeDisposable, writeTasks } from "./lib.mjs";
 import { terminalKind } from "./terminals.mjs";
+import { checkMutation, readCommanderScope } from "./commander-scope.mjs";
+import { maybeTerminals } from "./terminals.mjs";
 
 // A tab that has not shown up this long after the worktree was opened counts as closed.
 export const UNSEEN_MS = 5 * 60 * 1000;
@@ -27,6 +29,9 @@ export function dropBranch(rec, commits = commitsSince(rec)) {
 }
 
 export function removeTemp(rec) {
+  const manager = maybeTerminals();
+  const decision = manager ? checkMutation(manager, { path: rec.path }) : readCommanderScope().mutation({ path: rec.path, alive: true });
+  if (!decision.ok) return { ok: false, reason: decision.reason };
   const commits = commitsSince(rec);
   const removed = git(rec.main, ["worktree", "remove", rec.path]);
   if (!removed.ok) return { ok: false, reason: `移除 worktree 失敗：${removed.err}` };
@@ -45,6 +50,11 @@ export function sweepDisposable(terminals, now = Date.now(), { remove = removeTe
   const keep = [];
   const lines = [];
   for (const rec of list) {
+    const decision = readCommanderScope().mutation({ handle: rec.handle, path: rec.path, alive: true });
+    if (!decision.ok) {
+      keep.push(rec);
+      continue;
+    }
     if (!ownRecord(rec, source)) {
       keep.push(rec);
       continue;
@@ -71,7 +81,7 @@ export function sweepDisposable(terminals, now = Date.now(), { remove = removeTe
   }
   if (JSON.stringify(keep) !== JSON.stringify(list)) writeDisposable(keep);
   const tasks = readTasks();
-  const live = Object.fromEntries(Object.entries(tasks).filter(([k, v]) => !ownRecord(v, source) || panes.has(k) || now - (v.at ?? 0) < TASK_PRUNE_MS));
+  const live = Object.fromEntries(Object.entries(tasks).filter(([k, v]) => !readCommanderScope().mutation({ handle: v.handle, path: v.path, alive: true }).ok || !ownRecord(v, source) || panes.has(k) || now - (v.at ?? 0) < TASK_PRUNE_MS));
   if (Object.keys(live).length !== Object.keys(tasks).length) writeTasks(live);
   return lines;
 }

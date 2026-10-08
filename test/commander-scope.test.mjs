@@ -1,0 +1,422 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { readCommanderScope, checkMutation, scopeStatePath, acquireWatcher } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { HANDOFF_TOKENS, keepaliveStep, KEEPALIVE_AFTER_MS } from "../skills/worktree-console/scripts/keepalive.mjs";
+import { CACHE_HANDOFF_TEXT, KEEPALIVE_TEXT } from "../hooks/auto-handoff.mjs";
+
+const scripts = path.resolve("skills/worktree-console/scripts");
+const hook = path.resolve("hooks/auto-handoff.mjs");
+const fakeHerdr = path.resolve("test/fixtures/worktree-console/fake-herdr.mjs");
+
+function fixture(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-ownership-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const registry = path.join(root, "registry");
+  const receipts = path.join(root, "receipts");
+  fs.mkdirSync(registry);
+  fs.mkdirSync(path.join(receipts, "spawned"), { recursive: true });
+  const taskA = path.join(root, "任務 A");
+  const taskB = path.join(root, "任務 B");
+  const workA = path.join(root, "workA");
+  const workB = path.join(root, "workB");
+  const env = { ...process.env, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: receipts, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", CLAUDE_CODE_SESSION_ID: "self", WORKTREE_CONSOLE_HOME: path.join(root, "console"), WORKTREE_CONSOLE_LOG_DIR: path.join(root, "log"), AUTO_HANDOFF_HOME: path.join(root, "handoff"), CLAUDE_PROJECTS_DIR: path.join(root, "projects"), CLAUDE_HOME: path.join(root, "claude"), HERDR_BIN: fakeHerdr, FAKE_HERDR_DIR: path.join(root, "herdr"), WATCH_TIMEOUT_MS: "0", WATCH_INTERVAL_MS: "10" };
+  function register(name, task, handle, session_id, at = "2026-10-07T00:00:00Z", socket_path = env.HERDR_SOCKET_PATH) {
+    const value = { host: "herdr", handle, session_id, task, scope: { socket_path, session: "fixture" }, at };
+    fs.writeFileSync(path.join(registry, `${name}.json`), JSON.stringify(value));
+  }
+  function receipt(name, task, worktree, line = "code", gen = 1, handed = false) {
+    const file = path.join(receipts, handed ? `${name}.handed-off` : `spawned/${name}.receipt`);
+    fs.writeFileSync(file, `handoff-receipt handle=w1:p2 worktree=${JSON.stringify(worktree)} doc=${JSON.stringify(path.join(task, "lines", line, "handoff.md"))} host=herdr mode=worker gen=${gen}\n`);
+    return file;
+  }
+  register("a", taskA, "w1:p1", "self");
+  register("b", taskB, "w2:p1", "other");
+  receipt("a", taskA, workA);
+  receipt("b", taskB, workB);
+  const scope = (extra = {}) => readCommanderScope({ env, ...extra });
+  return { root, registry, receipts, taskA, taskB, workA, workB, env, register, receipt, scope };
+}
+const target = (handle, cwd, alive = true) => ({ handle, cwd, alive });
+
+function world(f) {
+  fs.mkdirSync(f.taskA, { recursive: true });
+  fs.mkdirSync(f.taskB, { recursive: true });
+  fs.writeFileSync(path.join(f.taskA, "board.md"), "## 活著的線\n");
+  fs.writeFileSync(path.join(f.taskB, "board.md"), "## 活著的線\n");
+  const app = path.join(f.root, "app");
+  fs.mkdirSync(app);
+  const git = (...args) => {
+    const r = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test", ...args], { cwd: app, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(app, "a"), "fixture\n");
+  git("add", "a");
+  git("commit", "-qm", "fixture");
+  git("worktree", "add", "-q", "-b", "PROJ-1", f.workA);
+  git("worktree", "add", "-q", "-b", "PROJ-2", f.workB);
+  fs.mkdirSync(f.env.FAKE_HERDR_DIR);
+  const specs = [["w1:p1", app, "self"], ["w1:p2", f.workA, "worker-a"], ["w2:p1", f.workB, "other"]];
+  const state = { panes: specs.map(([pane_id, cwd]) => ({ pane_id, cwd, foreground_cwd: cwd, workspace_id: pane_id.split(":")[0] })), agents: specs.map(([pane_id, cwd, value]) => ({ pane_id, cwd, agent: "claude", agent_status: "done", agent_session: { kind: "id", value } })) };
+  const stateFile = path.join(f.env.FAKE_HERDR_DIR, "state.json");
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const project = path.join(f.env.CLAUDE_PROJECTS_DIR, "fixture");
+  fs.mkdirSync(project, { recursive: true });
+  for (const [, , id] of specs) fs.writeFileSync(path.join(project, `${id}.jsonl`), [
+    { type: "user", timestamp: new Date(Date.now() - KEEPALIVE_AFTER_MS - 120000).toISOString(), message: { role: "user", content: "請完成任務。" } },
+    { type: "assistant", timestamp: new Date(Date.now() - KEEPALIVE_AFTER_MS - 60000).toISOString(), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "完成。" }] } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  const calls = () => fs.existsSync(path.join(f.env.FAKE_HERDR_DIR, "calls.log")) ? fs.readFileSync(path.join(f.env.FAKE_HERDR_DIR, "calls.log"), "utf8").trim().split("\n").map(JSON.parse) : [];
+  const run = (file, args = [], options = {}) => spawnSync(process.execPath, [file, ...args], { encoding: "utf8", env: f.env, cwd: app, ...options });
+  return { app, state, stateFile, run, calls };
+}
+
+// brief: resolves task from registry by pane handle
+test("以 pane handle 從登記找出任務", (t) => {
+  const f = fixture(t);
+  assert.equal(f.scope({ sessionId: "" }).task, f.taskA);
+  assert.equal(f.scope({ selfHandle: "not-a-pane", sessionId: "self" }).task, f.taskA);
+  f.register("new", f.taskB, "w1:p1", "changed", "2026-10-07T01:00:00Z");
+  assert.equal(f.scope({ sessionId: "" }).task, f.taskB);
+  assert.equal(f.scope({ sessionId: "", socketPath: "/other/socket" }).task, null);
+  assert.equal(f.scope({ selfHandle: "not-a-pane", sessionId: "changed" }).task, f.taskB);
+  assert.equal(f.scope({ sessionId: "" }).visible(target("w1:p1", "/console")), true);
+  assert.equal(f.scope({ sessionId: "" }).mutation(target("w1:p1", "/console")).ok, true);
+  assert.equal(f.scope({ sessionId: "", socketSession: "" }).task, null);
+});
+
+// brief: in-scope = own pane + newest receipt worktree per line
+test("範圍＝自己 pane＋每條線最新 receipt 的 worktree", (t) => {
+  const f = fixture(t);
+  f.receipt("new", f.taskA, "/new/worktree", "code", 2, true);
+  f.receipt("review", f.taskA, "/review", "review");
+  const scope = f.scope();
+  assert.equal(scope.visible(target("w1:p1", "/console", false)), true);
+  assert.equal(scope.visible(target("w1:p2", f.workA)), false);
+  assert.equal(scope.visible(target("w1:p3", "/new/worktree")), true);
+  assert.equal(scope.visible(target("w1:p4", "/review")), true);
+  assert.equal(scope.visible(target("w1:p5", "/review", false)), false);
+  assert.equal(scope.visible(target("w1:p6", "/review/subdir")), false);
+});
+
+// brief: other task sessions hidden and not mutable
+test("其他任務的 session 不顯示也不能操作", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const board = w.run(path.join(scripts, "console.mjs"), ["board", "--repo", w.app]);
+  assert.equal(board.status, 0, board.stderr);
+  assert.match(board.stdout, /PROJ-1/);
+  assert.doesNotMatch(board.stdout, /PROJ-2/);
+  for (const method of ["send", "type", "key", "closeTab"]) {
+    const code = `import {terminals} from ${JSON.stringify(path.join(scripts, "terminals.mjs"))};console.log(JSON.stringify(terminals().${method}("w2:p1", "拒絕")))`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: f.env, encoding: "utf8", cwd: w.app });
+    assert.equal(JSON.parse(r.stdout).ok, false, r.stderr);
+    assert.match(JSON.parse(r.stdout).code, /拒絕操作/);
+  }
+  const opened = w.run(path.join(scripts, "console.mjs"), ["open", "--path", f.workB, "--continue"]);
+  assert.notEqual(opened.status, 0);
+  assert.match(opened.stdout, /拒絕操作/);
+  assert.equal(w.calls().some((a) => a[1] === "create" || a[1] === "start"), false);
+  assert.equal(w.calls().some((a) => ["prompt", "send-text", "send-keys", "close"].includes(a[1])), false);
+});
+
+// brief: no task: unclaimed sessions behave as upstream, claimed ones refuse mutation
+test("沒有任務時，未認領的 session 照上游，已認領的拒絕操作", (t) => {
+  const f = fixture(t);
+  const scope = f.scope({ selfHandle: "w9:p9", sessionId: "unregistered" });
+  assert.equal(scope.task, null);
+  assert.equal(scope.visible(target("w1:p2", f.workA)), true);
+  assert.equal(scope.mutation(target("w9:p8", "/unclaimed")).ok, true);
+  assert.equal(scope.mutation(target("w1:p2", f.workA)).ok, false);
+  assert.equal(scope.mutation(target("w2:p1", f.workB)).ok, false);
+});
+
+// brief: malformed receipt refuses mutation with reason
+test("壞 receipt 讓所屬任務暫停操作並說明原因", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.receipts, "broken.handed-off"), `handoff-receipt doc="${path.join(f.taskA, "lines", "code", "handoff.md")}`);
+  const scope = f.scope();
+  assert.equal(scope.reason, null);
+  assert.match(scope.notice, /receipt 格式錯誤/);
+  assert.equal(scope.visible(target("w1:p2", f.workA)), true);
+  assert.match(scope.mutation(target("w1:p2", f.workA)).reason, /本任務的歸屬資料有問題/);
+  assert.equal(scope.mutation(target("w1:p1", "/console")).ok, true);
+  const w = world(f);
+  const board = w.run(path.join(scripts, "console.mjs"), ["board", "--repo", w.app]);
+  assert.match(board.stdout, /歸屬資料無法讀取/);
+  assert.match(board.stdout, /PROJ-1/);
+  assert.doesNotMatch(board.stdout, /PROJ-2/);
+});
+
+test("登記檔是 null 或數字時只暫停未認領的操作，不清空看板", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.registry, "null.json"), "null");
+  fs.writeFileSync(path.join(f.registry, "num.json"), "42");
+  const scope = f.scope();
+  assert.equal(scope.reason, null);
+  assert.equal(scope.task, f.taskA);
+  assert.equal(scope.visible(target("w1:p2", f.workA)), true);
+  assert.equal(scope.mutation(target("w1:p2", f.workA)).ok, true);
+  assert.equal(scope.mutation(target("w9:p9", "/unclaimed")).ok, false);
+});
+
+test("與已登記任務無關的壞收據不影響看板與操作", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.receipts, "spawned", "smoke.receipt"), "handoff-receipt mode=branch gen=1 handle=w9:p1 worktree=/tmp/x doc=/private/tmp/smoke 交接/handoff-v1.md host=paseo\n");
+  fs.writeFileSync(path.join(f.receipts, "doc.handed-off"), `handoff-receipt mode=doc gen=- title="-" handle=w1:p1 worktree=- doc=${path.join(f.taskA, "handoff-v2.md")} host=herdr\n`);
+  const scope = f.scope();
+  assert.equal(scope.reason, null);
+  assert.equal(scope.notice, null);
+  assert.equal(scope.mutation(target("w1:p2", f.workA)).ok, true);
+});
+
+test("舊格式登記（只有 task／at）不清空看板，仍認領該任務的 worker", (t) => {
+  const f = fixture(t);
+  const taskC = path.join(f.root, "任務 C");
+  const workC = path.join(f.root, "workC");
+  fs.writeFileSync(path.join(f.registry, "legacy.json"), JSON.stringify({ task: taskC, at: 1791277387.5 }));
+  f.receipt("c", taskC, workC);
+  const scope = f.scope();
+  assert.equal(scope.reason, null);
+  assert.equal(scope.notice, null);
+  assert.equal(scope.task, f.taskA);
+  assert.equal(scope.visible(target("w1:p2", f.workA)), true);
+  assert.equal(scope.visible(target("w3:p1", workC)), false);
+  assert.match(scope.mutation(target("w3:p1", workC)).reason, /其他已登記任務/);
+});
+
+test("預設 herdr server 沒有 HERDR_SESSION 時，以空字串比對登記", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.registry, "a.json"), JSON.stringify({ host: "herdr", handle: "w1:p1", session_id: "self", task: f.taskA, scope: { socket_path: "/fixture/herdr.sock", session: "" }, at: "2026-10-07T00:00:00Z" }));
+  const env = { ...f.env };
+  delete env.HERDR_SESSION;
+  const scope = readCommanderScope({ env, sessionId: "not-registered" });
+  assert.equal(scope.reason, null);
+  assert.equal(scope.task, f.taskA);
+});
+
+// brief: ownership rechecked before send
+test("送出前重新確認歸屬", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  assert.equal(f.scope().mutation(target("w1:p2", f.workA)).ok, true);
+  f.receipt("b-takes-line", f.taskB, f.workA, "new-owner");
+  const sent = w.run(path.join(scripts, "console.mjs"), ["send", "--terminal", "w1:p2", "--", "不要送出"]);
+  assert.notEqual(sent.status, 0);
+  assert.match(sent.stdout, /拒絕操作/);
+  assert.equal(w.calls().some((a) => a[0] === "agent" && a[1] === "prompt"), false);
+});
+
+// brief: watcher takeover in task A leaves task B watcher running
+test("任務 A 接手 watcher 不影響任務 B 的 watcher", async (t) => {
+  const f = fixture(t);
+  const module = path.join(scripts, "commander-scope.mjs");
+  const children = [];
+  t.after(() => { for (const child of children) child.kill(); });
+  async function start(scope) {
+    const code = `import { acquireWatcher } from ${JSON.stringify(module)};const lock=acquireWatcher(${JSON.stringify(f.env.WORKTREE_CONSOLE_HOME)},${JSON.stringify({ key: scope, reason: null })});if(!lock.ok)throw Error(JSON.stringify(lock));process.on('SIGTERM',()=>process.exit(0));process.on('exit',lock.release);console.log('ready');setInterval(()=>{},1000)`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: f.env, stdio: ["ignore", "pipe", "pipe"] });
+    children.push(child);
+    const [bytes] = await once(child.stdout, "data");
+    assert.match(bytes.toString(), /ready/);
+    return child;
+  }
+  const a = await start(f.taskA);
+  const b = await start(f.taskB);
+  const exitedA = once(a, "exit");
+  const lock = acquireWatcher(f.env.WORKTREE_CONSOLE_HOME, f.scope(), { takeover: true });
+  assert.equal(lock.ok, true);
+  t.after(lock.release);
+  await exitedA;
+  assert.doesNotThrow(() => process.kill(b.pid, 0), "B 的 watcher 仍在執行");
+  const again = acquireWatcher(f.env.WORKTREE_CONSOLE_HOME, { key: f.taskB, reason: null });
+  assert.equal(again.running, true);
+});
+
+// brief: keepalive never targets out-of-scope session
+test("保溫不會送給範圍外的 session", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const r = w.run(path.join(scripts, "watch.mjs"));
+  assert.equal(r.status, 0, r.stderr);
+  const sends = w.calls().filter((a) => a[0] === "agent" && a[1] === "prompt");
+  assert.ok(sends.some((a) => a[2] === "w1:p2"));
+  assert.equal(sends.some((a) => a[2] === "w2:p1"), false);
+  assert.ok(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "keepalive.json", f.scope())));
+  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "keepalive.json")), false);
+});
+
+// brief: stop-hook cache handoff refused for out-of-scope trigger
+test("範圍外觸發的 Stop hook 快取交棒被拒", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  f.env.HERDR_PANE_ID = "w1:p2";
+  f.env.CLAUDE_CODE_SESSION_ID = "worker-a";
+  const transcript = path.join(f.root, "trigger.jsonl");
+  fs.writeFileSync(transcript, JSON.stringify({ type: "user", uuid: "cache", entrypoint: "cli", message: { content: CACHE_HANDOFF_TEXT } }) + "\n");
+  const r = w.run(hook, ["stop"], { input: JSON.stringify({ session_id: "worker-a", cwd: f.workA, transcript_path: transcript }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(JSON.parse(r.stdout).systemMessage, /拒絕操作/);
+  assert.equal(w.calls().some((a) => a[1] === "create" || a[1] === "close" || a[1] === "prompt"), false);
+  assert.equal(fs.existsSync(f.env.AUTO_HANDOFF_HOME), false);
+});
+
+test("登記檔不可讀時，看板照常但未認領的 session 不能操作", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.registry, "broken.json"), "{");
+  const scope = f.scope();
+  assert.equal(scope.reason, null);
+  assert.match(scope.notice, /registry 無法解析/);
+  assert.match(scope.mutation(target("w9:p9", "/unclaimed")).reason, /是否屬於其他任務/);
+  assert.equal(scope.mutation(target("w1:p2", f.workA)).ok, true);
+  assert.equal(scope.visible(target("w1:p1", "/console")), true);
+});
+
+test("共享 worktree 以其他任務優先拒絕，session 已換身分也拒絕", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const old = { ...process.env };
+  Object.assign(process.env, f.env);
+  t.after(() => { for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env, old); });
+  const manager = { selfHandle: () => "w1:p1", snapshot: () => ({ terminals: [{ handle: "w1:p2", tabId: "w1", leafId: "p2", cwd: f.workA, sessionId: "replacement", agentAlive: true }], ps: [] }) };
+  assert.match(checkMutation(manager, { handle: "w1:p2" }, { sessionId: "original" }).reason, /身分已變更/);
+  f.receipt("shared", f.taskB, f.workA, "shared");
+  assert.equal(f.scope().visible(target("w1:p2", f.workA)), false);
+  assert.match(checkMutation(manager, { path: f.workA }).reason, /其他已登記任務/);
+});
+
+function cacheScenario(f, w) {
+  const since = Date.now() - KEEPALIVE_AFTER_MS - 60000;
+  const scope = f.scope();
+  const rows = [{ path: f.workA, label: "PROJ-1", sessions: [{ handle: "w1:p2", paneKey: "w1:p2", agent: { sessionId: "worker-a", state: "done", stateStartedAt: since, prompt: KEEPALIVE_TEXT }, status: { kind: "done", text: "收到" } }] }];
+  const kept = keepaliveStep(rows, { "w1:p2": { phase: "kept", handle: "w1:p2", keptAt: since, at: since } }, Date.now(), { scope, contextOf: () => HANDOFF_TOKENS });
+  assert.equal(kept.actions[0].type, "handoff");
+  const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "keepalive.json", scope);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(kept.state));
+  f.env.HERDR_PANE_ID = "w1:p2";
+  f.env.CLAUDE_CODE_SESSION_ID = "worker-a";
+  f.env.FAKE_HERDR_TRANSCRIPTS = f.env.CLAUDE_PROJECTS_DIR;
+  f.env.AUTO_HANDOFF_POLL_MS = "10";
+  f.env.AUTO_HANDOFF_DELIVER_MS = "1000";
+  const transcript = path.join(f.root, "cache-trigger.jsonl");
+  fs.writeFileSync(transcript, [
+    { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "原題要選哪個？" }] } },
+    { type: "user", uuid: "cache", entrypoint: "cli", message: { role: "user", content: CACHE_HANDOFF_TEXT } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  const input = { session_id: "worker-a", cwd: f.workA, transcript_path: transcript };
+  return { scope, input, run: () => w.run(hook, ["stop"], { input: JSON.stringify(input) }) };
+}
+
+test("本任務 watcher 授權的快取交棒照原策略完成，說明與事件只寫入本範圍", async (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const scenario = cacheScenario(f, w);
+  const first = scenario.run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(first.stdout).decision, "block", first.stdout + first.stderr);
+  const note = scopeStatePath(f.env.AUTO_HANDOFF_HOME, "notes/worker-a.md", scenario.scope);
+  const permission = w.run(hook, ["pre-tool-use"], { input: JSON.stringify({ ...scenario.input, tool_input: { file_path: note } }) });
+  assert.equal(JSON.parse(permission.stdout).hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(JSON.parse(scenario.run().stdout).decision, "block", "第一次提醒仍保留寫交棒說明的機會");
+  const finished = scenario.run();
+  assert.equal(finished.status, 0, finished.stderr);
+  assert.equal(finished.stderr, "");
+  const event = JSON.parse(fs.readFileSync(scopeStatePath(f.env.AUTO_HANDOFF_HOME, "events/worker-a.json", scenario.scope), "utf8"));
+  assert.equal(event.status, "done");
+  assert.equal(event.cache, true);
+  assert.match(fs.readFileSync(note, "utf8"), /原題要選哪個/);
+  assert.equal(fs.existsSync(path.join(f.env.AUTO_HANDOFF_HOME, "sessions")), false);
+  assert.ok(w.calls().some((a) => a[0] === "tab" && a[1] === "create"));
+  assert.ok(w.calls().some((a) => a[0] === "agent" && a[1] === "prompt" && a[2] === event.newHandle));
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w1:p2")) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w1:p2"), false, "送達確認後才關舊 pane");
+  assert.ok(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w2:p1"), "B 不受交棒影響");
+});
+
+test("交棒新 pane 被其他任務認領時，不啟動、不送接手指令、不關舊 pane", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const scenario = cacheScenario(f, w);
+  f.env.FAKE_HERDR_CLAIM_CREATED_TASK = f.taskB;
+  assert.equal(JSON.parse(scenario.run().stdout).decision, "block");
+  assert.equal(JSON.parse(scenario.run().stdout).decision, "block");
+  const rejected = scenario.run();
+  assert.match(JSON.parse(rejected.stdout).systemMessage, /其他已登記任務/);
+  assert.match(JSON.parse(rejected.stdout).systemMessage, /舊分頁保留[\s\S]*新分頁 \S+ 已開/);
+  assert.equal(w.calls().some((a) => a[1] === "start" || a[1] === "prompt" || a[1] === "close"), false);
+  assert.equal(w.calls().some((a) => a[0] === "tab" && a[1] === "rename"), false);
+  assert.ok(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w1:p2"));
+});
+
+test("交棒新 pane 在首次核對後才被認領，不改名、不送指令、不關舊 pane", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const scenario = cacheScenario(f, w);
+  f.env.FAKE_HERDR_CLAIM_STARTED_TASK = f.taskB;
+  assert.equal(JSON.parse(scenario.run().stdout).decision, "block");
+  assert.equal(JSON.parse(scenario.run().stdout).decision, "block");
+  const rejected = scenario.run();
+  assert.match(JSON.parse(rejected.stdout).systemMessage, /其他已登記任務/);
+  assert.ok(w.calls().some((a) => a[1] === "start"));
+  assert.equal(w.calls().some((a) => ["rename", "prompt", "close"].includes(a[1])), false);
+  assert.ok(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w1:p2"));
+});
+
+test("registry 的欄位型別損壞時，無任務操作也拒絕", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.registry, "broken.json"), JSON.stringify({ host: "herdr", task: f.taskA, handle: {}, scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, at: "2026-10-07T00:00:00Z" }));
+  assert.match(f.scope().notice, /registry 格式錯誤/);
+  assert.equal(f.scope({ selfHandle: "w9:p9", sessionId: "" }).mutation(target("w9:p8", "/unclaimed")).ok, false);
+});
+
+test("自己 pane 封存後不再出現在待回覆，取消封存可恢復", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const archived = w.run(path.join(scripts, "console.mjs"), ["archive", "--repo", w.app, "main"]);
+  assert.equal(archived.status, 0, archived.stdout + archived.stderr);
+  const archivedState = () => w.run(path.join(scripts, "console.mjs"), ["archived", "--repo", w.app]);
+  assert.match(archivedState().stdout, /main/);
+  const restored = w.run(path.join(scripts, "console.mjs"), ["unarchive", "--repo", w.app, "main"]);
+  assert.equal(restored.status, 0, restored.stdout + restored.stderr);
+  assert.doesNotMatch(archivedState().stdout, /main/);
+});
+
+test("takeover 遇到 PID 重用的殘留鎖不殺掉其他程序，舊 release 不刪新鎖", async (t) => {
+  const f = fixture(t);
+  const child = spawn(process.execPath, ["-e", "console.log('ready');setInterval(()=>{},1000)"], { stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => child.kill());
+  await once(child.stdout, "data");
+  const scope = f.scope();
+  const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", scope);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ pid: child.pid, token: "舊的程序", scope: scope.key, stamp: "上一個已結束的 watcher" }));
+  const lock = acquireWatcher(f.env.WORKTREE_CONSOLE_HOME, scope, { takeover: true });
+  assert.equal(lock.ok, true);
+  assert.doesNotThrow(() => process.kill(child.pid, 0), "重用 PID 的程序不得被停止");
+  const record = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...record, token: "新 watcher" }));
+  lock.release();
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).token, "新 watcher");
+});
+
+test("receipt 使用 symlink 路徑時，實體 cwd 仍正確歸屬且其他任務不得操作", (t) => {
+  const f = fixture(t);
+  fs.mkdirSync(f.taskA);
+  fs.mkdirSync(f.workA);
+  const alias = path.join(f.root, "alias");
+  fs.symlinkSync(f.root, alias, "dir");
+  const aliasedTask = path.join(alias, path.basename(f.taskA));
+  const aliasedWork = path.join(alias, path.basename(f.workA));
+  f.register("a", aliasedTask, "w1:p1", "self");
+  f.receipt("a", aliasedTask, aliasedWork);
+  assert.equal(f.scope().visible(target("w1:p2", f.workA)), true);
+  assert.equal(f.scope({ selfHandle: "w2:p1", sessionId: "other" }).mutation(target("w1:p2", f.workA)).ok, false);
+});

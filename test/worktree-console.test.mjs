@@ -1551,15 +1551,16 @@ test("跨 repo 監看：一支 watcher 涵蓋 Orca 所有 repo，兩個 repo 的
   assert.ok(replyList(out).by["PROJ-6923"], "別的 repo 的題目一樣進待回覆清單");
 });
 
-test("同一時間只有一支 watcher：已有一支（含舊版帶 --repo 的）就印 already-running；--takeover 先停掉舊的再接手", async () => {
-  const old = path.join(tmp, "old");
-  fs.mkdirSync(old, { recursive: true });
-  fs.writeFileSync(path.join(old, "watch.mjs"), "setTimeout(() => {}, 60000);\n");
+test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running；--takeover 只停掉持有同一範圍鎖的舊 watcher", async () => {
   const { spawn } = await import("node:child_process");
-  const child = spawn(process.execPath, [path.join(old, "watch.mjs"), "--repo", "/somewhere/else"], { stdio: "ignore" });
+  const { once } = await import("node:events");
+  const home = path.join(tmp, "home");
+  const module = path.join(scripts, "commander-scope.mjs");
+  const code = `import {acquireWatcher} from ${JSON.stringify(module)}; const lock=acquireWatcher(${JSON.stringify(home)}, {key:\"global\", reason:null}); if(!lock.ok) throw Error(\"fixture lock\"); console.log(\"ready\"); setInterval(()=>{},1000);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
   const exited = new Promise((resolve) => child.on("exit", (_, signal) => resolve(signal)));
   try {
-    await new Promise((r) => setTimeout(r, 200));
+    await once(child.stdout, "data");
     const busy = run("watch.mjs", [], { env: { WATCH_TIMEOUT_MS: "0" } });
     assert.equal(busy.out, "[watch] already-running");
     const taken = run("watch.mjs", ["--takeover"], { env: { WATCH_TIMEOUT_MS: "0" } });
@@ -1814,7 +1815,7 @@ test("子 session 自動交棒：舊 session 停下不報成待處理，換手�
   assert.deepEqual(board.rows.filter((r) => r[1].startsWith("PROJ-101")).map((r) => [r[0], r[1]]), [[LABEL.busy, "PROJ-101"]]);
 });
 
-test("中控台自己交棒：新中控台 --takeover 接手後只有一支 watch.mjs、consoles.json 只有新分頁、新中控台不上看板", async () => {
+test("中控台自己交棒：新中控台 --takeover 接手同範圍 watcher、consoles.json 只有新分頁、新中控台不上看板", async () => {
   const home = fs.mkdtempSync(path.join(tmp, "home-"));
   fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["term_new"]));
   const consoleSwap = {
@@ -1829,24 +1830,20 @@ test("中控台自己交棒：新中控台 --takeover 接手後只有一支 watc
   assert.doesNotMatch(board, /\| main \|/, "新中控台不上看板");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "consoles.json"), "utf8")), ["term_new"]);
 
-  const old = path.join(tmp, "old");
-  fs.mkdirSync(old, { recursive: true });
-  fs.writeFileSync(path.join(old, "watch.mjs"), "setTimeout(() => {}, 60000);\n");
   const { spawn } = await import("node:child_process");
-  const stale = spawn(process.execPath, [path.join(old, "watch.mjs")], { stdio: "ignore" });
-  const dir = fake(consoleSwap);
-  const fresh = spawn(process.execPath, [path.join(scripts, "watch.mjs"), "--takeover"], {
-    stdio: "ignore",
-    env: { ...process.env, ORCA_BIN: fakeOrca, FAKE_ORCA_DIR: dir, ...env, AUTO_HANDOFF_HOME: path.join(tmp, "handoff"), WATCH_INTERVAL_MS: "30", WATCH_TIMEOUT_MS: "60000", CLAUDE_PROJECTS_DIR: path.join(tmp, "claude-projects"), WATCH_PGREP_PATTERN: `${scripts}/watch\\.mjs|${old}/watch\\.mjs` },
-  });
+  const { once } = await import("node:events");
+  const module = path.join(scripts, "commander-scope.mjs");
+  const code = `import {acquireWatcher} from ${JSON.stringify(module)};const lock=acquireWatcher(${JSON.stringify(home)},{key:"global",reason:null});if(!lock.ok)throw Error("fixture lock");console.log("ready");setInterval(()=>{},1000);`;
+  const stale = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  const exited = once(stale, "exit");
   try {
-    await new Promise((r) => setTimeout(r, 200));
-    await new Promise((r) => setTimeout(r, 400));
-    const pids = spawnSync("pgrep", ["-f", `${scripts}/watch\\.mjs|${old}/watch\\.mjs`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
-    assert.deepEqual(pids, [String(fresh.pid)]);
-    assert.notEqual(stale.exitCode ?? stale.signalCode, null, "舊 watcher 已被停掉");
+    await once(stale.stdout, "data");
+    const taken = run("watch.mjs", ["--takeover"], { dir: fake(consoleSwap), env: { ...env, WATCH_TIMEOUT_MS: "0" } });
+    assert.equal(taken.code, 0, taken.out);
+    assert.equal(taken.lines[0], "[watch] timeout");
+    assert.equal((await exited)[1], "SIGTERM", "只停止同範圍的舊 watcher");
+    assert.equal(fs.existsSync(path.join(home, "watcher.json")), false, "新 watcher 正常結束後釋放鎖");
   } finally {
-    fresh.kill();
     stale.kill();
   }
 });

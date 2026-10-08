@@ -466,3 +466,19 @@ test("續命與快取交棒訊息不記成使用者回覆：子 session 的 prom
   const prompts = inWorld(world([]), home, () => readEvents()).filter((e) => e.event === "prompt");
   assert.deepEqual(prompts.map((e) => e.text), ["用 A"]);
 });
+
+test("watcher 交棒事件在投遞鎖持有時不改寫共享保溫狀態", () => {
+  const home = homes();
+  const record = { [pane("A")]: { phase: "sent", sentAt: 123 } };
+  fs.writeFileSync(path.join(home.WORKTREE_CONSOLE_HOME, "keepalive.json"), JSON.stringify(record));
+  fs.writeFileSync(path.join(home.WORKTREE_CONSOLE_HOME, "commander-actions.json.lock"), String(process.pid));
+  fs.mkdirSync(path.join(home.AUTO_HANDOFF_HOME, "events"), { recursive: true });
+  fs.writeFileSync(path.join(home.AUTO_HANDOFF_HOME, "events", "sess-A.json"), JSON.stringify({ status: "done", cache: true, oldHandle: "term_A", oldPaneKey: pane("A"), newHandle: "term_N", newPaneKey: pane("N"), cwd: wt(1), updatedAt: Date.now() }));
+  const dir = world([{ id: "N", n: 1, text: QUESTION, since: Date.now() }]);
+  const result = spawnSync(process.execPath, [path.join(watchScripts, "watch.mjs")], { encoding: "utf8", env: envFor(dir, home), timeout: 2000 });
+  assert.equal(result.error?.code, "ETIMEDOUT");
+  assert.deepEqual(keepState(home), record);
+  fs.unlinkSync(path.join(home.WORKTREE_CONSOLE_HOME, "commander-actions.json.lock"));
+  assert.deepEqual(watch(dir, home).said, ["[PROJ-1] 已自動交棒（快取將到期）"]);
+  assert.equal(keepState(home)[pane("N")].phase, "fresh");
+});

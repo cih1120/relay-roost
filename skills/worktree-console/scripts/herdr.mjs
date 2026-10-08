@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { agentStatus, claudeProjectDir, consoleHome, git, gitWorktrees, goalInTranscript, lastInstruction, realpath, sessionTag, typedPrompt } from "./lib.mjs";
 import { transcriptFor } from "./log.mjs";
 import { terminalError } from "./terminals.mjs";
+import { checkMutation } from "./commander-scope.mjs";
 
 const MENU_TOOL = "AskUserQuestion";
 const REPOS = "herdr-repos.json";
@@ -271,6 +272,7 @@ export function herdrAgent(a, readScreen = screenLines) {
   return {
     paneKey: a.pane_id,
     state,
+    sessionId: a.agent_session?.kind === "id" ? a.agent_session.value : null,
     prompt: t?.prompt ?? "",
     lastAssistantMessage: t?.text ?? "",
     stateStartedAt: t?.at ?? null,
@@ -353,6 +355,9 @@ export const herdrTerminals = {
         handle: p.pane_id,
         tabId: ws,
         leafId: String(p.pane_id).slice(ws.length + 1),
+        cwd: paneCwd(p),
+        sessionId: (snap.agents ?? []).find((a) => a.pane_id === p.pane_id)?.agent_session?.value ?? null,
+        agentAlive: (snap.agents ?? []).some((a) => a.pane_id === p.pane_id && a.agent === "claude" && a.agent_session?.kind === "id"),
         worktreePath: worktreeOf(paneCwd(p), paths),
         agentIdentity: kinds.get(p.pane_id) ?? p.agent ?? null,
         createdAt: paneOrder(p.pane_id),
@@ -469,6 +474,8 @@ export const herdrTerminals = {
     }
     const self = this.selfHandle();
     for (const p of panesIn(snap, worktreePath).filter((p) => p.pane_id !== self)) {
+      const decision = checkMutation(this, { handle: p.pane_id });
+      if (!decision.ok) return { ok: false, code: decision.reason };
       const res = runHerdr(["pane", "close", p.pane_id]);
       if (!res.ok) return { ok: false, code: res.error?.code ?? "unknown" };
     }

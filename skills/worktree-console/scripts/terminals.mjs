@@ -1,6 +1,27 @@
 // The terminal manager the console runs in: Orca or herdr, picked from the environment, never from a setting.
 import { spawnSync } from "node:child_process";
 import { herdrTerminals } from "./herdr.mjs";
+import { checkMutation } from "./commander-scope.mjs";
+
+const guarded = new WeakMap();
+function guardedTerminals(manager) {
+  if (!guarded.has(manager)) {
+    guarded.set(manager, new Proxy(manager, {
+      get(target, key) {
+        if (["send", "type", "key", "closeTab", "closeWorktree", "create"].includes(key)) {
+          return (handle, ...args) => {
+            const decision = checkMutation(target, ["closeWorktree", "create"].includes(key) ? { path: handle } : { handle });
+            if (!decision.ok) return { ok: false, code: decision.reason };
+            return target[key](handle, ...args);
+          };
+        }
+        const value = target[key];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }));
+  }
+  return guarded.get(manager);
+}
 
 export const UNSUPPORTED = "worktree-console 只支援 Orca 與 herdr：請在 Orca 或 herdr 的分頁裡執行（環境裡沒有 HERDR_ENV=1，也沒有 ORCA_TERMINAL_HANDLE）";
 
@@ -17,7 +38,7 @@ export function terminals(env = process.env) {
     e.unsupported = true;
     throw e;
   }
-  return kind === "herdr" ? herdrTerminals : orcaTerminals;
+  return guardedTerminals(kind === "herdr" ? herdrTerminals : orcaTerminals);
 }
 
 // The manager when there is one; helpers that only read a screen treat no manager as unreadable.

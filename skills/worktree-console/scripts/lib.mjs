@@ -7,6 +7,7 @@ import { clip, isConsoleSession, readEvents, transcriptFor, writeManaged } from 
 import { CACHE_HANDOFF_TEXT, KEEPALIVE_TEXT, TAKEOVER_HEAD } from "../../../hooks/auto-handoff.mjs";
 import { habitCell, habitFor, itemScene, memoryContext, memoryNotes, proposalLines, unreadableNotes } from "./memory.mjs";
 import { maybeTerminals, terminals } from "./terminals.mjs";
+import { readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
 
 export { orcaBin, runOrca } from "./terminals.mjs";
 
@@ -157,12 +158,16 @@ function applyDisposable(rows) {
 const ASKING = new Set(["waiting", "permission"]);
 
 // Marks archived sessions; a new 💬 or 🔐 stop lifts the archive, and a worktree that is gone takes its records with it.
-function applyArchive(rows, source) {
+function applyArchive(rows, source, scope = readCommanderScope()) {
   const list = readArchive();
   if (list.length === 0) return;
   const byPath = new Map(rows.map((r) => [r.path, r]));
   const keep = [];
   for (const a of list) {
+    if (!scope.mutation({ handle: a.handle || a.paneKey, path: a.path, alive: true }).ok) {
+      keep.push(a);
+      continue;
+    }
     if (!ownRecord(a, source)) {
       keep.push(a);
       continue;
@@ -185,19 +190,20 @@ export { KEEPALIVE_REPLY, KEEPALIVE_TEXT } from "../../../hooks/auto-handoff.mjs
 export const RECYCLED = "♻️";
 const KEEPALIVE = "keepalive.json";
 
-export function readKeepalive() {
+export function readKeepalive(scope = readCommanderScope()) {
   try {
-    const value = JSON.parse(fs.readFileSync(path.join(consoleHome(), KEEPALIVE), "utf8"));
+    const value = JSON.parse(fs.readFileSync(scopeStatePath(consoleHome(), KEEPALIVE, scope), "utf8"));
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
 }
 
-export function writeKeepalive(state) {
+export function writeKeepalive(state, scope = readCommanderScope()) {
   try {
-    fs.mkdirSync(consoleHome(), { recursive: true });
-    fs.writeFileSync(path.join(consoleHome(), KEEPALIVE), JSON.stringify(state, null, 2));
+    const file = scopeStatePath(consoleHome(), KEEPALIVE, scope);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(state, null, 2));
   } catch {}
 }
 
@@ -232,21 +238,22 @@ export function applyKeepalive(rows, state = readKeepalive()) {
 
 const HANDOFF_TTL = 24 * 60 * 60 * 1000;
 
-function handoffDir() {
-  return path.join(process.env.AUTO_HANDOFF_HOME || path.join(os.homedir(), ".config", "claude-handoff"), "events");
+function handoffDir(scope) {
+  return scopeStatePath(process.env.AUTO_HANDOFF_HOME || path.join(os.homedir(), ".config", "claude-handoff"), "events", scope);
 }
 
 // Records the auto-handoff Stop hook writes while a session hands over to a new tab; stale ones are dropped.
-export function handoffEvents() {
+export function handoffEvents(scope = readCommanderScope()) {
+  if (scope.reason) return [];
   let files;
   try {
-    files = fs.readdirSync(handoffDir()).filter((f) => f.endsWith(".json"));
+    files = fs.readdirSync(handoffDir(scope)).filter((f) => f.endsWith(".json"));
   } catch {
     return [];
   }
   const out = [];
   for (const f of files) {
-    const file = path.join(handoffDir(), f);
+    const file = path.join(handoffDir(scope), f);
     try {
       const ev = JSON.parse(fs.readFileSync(file, "utf8"));
       if (Date.now() - (ev.updatedAt ?? 0) > HANDOFF_TTL) fs.rmSync(file, { force: true });
@@ -902,10 +909,13 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   const repos = snap.repos.map((r) => ({ id: r.id, name: r.displayName || path.basename(r.path), main: realpath(r.path) }));
   const terminalRows = snap.terminals.map((t) => ({ ...t, realPath: t.worktreePath ? realpath(t.worktreePath) : null }));
   const self = selfInfo(terminalRows, manager.selfHandle());
-  const handoff = handoffHidden(handoffEvents());
-  const hidden = new Set([self.handle, ...consoleHandles(terminalRows, self, register), ...handoff.handles].filter(Boolean));
+  const allAgents = snap.ps.flatMap((w) => w.agents ?? []);
+  const scope = readCommanderScope({ sessionId: terminalRows.find((t) => t.handle === self.handle)?.sessionId || process.env.CLAUDE_CODE_SESSION_ID });
+  const allowed = new Set(terminalRows.filter((t) => scope.visible(targetFromTerminal(t, allAgents.find((a) => a.paneKey === `${t.tabId}:${t.leafId}`)))).map((t) => `${t.tabId}:${t.leafId}`));
+  const handoff = handoffHidden(handoffEvents(scope));
+  const hidden = new Set([...(scope.task ? [] : [self.handle]), ...consoleHandles(terminalRows, self, register), ...handoff.handles].filter(Boolean));
   const hiddenPanes = new Set([...terminalRows.filter((t) => hidden.has(t.handle)).map((t) => `${t.tabId}:${t.leafId}`), ...handoff.panes]);
-  const claude = terminalRows.filter((t) => t.agentIdentity === "claude" && !hidden.has(t.handle));
+  const claude = terminalRows.filter((t) => allowed.has(`${t.tabId}:${t.leafId}`) && t.agentIdentity === "claude" && !hidden.has(t.handle));
 
   const orcaByPath = new Map(snap.worktrees.map((w) => [realpath(w.path), w]));
   const psByPath = new Map(snap.ps.map((w) => [realpath(w.path), w]));
@@ -921,10 +931,11 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   const rows = [];
   for (const row of byPath.values()) {
     if (!fs.existsSync(row.path)) continue;
+    if ((scope.task || scope.reason) && !claude.some((t) => t.realPath === row.path)) continue;
     const o = orcaByPath.get(row.path);
     const p = psByPath.get(row.path);
     const info = repos.find((r) => r.id === row.repoId) ?? (launch && row.repoId === null ? { name: path.basename(launch), main: launch } : null);
-    const agents = (p?.agents ?? []).filter((a) => !hiddenPanes.has(a.paneKey));
+    const agents = (p?.agents ?? []).filter((a) => (!scope.task && !scope.reason || allowed.has(a.paneKey)) && !hiddenPanes.has(a.paneKey));
     const here = claude.filter((t) => t.realPath === row.path);
     const sessions = buildSessions(agents, here, row.path);
     const statuses = agents.map((a) => ({ ...sessions.find((s) => s.paneKey === a.paneKey).status, agent: a }));
@@ -958,11 +969,13 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   const linked = [...orcaByPath.values(), ...psByPath.values()].map((w) => linkedIssueId(w.linkedLinearIssue));
   const keys = ticketKeys(linked, [...rows.filter((r) => !r.unmanaged).map((r) => r.branch), ...recent]);
   for (const r of rows) r.ticket = r.linkedId ?? ticketFromBranch(r.branch, keys)?.ticket ?? null;
-  applyArchive(rows, manager.name);
-  applyKeepalive(rows);
+  applyArchive(rows, manager.name, scope);
+  applyKeepalive(rows, readKeepalive(scope));
   applyDisposable(rows);
 
-  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, terminals: terminalRows };
+  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, scope, terminals: terminalRows };
+  rows.scopeReason = scope.reason;
+  rows.scopeNotice = scope.notice;
   decorate(data, { withStage, withTitles });
   manager.audit(rows);
   if (register) writeManaged(managedState(data, [...hidden]));
@@ -1161,8 +1174,9 @@ function fitBoard(cells, width) {
 // One table per repo, each under a line with the repo name; idle and archived sessions only count in one line below the whole board.
 export function boardLines(rows, extra = [], width = BOARD_WIDTH) {
   const list = [...boardRows(rows), ...extra];
-  if (list.length === 0) return ["目前沒有 claude session"];
-  const out = [];
+  const reason = rows.scopeReason ? [`任務範圍：${rows.scopeReason}；不顯示其他 session。`] : rows.scopeNotice ? [`任務範圍：${rows.scopeNotice}`] : [];
+  if (list.length === 0) return [...reason, "目前沒有 claude session"];
+  const out = [...reason];
   for (const repo of new Set(list.map((r) => r.repo))) {
     const shown = list.filter((r) => r.repo === repo && r.kind !== "idle" && !r.archived);
     if (out.length > 0) out.push("");
