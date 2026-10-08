@@ -51,10 +51,23 @@ import {
 } from "./lib.mjs";
 import { consoleSessionOk, focusPayload, focusPick, focusReplied, focusSkip, loadFocus, markReported, modsActive, saveFocus, saveTitles, syncFocus, waitLine } from "./focus.mjs";
 import { usageLines } from "./console-usage.mjs";
-import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome } from "./herdr.mjs";
+import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
 import { maybeTerminals, runOrca, terminals } from "./terminals.mjs";
 import { commitsSince, dropBranch } from "./disposable.mjs";
+import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
+import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
+import { taskBoardModel, taskBoardText } from "./task-view.mjs";
+import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro } from "./task-home.mjs";
+import { commanderAction } from "./commander-actions.mjs";
+import { readTaskTodos, renderTodos } from "./task-todos.mjs";
+import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
+import { readTask } from "./task-store.mjs";
+
+function requireMutation(target, expected = null) {
+  const decision = checkMutation(manager(), target, expected);
+  if (!decision.ok) fail(decision.reason);
+}
 import {
   archiveAll,
   clip,
@@ -71,6 +84,45 @@ import {
 } from "./log.mjs";
 
 const [command, ...rest] = process.argv.slice(2);
+if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
+  const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
+  const { readTaskMode, writeTaskMode } = await import("./task-core-home.mjs");
+  const mode = readTaskMode();
+  if (process.env.HERDR_PANE_ID && command === "task-bind" && rest.length === 1 && !fs.existsSync(path.join(rest[0], "task-state.json"))) {
+    try {
+      const folder = bindTask(rest[0]);
+      writeTaskMode({ enabled: true, task: folder, forkLegacy: true });
+      console.log(folder);
+      console.log("下一步：console.mjs task-todos；舊 Markdown 任務需預覽匯入後才用 typed commands。");
+      process.exit(0);
+    } catch (error) { console.error(error.message); process.exit(1); }
+  }
+  if (command === "task") {
+    const fileIndex = rest.indexOf("--file");
+    const dirIndex = rest.indexOf("--dir");
+    const root = dirIndex >= 0 ? rest[dirIndex + 1] : mode.task;
+    let fork = false;
+    try { fork = root && readTask(root).runs !== undefined; } catch {}
+    if (fork) {
+      const { taskMain, executeTaskCommand } = await import("./task-commands.mjs");
+      if (fileIndex >= 0 && dirIndex >= 0) process.exit(await taskMain(rest));
+      process.exit(await coreTaskMain(command, rest, { execute: executeTaskCommand }));
+    }
+    process.exit(await coreTaskMain(command, rest));
+  }
+  if (command !== "task-todos" || (mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))))) {
+    let execute, parsed;
+    if (command === "task-todos") {
+      try { parsed = parseCoreTaskArgs(rest); }
+      catch { process.exit(await coreTaskMain(command, rest)); }
+      const root = parsed.values.dir ?? mode.task;
+      let fork = false;
+      try { fork = root && readTask(root).runs !== undefined; } catch {}
+      if (fork) ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
+    }
+    process.exit(await coreTaskMain(command, rest, { execute, parsed }));
+  }
+}
 const { values, positionals } = parseArgs({
   args: rest,
   allowPositionals: true,
@@ -98,6 +150,10 @@ const { values, positionals } = parseArgs({
     nickname: { type: "string" },
     title: { type: "string" },
     to: { type: "string" },
+    yes: { type: "boolean", default: false },
+    expand: { type: "boolean", default: false },
+    json: { type: "boolean", default: false },
+    columns: { type: "string" },
   },
 });
 
@@ -152,13 +208,47 @@ function aligning(data) {
   });
 }
 
+function taskModel(data) {
+  if (!data.scope.task) return null;
+  try {
+    fs.accessSync(data.scope.task, fs.constants.R_OK);
+    if (!fs.statSync(data.scope.task).isDirectory()) return null;
+    const now = Date.now();
+    const folder = readTaskFolder(data.scope.task);
+    folder.receipts = data.scope.receipts;
+    folder.notice = data.scope.notice;
+    const sessions = data.rows.flatMap((row) => row.sessions.map((session) => ({ ...session, cwd: row.path, branch: row.branch })));
+    const reports = reportsOf(data.scope.task);
+    const terminals = data.scope.identity?.socketPath === normalize(process.env.HERDR_SOCKET_PATH) && data.scope.identity?.socketSession === (process.env.HERDR_SESSION ?? "") ? data.terminals : [];
+    const model = taskBoardModel({ folder, reports, unackedPaths: unacked(data.scope.task, reports).map((report) => report.path), sessions, terminals, self: data.self, scope: data.scope, now });
+    writeLiveState(data.scope.task, model.facts, now);
+    model.freshness = freshness(data.scope.task, now, reports);
+    return model;
+  } catch (error) {
+    if (["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(error.code)) return null;
+    throw error;
+  }
+}
+
 function board() {
+  const intro = taskBoardIntro(readCommanderScope());
+  if (intro.blocked) {
+    intro.lines.forEach((line) => console.log(line));
+    return;
+  }
   const data = load({ withTitles: true, register: true });
   registerConsole({ handle: data.self.handle, paneKey: data.self.paneKey, repo: data.launchRepo });
+  if (data.scope.task) {
+    const model = taskModel(data);
+    if (!model) return;
+    for (const line of taskBoardText(model, process.stdout.columns || 46)) console.log(line);
+    return;
+  }
   const list = pendingBlock(data.rows);
   const bad = unreadableMemory();
   const names = nameLines(data.rows);
   for (const line of [...boardLines(data.rows, aligning(data)), ...(list.length > 0 ? ["", ...list] : []), ...(names.length > 0 ? ["", ...names] : []), ...(bad.length > 0 ? ["", ...bad] : [])]) console.log(line);
+  intro.lines.forEach((line) => console.log(line));
 }
 
 function afterSend() {
@@ -214,9 +304,10 @@ function archive() {
   if (hits.length === 0) fail(`[${query}] 找不到對應的 session`);
   const list = readArchive();
   for (const { row, session } of hits) {
+    requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
     const tag = sessionTag(row, session);
     if (!list.some((a) => a.path === row.path && a.paneKey === session.paneKey)) {
-      list.push({ path: row.path, paneKey: session.paneKey, source: manager().name, tag, title: row.title ?? null, at: Date.now(), kind: session.status.kind, since: session.agent?.stateStartedAt ?? null });
+      list.push({ path: row.path, paneKey: session.paneKey, handle: session.handle, sessionId: session.agent?.sessionId, source: manager().name, tag, title: row.title ?? null, at: Date.now(), kind: session.status.kind, since: session.agent?.stateStartedAt ?? null });
     }
     console.log(`[${tag}] 已封存`);
   }
@@ -234,6 +325,7 @@ function unarchive() {
   const drop = (row, session) => (a) => a.path === row.path && a.paneKey === session.paneKey;
   let left = list;
   for (const { row, session } of hits) {
+    requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
     const tag = sessionTag(row, session);
     console.log(left.some(drop(row, session)) ? `[${tag}] 已取消封存` : `[${tag}] 沒有封存`);
     left = left.filter((a) => !drop(row, session)(a));
@@ -248,19 +340,45 @@ function archived() {
 
 // The focus band's data for the mod, as JSON; only the console's own screen gets it, and each poll marks the band as drawn.
 // `announce` names the question to print in the conversation: a new one on screen, or the one a press just put there; it counts as shown only after `focus-shown`.
-function focusOut({ rows, keys }, { change = null, show = false } = {}) {
+async function focusOut(data, { change = null, show = false } = {}) {
+  const { rows, keys } = data;
   const now = Date.now();
   const view = syncFocus(rows, { now, change, heartbeat: true });
   const fresh = view.current && !view.state.reported.includes(view.current.key);
   const announced = view.current && (show || fresh) ? view.current : null;
   const { payload, titles, firsts } = focusPayload(rows, view, { now, keys, announce: announced?.item.tag ?? null, announceKey: announced?.key ?? null });
+  const liveSessions = new Map(rows.flatMap(row => row.sessions.map(session => [session.paneKey, { session, worktree: row.path }])));
+  payload.sessions = payload.sessions.map(card => {
+    const live = liveSessions.get(card.key.split("@")[0]);
+    return { ...card, at: live?.session.agent?.stateStartedAt ?? null, activityAt: live?.session.agent?.stateStartedAt ?? null, sessionId: live?.session.agent?.sessionId ?? null, worktree: live?.worktree ?? "" };
+  });
+  if (rows.scopeReason) payload.scopeReason = `任務範圍：${rows.scopeReason}；不顯示其他 session。`;
+  const model = taskModel(data);
+  // facts feed live-state.json only; the pane never reads them.
+  if (model) {
+    const { facts, ...board } = model;
+    const sessionKeys = new Map([view.current, ...view.queue].filter(Boolean).map(entry => [entry.item.session.paneKey, entry.key]));
+    payload.taskBoard = { ...board, sections: board.sections.map((section) => ({ ...section, cards: section.cards.map(({ session, ...card }) => ({ ...card, key: sessionKeys.get(session?.paneKey) ?? card.key })) })) };
+  }
+  const commander = await commanderAction(manager(), "poll", { deliver });
+  if (commander.ok || commander.lastAction) {
+    const { ok, reason, ...status } = commander;
+    payload.commander = status;
+  }
   saveTitles(titles, firsts);
   console.log(JSON.stringify(payload));
 }
 
-function focus() {
+async function focus() {
   if (!isConsole(maybeTerminals()?.selfHandle()) || !consoleSessionOk(values.session ?? process.env.CLAUDE_CODE_SESSION_ID)) return console.log(JSON.stringify({ active: false }));
-  focusOut(load({}, { repoOptional: true }));
+  return focusOut(load({}, { repoOptional: true }));
+}
+
+async function commanderCommand() {
+  const kind = command.slice("commander-".length);
+  const result = await commanderAction(manager(), kind, { pin: positionals[0] === "on" ? true : positionals[0] === "off" ? false : undefined, deliver });
+  console.log(JSON.stringify(result));
+  if (!result.ok) process.exitCode = 1;
 }
 
 // The mod ran /focus-show; it printed only if the question was still on the band, so one that left waits to be printed when it is back.
@@ -273,12 +391,12 @@ function focusShown() {
 // A queue button, or a card picked on the pane's 待回覆 tab: that question goes on screen.
 function focusPickCommand() {
   if (!positionals[0]) fail("缺少題目代號");
-  focusOut(load({}, { repoOptional: true }), { change: (state) => focusPick(state, positionals[0]), show: true });
+  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusPick(state, positionals[0]), show: true });
 }
 
 // 8 on the band: the question on screen goes behind the queue and the first one in the queue comes up.
 function focusLater() {
-  focusOut(load({}, { repoOptional: true }), { change: (state) => focusSkip(state), show: true });
+  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusSkip(state), show: true });
 }
 
 function detail() {
@@ -410,6 +528,7 @@ function close() {
   if (again.reasons.length) done(false, `[${label}] 未關閉：分頁已關，但${again.reasons.join("；")}`, again.reasons.join("；"), again.ignored);
   const temp = readDisposable().find((d) => d.kind === "worktree" && d.path === target) ?? null;
   const commits = temp ? commitsSince(temp) : 0;
+  requireMutation({ path: target });
   const removed = git(main, ["worktree", "remove", target]);
   if (!removed.ok) done(false, `[${label}] 未關閉：分頁已關，移除 worktree 失敗：${removed.err}`, `移除 worktree 失敗：${removed.err}`);
   try {
@@ -613,6 +732,7 @@ async function answer() {
 }
 
 async function answerSession(row, session, said) {
+  requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const tag = sessionTag(row, session);
   if (!session.handle) fail(`[${tag}] 找不到這個 session 的終端機`);
   const at = Date.now();
@@ -654,6 +774,7 @@ async function answerSession(row, session, said) {
   const gap = Number(process.env.ANSWER_KEY_DELAY_MS || 600);
   const m = manager();
   for (const k of keys) {
+    requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
     const res = k.text !== undefined ? m.type(session.handle, k.text) : m.key(session.handle, k.key);
     if (!res.ok) {
       record({ ...fields, delivery: `failed: 送出失敗：${res.code}` });
@@ -674,6 +795,7 @@ async function permit(tag, session, word, record) {
   const allow = ALLOW.test(word);
   if (!allow && !DENY.test(word)) fail(`[${tag}] 授權請求只能回「允許」或「拒絕」；要改說別的請先拒絕再用文字轉達`);
   const fields = { via: "permission", suggestion: null, answer: allow ? "允許" : "拒絕" };
+  requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const res = manager().key(session.handle, allow ? "1" : "esc");
   if (!res.ok) {
     record({ ...fields, delivery: `failed: 送出失敗：${res.code}` });
@@ -703,7 +825,7 @@ const SCREEN_TAIL = 8;
 async function deliver(handle, text) {
   const m = manager();
   const res = m.send(handle, text, { enter: true });
-  if (!res.ok) return { verdict: "failed", reason: `送出失敗：${res.code}`, lines: [] };
+  if (!res.ok) return { verdict: "failed", accepted: false, reason: `送出失敗：${res.code}`, lines: [] };
   const tries = Number(process.env.SEND_CHECK_TRIES || 3);
   const gap = Number(process.env.SEND_CHECK_MS ?? 1000);
   let result = { verdict: "failed", reason: "讀不到畫面", lines: [] };
@@ -717,7 +839,7 @@ async function deliver(handle, text) {
     result = { ...deliveryVerdict(read.terminal, text), lines: read.terminal?.tail ?? [] };
     if (landed(result)) break;
   }
-  return result;
+  return { ...result, accepted: true };
 }
 
 async function send() {
@@ -803,7 +925,9 @@ function sendRaw(item, text) {
   const { tag, row, session } = item;
   if (!session.handle) fail(`[${tag}] 找不到這個 session 的終端機`);
   const m = manager();
+  requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const typed = m.type(session.handle, text);
+  requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const res = typed.ok ? m.key(session.handle, "enter") : typed;
   logEvent("answer", { repo: row.repo, ticket: tag, handle: session.handle, paneKey: session.paneKey, via: "raw", suggestion: null, answer: clip(text), delivery: res.ok ? "unconfirmed" : `failed: 送出失敗：${res.code}` });
   if (!res.ok) fail(`[${tag}] 送出失敗：${res.code}`);
@@ -824,8 +948,31 @@ async function handoff() {
   const label = row?.label ?? path.basename(target);
   const goal = fs.readFileSync(values.file, "utf8").trim();
   const m = manager();
+  const taskScope = readCommanderScope();
+  // A confirmed claim remains recoverable from its survivor even after the source is gone.
+  const recovery = m.name === "herdr" && taskScope.task && fs.existsSync(path.join(taskScope.task, "task-state.json"))
+    ? readTask(taskScope.task).claims.find((claim) => claim.phase === "confirmed"
+      && claim.owner.host === m.name && claim.hostIds.pane === values.from
+      && claim.hostIds.socket === (process.env.HERDR_SOCKET_PATH ?? "")
+      && claim.hostIds.scope === (process.env.HERDR_SESSION ?? "")
+      && ((m.selfHandle() === claim.hostIds.successorPane && m.sessionOf(m.selfHandle()) === claim.successor.id)
+        || (m.selfHandle() === values.from && m.sessionOf(values.from) === claim.owner.id)))
+    : null;
+  if (recovery) {
+    requireMutation({ handle: m.selfHandle() }, { sessionId: m.selfHandle() === recovery.hostIds.successorPane ? recovery.successor.id : recovery.owner.id });
+    const protection = await closeTaskSource({ root: taskScope.task, owner: recovery.owner, claim: recovery }, { external: true });
+    if (protection.notificationErrors?.length) fail(`原交棒通知未送達，請明確重播：${protection.notificationErrors.join("；")}`);
+    console.log(`[${label}] 已恢復原交棒${protection.keepPane ? `；${protection.reason}，舊分頁保留` : ""}`);
+    return;
+  }
+  requireMutation({ handle: values.from });
+  requireMutation({ path: target });
   let handle = null;
+  let taskHandoff = null;
   const done = (ok, line, reason = null) => {
+    if (!ok) {
+      try { markTaskHandoffUnknown(taskHandoff); } catch (error) { reason = `${reason ?? ""}；${error.message}`; }
+    }
     logEvent("handoff", {
       repo: row?.repo ?? path.basename(mainCheckout(target)),
       ticket: label,
@@ -844,9 +991,29 @@ async function handoff() {
     if (!ok) console.log(["\/goal 原文：", "```", goal, "```"].join("\n"));
     process.exit(ok ? 0 : 1);
   };
-  const created = m.create(target, { label });
+  const sourceSession = sessionFor(values.from);
+  if (taskScope.task && !sourceSession) fail("交棒來源 session 身分未確認");
+  taskHandoff = beginTaskHandoff(taskScope.task, { host: m.name, id: sourceSession }, `handoff:${sourceSession}`, {
+    pane: values.from, session: sourceSession, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
+    promptHash: handoffPayloadHash(goal),
+  });
+  if (taskHandoff && !taskHandoff.launch) {
+    if (taskHandoff.claim.phase === "confirmed") {
+      handle = taskHandoff.claim.hostIds.successorPane;
+      return finish(true);
+    }
+    const snapshot = runHerdr(["api", "snapshot"]);
+    const observed = inspectTaskHandoff(taskHandoff, snapshot.ok ? snapshot.result?.snapshot : null);
+    handle = observed?.pane ?? null;
+    if (observed?.successor && taskHandoff.claim.hostIds.promptHash === handoffPayloadHash(goal) && GOAL_SET.test(screenText(handle))) return finish();
+    done(false, `[${label}] 原交棒結果未確認，未另開分頁`);
+  }
+  const workspace = taskHandoff && m.name === "herdr" ? runHerdr(["api", "snapshot"]).result?.snapshot?.panes?.find((pane) => pane.pane_id === values.from)?.workspace_id : null;
+  if (taskHandoff && !workspace) done(false, `[${label}] 來源工作區未確認，舊分頁保留`);
+  const created = m.create(target, { label: taskHandoff?.claim.hostIds.launchLabel ?? label, ...(workspace ? { workspace } : {}) });
   handle = created.ok ? created.handle : null;
   if (!handle) done(false, `[${label}] 交棒失敗：開新分頁（${created.code}），訪談分頁保留`, `開新分頁：${created.code}`);
+  recordTaskPane(taskHandoff, handle);
   const idle = m.waitReady(handle, 60000);
   if (!idle.ok) done(false, `[${label}] 交棒失敗：等新分頁就緒（${idle.code}），訪談分頁保留`, "等新分頁就緒");
   const sent = m.send(handle, goal, { enter: true });
@@ -862,11 +1029,26 @@ async function handoff() {
     const why = pasted ? "被當成貼上內容收起，請先清空新分頁的輸入框再貼" : "畫面沒看到 Goal set";
     done(false, `[${label}] 交棒失敗：${why}，訪談分頁保留`, why);
   }
+  return finish();
+  async function finish(recovering = false) {
   const task = readTasks()[paneOf(values.from)];
-  if (task) saveTask(paneOf(handle), task.title, handle);
-  const closed = m.closeTab(values.from);
-  if (!closed.ok) done(false, `[${label}] 交棒失敗：新分頁已接手，關訪談分頁失敗（${closed.code}）`, `關訪談分頁：${closed.code}`);
+  if (task && !recovering) saveTask(paneOf(handle), task.title, handle);
+  if (taskHandoff && !recovering) {
+    const successorSession = sessionFor(handle);
+    if (!successorSession) done(false, `[${label}] 新 session 身分未確認，舊分頁保留`);
+    confirmTaskHandoff(taskHandoff, { host: m.name, id: successorSession });
+  }
+  const protection = await closeTaskSource(taskHandoff, {
+    external: !!taskHandoff,
+    close() {
+      const closed = m.closeTab(values.from);
+      if (!closed.ok) done(false, `[${label}] 交棒失敗：新分頁已接手，關訪談分頁失敗（${closed.code}）`, `關訪談分頁：${closed.code}`);
+    },
+  });
+  for (const notice of protection.notices ?? []) console.log(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
+  if (protection.keepPane) done(true, `[${label}] 已交棒執行；${protection.reason}，舊分頁保留`);
   done(true, `[${label}] 已交棒執行`);
+  }
 }
 
 function report() {
@@ -992,6 +1174,7 @@ async function move() {
   if (!dest.ok) fail(`[${tag}] 未搬：${dest.code === "no-workspace" ? `沒有叫「${dest.name}」的工作區` : dest.code}`);
   if (dest.already) return print(`[${tag}] 已在工作區「${dest.name}」，不用搬`, 0);
   const old = session.handle;
+  requireMutation({ handle: old }, { sessionId: session.agent?.sessionId });
   const created = m.create(row.path, { args: ["--resume", sessionId], label: tag, workspace: dest.workspace });
   if (!created.ok) fail(`[${tag}] 未搬：開新分頁失敗（${created.code}），舊分頁保留`);
   const handle = created.handle;
@@ -1073,7 +1256,64 @@ function herdrReportCommand() {
   for (const line of conclusion) console.log(line);
 }
 
+function taskTodos() {
+  const scope = readCommanderScope();
+  if (!scope.task || scope.reason) fail(`無法讀取待辦：${scope.reason || "尚未綁定任務，請先 task-bind。 "}`);
+  const columns = values.columns === undefined ? process.stdout.columns || 46 : Number(values.columns);
+  if (!Number.isSafeInteger(columns) || columns < 1) fail("欄寬必須是正整數。");
+  try {
+    const tree = readTaskTodos(scope.task);
+    console.log(values.json ? JSON.stringify(tree, null, 2) : renderTodos(tree, { columns, expand: values.expand }));
+  } catch (error) { fail(`讀取待辦失敗：${error.message}`); }
+}
+
+function taskAck() {
+  const scope = readCommanderScope();
+  if (!scope.task || scope.reason) fail("拒絕核對：無法解析目前任務。");
+  if (positionals.length !== 1) fail("用法：console.mjs task-ack <lines/工作線/report.md>");
+  try {
+    ackReport(scope.task, positionals[0]);
+    console.log(`已核對報告：${positionals[0]}`);
+  } catch (error) {
+    fail(`核對失敗：${error.message}`);
+  }
+}
+
+function taskHomeCommand() {
+  try {
+    if (command === "task-new") {
+      const folder = newTask(positionals.join(" "));
+      console.log(folder);
+      console.log("下一步：編輯 board.md 加入工作線，再執行 console.mjs board。");
+    } else if (command === "task-bind") {
+      if (positionals.length !== 1) throw new Error("用法：console.mjs task-bind <資料夾>");
+      console.log(`已綁定：${bindTask(positionals[0])}`);
+    } else if (command === "task-unbind") {
+      unbindTask();
+      console.log("已解除本分頁任務綁定。");
+    } else if (command === "task-archive") {
+      const result = archiveTask(manager(), { yes: values.yes });
+      result.lines.forEach((line) => console.log(line));
+      if (!result.ok) process.exitCode = 1;
+    } else {
+      const lines = gcTasks(manager(), { yes: values.yes });
+      (lines.length ? lines : ["沒有需要整理的任務登記。"]).forEach((line) => console.log(line));
+    }
+  } catch (error) { fail(`任務操作失敗：${error.message}`); }
+}
+
 const commands = {
+  "task-new": taskHomeCommand,
+  "task-bind": taskHomeCommand,
+  "task-unbind": taskHomeCommand,
+  "task-archive": taskHomeCommand,
+  "task-gc": taskHomeCommand,
+  "task-ack": taskAck,
+  "task-todos": taskTodos,
+  "commander-ping": commanderCommand,
+  "commander-pin": commanderCommand,
+  "commander-handoff": commanderCommand,
+  "commander-status": commanderCommand,
   board,
   todo,
   "after-send": afterSend,
@@ -1107,7 +1347,7 @@ const commands = {
   "ask-tab": askTab,
   nickname,
 };
-const OFFLINE = new Set(["report", "distilled", "herdr-report", "focus", "prompt"]);
+const OFFLINE = new Set(["task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt"]);
 if (!commands[command]) fail(`未知指令：${command ?? "（未指定）"}\n用法：console.mjs <${Object.keys(commands).join("|")}> ...`);
 if (!OFFLINE.has(command)) manager();
 await commands[command]();
