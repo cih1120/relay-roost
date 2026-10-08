@@ -107,8 +107,8 @@ test("看板一小時以上沒改時在第二行註明", () => {
 
 test("每條線標記未核對回報，完成收合保留 ★ 數量", () => {
   const lines = taskBoardText(taskBoardModel(fixture()), 46);
-  assert.match(lines.find((l) => l.includes("補齊測試")), /★1\s+1m\s*$/);
-  assert.ok(lines.includes("✓ 完成／已交接 1 ★1"));
+  assert.match(lines.find((l) => l.includes("補齊測試")), /✶1\s+1m\s*$/);
+  assert.ok(lines.includes("✓ 完成／已交接 1 ✶1"));
   assert.ok(!lines.some((l) => l.includes("匯出格式")));
 });
 
@@ -117,9 +117,9 @@ test("首屏顯示 worker 數、待決定前三題，接著是未核對回報數
   input.folder.pending = ["第一題", "第二題", "第三題", "第四題"];
   const lines = taskBoardText(taskBoardModel(input), 46);
   assert.deepEqual(lines.slice(1, 6), ["本任務：總指揮＋4 個 worker", "待你決定 4", "1 第一題", "2 第二題", "3 第三題"]);
-  assert.equal(lines[6], "★ 2 份回報未核對");
-  assert.equal(taskBoardText(taskBoardModel(fixture()), 46)[2], "★ 2 份回報未核對");
-  assert.equal(taskBoardText(taskBoardModel(fixture({ unackedPaths: [] })), 46)[2], "◆ 等你 1");
+  assert.equal(lines[6], "✶ 2 份回報未核對");
+  assert.equal(taskBoardText(taskBoardModel(fixture()), 46)[2], "✶ 2 份回報未核對");
+  assert.equal(taskBoardText(taskBoardModel(fixture({ unackedPaths: [] })), 46)[2], "◊ 等你 1");
 });
 
 const cellWidth = (text) => [...text].reduce((n, c) => n + (/[\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/u.test(c) ? 2 : 1), 0);
@@ -134,7 +134,7 @@ test("46 與 36 格中英混排截斷不溢出，星號與時間欄對齊", () =
     const card = lines.find((l) => l.startsWith(" ✳ "));
     assert.ok(card.includes("…"));
     assert.equal(cellWidth(card), width);
-    assert.match(card, /★1\s+1m\s*$/);
+    assert.match(card, /✶1\s+1m\s*$/);
   }
 });
 
@@ -242,3 +242,65 @@ test("focus 已綁定時攜帶任務看板與未連工作線，未綁定時不�
   }
 });
 
+
+// A canonical task as readTaskFolder hands it over; group statuses are their own, not their children's.
+function canonical(spec) {
+  const items = [];
+  const node = (entry, parentId, order) => {
+    const item = { id: entry.id, title: entry.title ?? entry.id, status: entry.status, kind: entry.children ? "group" : "leaf", order, nextAction: "", ...(parentId ? { parentId } : {}), ...(entry.blockedBy ? { blockedBy: entry.blockedBy } : {}) };
+    items.push(item);
+    const children = (entry.children ?? []).map((child, i) => node(child, entry.id, i));
+    const leaves = children.filter((child) => child.kind === "leaf");
+    return { ...item, children, progress: entry.children ? { done: leaves.filter((child) => child.status === "done").length, total: leaves.length, review: 0 } : null };
+  };
+  const tree = spec.map((entry, i) => node(entry, undefined, i));
+  const reports = (spec.reports ?? []);
+  return { dir: "/task", name: "正本任務", lines: [], problems: [], view: { taskId: "t", revision: 3, title: "正本任務", tree, timeline: [], reports, pending: [] }, state: { items, createdAt: new Date(now).toISOString() } };
+}
+
+test("項目樹整棵放在最需要處理的成員所在分區，子項不離開父項且各自保留狀態符號", () => {
+  const folder = canonical([
+    { id: "m1", title: "M1", status: "queued", children: [{ id: "a", title: "完成傳播", status: "doing" }, { id: "b", title: "實機檢查", status: "waiting" }, { id: "c", title: "整合檢查", status: "done" }] },
+    { id: "m2", title: "M2", status: "queued", children: [{ id: "d", title: "交接回寫", status: "queued" }] },
+    { id: "m0", title: "M0", status: "done", children: [{ id: "e", title: "schema", status: "done" }] },
+  ]);
+  const model = taskBoardModel({ folder, now });
+  const rows = (key) => model.sections.find((s) => s.key === key).cards.map((c) => `${c.rails}${c.status}:${c.name}`);
+  assert.deepEqual(model.sections.map((s) => s.key), ["waiting", "idle", "done"]);
+  assert.deepEqual(rows("waiting"), ["waiting:M1", "├─ doing:完成傳播", "├─ waiting:實機檢查", "╰─ done:整合檢查"]);
+  assert.deepEqual(rows("idle"), ["queued:M2", "╰─ queued:交接回寫"]);
+  assert.deepEqual(rows("done"), ["done:M0", "╰─ done:schema"]);
+  const text = taskBoardText(model, 80).join("\n");
+  assert.match(text, /◊ 等你 4\n ◊ M1 1\/3 項 .*\n ├─ ➞ 完成傳播 .*\n ├─ ◊ 實機檢查 .*\n ╰─ ✓ 整合檢查 /);
+  assert.doesNotMatch(text, /[◆◇○▶★]/);
+});
+
+test("更深的子項累積上層接線，不從 ├─ 重新開始", () => {
+  const folder = canonical([{ id: "g", status: "doing", children: [{ id: "a", status: "doing", children: [{ id: "a1", status: "queued" }, { id: "a2", status: "waiting" }] }, { id: "b", status: "queued", children: [{ id: "b1", status: "queued" }] }] }]);
+  const cards = taskBoardModel({ folder, now }).sections.flatMap((s) => s.cards);
+  assert.deepEqual(cards.map((c) => `${c.rails}${c.name}`), ["g", "├─ a", "│  ├─ a1", "│  ╰─ a2", "╰─ b", "   ╰─ b1"]);
+});
+
+test("Focus 待辦資料帶樹的最急狀態、未核對數、進度與跨群組前置", () => {
+  const folder = canonical([
+    { id: "m1", title: "M1", status: "queued", children: [{ id: "a", title: "完成傳播", status: "doing" }, { id: "b", title: "整合檢查", status: "queued", blockedBy: ["a"] }] },
+    { id: "m2", title: "M2", status: "queued", children: [{ id: "c", title: "runner", status: "queued", blockedBy: ["b", "a2"] }] },
+  ]);
+  folder.view.reports = [{ id: "r1", itemId: "a", unread: true }, { id: "r0", itemId: "a", unread: false }];
+  const [m1, m2] = taskBoardModel({ folder, now }).todos;
+  assert.equal(m1.tone, "doing");
+  assert.deepEqual(m1.progress, { done: 0, total: 2 });
+  assert.equal(m1.children[0].stars, 1);
+  assert.deepEqual(m1.children[1].blockers, ["完成傳播"]);
+  assert.equal(m2.tone, "queued");
+  assert.deepEqual(m2.children[0].blockers, ["M1/整合檢查"]);
+});
+
+test("舊 Markdown 任務的待辦也進 Focus 資料，工作線未核對報告標在該項", () => {
+  const input = fixture();
+  input.folder.todos = [{ id: "x", title: "大項", status: "todo", line: null, children: [{ id: "y", title: "施工", status: "doing", line: "busy", children: [] }, { id: "z", title: "收尾", status: "done", line: "done-line", children: [] }] }];
+  const [root] = taskBoardModel(input).todos;
+  assert.equal(root.tone, "doing");
+  assert.deepEqual(root.progress, { done: 1, total: 2 });
+  assert.deepEqual(root.children.map((child) => child.stars), [1, 0]);
+});

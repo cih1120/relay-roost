@@ -26,8 +26,8 @@ const caseChecks = [
   s => {
     assert.equal(s.state.items[1].status, 'review');
     assert.match(s.todos, /待驗收/);
-    assert.doesNotMatch(s.todos, /★/);
-    assert.doesNotMatch(s.board, /★ \d+ 份回報|已完成/);
+    assert.doesNotMatch(s.todos, /✶/);
+    assert.doesNotMatch(s.board, /✶ \d+ 份回報|已完成/);
     assert.equal(leafOf(s.before.taskBoard).star, 1);
     for (const board of [s.after.taskBoard, s.again.taskBoard]) {
       assert.equal(leafOf(board).section, 'review');
@@ -38,14 +38,15 @@ const caseChecks = [
   s => {
     assert.deepEqual(s.state.items.map(item => item.status), ['done', 'done']);
     assert.equal(s.state.events.filter(event => event.command === 'report accept').length, 1);
-    assert.doesNotMatch(s.todos, /待驗收|★/);
-    assert.deepEqual(itemCards(s.before.taskBoard).map(card => card.section).sort(), ['idle', 'review']);
-    for (const board of [s.after.taskBoard, s.again.taskBoard]) assert.deepEqual(itemCards(board).map(card => [card.name, card.section]), [['父項 1/1', 'done'], ['╰─ 子項', 'done']]);
+    assert.doesNotMatch(s.todos, /待驗收|✶/);
+    // The child under review lifts its parent into the same section instead of leaving the parent behind in 待辦.
+    assert.deepEqual(itemCards(s.before.taskBoard).map(card => [card.rails, card.name, card.section]), [['', '父項', 'review'], ['╰─ ', '子項', 'review']]);
+    for (const board of [s.after.taskBoard, s.again.taskBoard]) assert.deepEqual(itemCards(board).map(card => [card.rails, card.name, card.progress && `${card.progress.done}/${card.progress.total}`, card.section]), [['', '父項', '1/1', 'done'], ['╰─ ', '子項', null, 'done']]);
   },
   s => {
     assert.equal(s.state.reports.at(-1).history, true);
     assert.deepEqual(s.state.items.map(item => item.status), ['done', 'done']);
-    assert.doesNotMatch(s.todos, /★|待驗收/);
+    assert.doesNotMatch(s.todos, /✶|待驗收/);
     for (const board of [s.before.taskBoard, s.after.taskBoard, s.again.taskBoard]) {
       assert.deepEqual(itemCards(board).map(card => [card.section, card.star]), [['done', 0], ['done', 0]]);
       assert.equal(board.unacked, 0);
@@ -65,7 +66,7 @@ const caseChecks = [
   s => {
     assert.equal(s.state.events.filter(event => event.command === 'item reopen').length, 1);
     assert.equal(s.state.items[1].status, 'queued');
-    assert.doesNotMatch(s.todos, /★/);
+    assert.doesNotMatch(s.todos, /✶/);
     assert.equal(leafOf(s.before.taskBoard).section, 'done');
     assert.notEqual(leafOf(s.after.taskBoard).attemptId, leafOf(s.before.taskBoard).attemptId);
     assert.equal(leafOf(s.again.taskBoard).attemptId, leafOf(s.after.taskBoard).attemptId);
@@ -150,7 +151,7 @@ test('M3b 已完成 item 與仍工作中的 session 分列，進度不被 busy �
   state.items[1].lineId = 'line';
   fs.writeFileSync(path.join(s.root, 'task-state.json'), JSON.stringify(state));
   const model = taskBoardModel({ folder: readTaskFolder(s.root), sessions: [{ handle: 'worker-pane', paneKey: 'worker-pane', cwd: s.root, status: { kind: 'busy' }, agent: { sessionId: 'worker-session' } }] });
-  assert.equal(model.sections.find(section => section.key === 'done').cards[0].name, '父項 1/1');
+  assert.deepEqual(model.sections.find(section => section.key === 'done').cards[0].progress, { done: 1, total: 1, review: 0 });
   const session = model.sections.find(section => section.key === 'busy').cards[0];
   assert.equal(session.lineState, 'done');
   assert.equal(session.sessionState, 'busy');
@@ -255,9 +256,9 @@ test('Herdr pane 綁定 A 後 task-new B，之後新增項目只落在 B', t => 
   assert.equal(readTask(s.root).revision, a.revision);
 });
 
-test('完成分區 ★ 為未核對報告數：兩個無工作線的完成項各一份未核對報告，board 與 Focus 同為 ★2', t => {
+test('完成分區 ✶ 為未核對報告數：兩個無工作線的完成項各一份未核對報告，board 與 Focus 同為 ✶2', t => {
   const s = doneStarsScenario(); t.after(s.cleanup);
-  assert.match(s.board(), /✓ 已完成 2 ★2/);
+  assert.match(s.board(), /✓ 已完成 2 ✶2/);
   const done = s.payload.taskBoard.sections.find(section => section.key === 'done');
   assert.deepEqual(done.cards.filter(card => card.star).map(card => card.line), [null, null]);
   assert.equal(done.stars, 2);

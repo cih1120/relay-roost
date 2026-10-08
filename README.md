@@ -110,9 +110,9 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 共用核心檔案為 `task-core-{schema,commands,generated,home,cli}.mjs`、`task-store.mjs`、`task-completion.mjs` 和 `display-width.mjs`。
 `task-{schema,commands,generated,home}.mjs` 的 commander 綁定、runs／claims、待答／決策台帳與窄欄硬限制留在 fork；既有 session 範圍不由共用任務選取改變。
 
-`board`、`task-todos` 與 Focus 任務分頁讀取同一份已補收結果的正本，顯示 revision、完成進度與 committed 時間線；不從生成 Markdown、報告檔名或修改時間猜測完成。Focus 的「時間線」按鈕展開已提交事件，完成分區預設收合。◇ 待驗收與 ★ 未核對分開：核對只清除 ★，驗收才完成；舊 attempt 的報告保留歷史，不復活已完成項目。unknown／interrupted run 與下一步常駐首屏。
-不在 Orca 或 herdr 時，`board` 與 Focus 直接顯示 task-mode 選取的正本任務，不需要 commander 登記；沒有排隊題目時用「狀態」開面板再切「任務」分頁。
-Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ★ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
+`board`、`task-todos` 與 Focus 的「工作線」「待辦」分頁讀取同一份已補收結果的正本，顯示 revision、完成進度與 committed 時間線；不從生成 Markdown、報告檔名或修改時間猜測完成。Focus 待辦分頁的「時間線 · N」列出最近 20 筆已提交事件，完成分區預設收合。⍚ 待驗收與 ✶ 未核對分開：核對只清除 ✶，驗收才完成；舊 attempt 的報告保留歷史，不復活已完成項目。unknown／interrupted run 與下一步常駐首屏。
+不在 Orca 或 herdr 時，`board` 與 Focus 直接顯示 task-mode 選取的正本任務，不需要 commander 登記；沒有排隊題目時用「狀態」開面板，預設就是「工作線」分頁。
+Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ✶ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 
 ## Development
 

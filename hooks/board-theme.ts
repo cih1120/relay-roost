@@ -13,4 +13,13 @@ export const BOARD_THEME = {
   error: '#ff7b7b',
   button: '#565a78',
   buttonHover: '#62689a',
+  ornament: '#e6c7cd',
+} as const
+
+// 待辦 rails mixed into S0 ahead of time (60% for a group's children, 40% deeper) because Ink cannot blend at runtime.
+export const RAIL_THEME = {
+  waiting: ['#a9598c', '#7e4a70'],
+  busy: ['#40a75f', '#387d52'],
+  self: ['#8169ab', '#645484'],
+  error: ['#a95b5f', '#7e4a52'],
 } as const

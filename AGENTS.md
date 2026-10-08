@@ -34,7 +34,8 @@ are English.
 ## Theme and status icon (fork)
 
 - `hooks/` 的 hex 色碼集中於 `board-theme.ts`；focus band 與卡片共用 tokens。
-- `status-icon.ts` 動畫只給需要使用者處理的狀態（round14-motion-spec.md）：工作中靜止 ✳；待回答只有 `primaryKey()` 選出的首要題 ◆／◇ 每 900ms 交替，其餘待回答固定 ◆；所有可見待授權 ◆ 都明暗呼吸（共用 tick，blocked 1.2s／text3 0.6s，2026-10-08 Morgan）；異常與卡住永遠靜止（紅色＋!）。新到閃一次（300ms ◆／◇ 共 6 格）後停。帶與任務列共用 session／line key，同一目標帶優先動畫，不因隱藏帶而另選第一列。
+- `status-icon.ts` 動畫只給需要使用者處理的狀態（round14-motion-spec.md）：工作中靜止 ✳；待回答只有 `primaryKey()` 選出的首要題 ◊／⋄ 每 900ms 交替，其餘待回答固定 ◊；所有可見待授權 ⊛ 都明暗呼吸（共用 tick，blocked 1.2s／text3 0.6s，2026-10-08 Morgan）；異常與卡住永遠靜止（紅色＋!）。新到閃一次（300ms，◊ 與 ⋄、其他符號與 · 交替，共 6 格）後停。帶與任務列共用 session／line key，同一目標帶優先動畫，不因隱藏帶而另選第一列。
+- 魔改版符號（預覽 fork 版，2026-10-08 Morgan 照推薦）：待辦 ◊ 待回答、! 受阻、⍚ 待驗收、➞ 進行、◦ 待辦、= 停泊、✓ 完成、✗ 取消、✶ 未核對，集中在 `skills/worktree-console/scripts/fork-glyphs.mjs`，文字待辦、文字看板與 Focus 共用；共用核心 `renderTaskGraph` 預設仍是上游那組，fork console 傳入魔改版符號。全部新符號都是 East Asian Width N（單格），不加入 display-width 的歧義清單。
 - 動畫共用單一 150ms 時鐘，只更新影格與重繪、不輪詢資料。同時最多首要題、一則新到、事件／已確認 writing 的 handoff 各一處；事件依實體任務、穩定 session／line 身分與時間去重；首次載入不算新到，沒名額停格、不排隊補播。沒有可見動畫或停用專注時取消並歸零。
 - Focus 帶維持 S0 底板與 S1 圓角卡片，問題單列截斷；低高度依序移除佇列、底板 padding、框線。≥80 欄即使佇列隱藏仍保留數字熱鍵；窄版只保留 0／8／9。
 
@@ -42,7 +43,7 @@ are English.
 
 - 面板卡片無框與空白分隔，一般有問題兩列、無問題一列；選中 SEL＋self 左緣 `▌` 才展開完整詳情。選取與翻頁不投遞，查看問題與既有操作保持明確按鈕。
 - 清單模式 ↑↓ 只換項目；`v 操作` 進入選中項目的詳情操作，person 焦點導覽僅在該項目的查看、取消封存、上段／下段間循環，Enter 執行；`v 回清單` 或 Esc 返回清單並聚焦原項目。宿主沒有 pane ←／→ 事件，沿用字母 hotkey。操作模式的 person 關閉事件先返回清單，再按才關面板，提示同時說明此規則。
-- 可見性依宿主回傳的 bodyRows／offset 與程式列高模型計算，不讀取終端畫格幾何。session 清單共同配置固定詳情、操作提示、控制列、尾頁 footer 及可見圖例（含 ★／✓）高度，清單禁止 flexShrink；任務頁扣除固定詳情、操作提示與控制列。只有模型內可見符號能佔動畫名額或列進圖例。測試共用 `inViewport()` 與掛載列高，不宣稱已驗真實終端裁切；測試工具的 Pane 沒有 Client，`Mounted.key()` 無法投遞 Esc。無問題的一列保留最後動態，與 ★／時間共用欄寬，選中詳情保留完整摘要。
+- 可見性依宿主回傳的 bodyRows／offset 與程式列高模型計算，不讀取終端畫格幾何。session 清單（只在沒有綁定任務時出現）共同配置固定詳情、操作提示、控制列、尾頁 footer 及可見圖例高度，清單禁止 flexShrink；任務頁扣除固定詳情、操作提示與控制列。只有模型內可見符號能佔動畫名額或列進圖例。測試共用 `inViewport()` 與掛載列高，不宣稱已驗真實終端裁切；測試工具的 Pane 沒有 Client，`Mounted.key()` 無法投遞 Esc。無問題的一列保留最後動態，與 ★／時間共用欄寬，選中詳情保留完整摘要。
 - `d` 切換密集一列清單；底部共用詳情固定高度，長內容可用上段／下段讀完。密度與首次圖例／收合狀態存 plugin `panel-v2`，不寫任務資料夾。完成分區預設收合、可展開，未核對數仍留在標題。
 - 圖例只列目前可見狀態族，靜態列出影格，不消耗第四個動畫名額。底部 `l 圖例` 可點擊，`l` 切換圖例；宿主 hotkey 只接受 0–9／a–z，因此不用 `?`，不能宣稱支援真正 `?` 鍵。
 - board 任一格 `lines/<name>/` 或 `<!-- line=<name> -->` 才明示關聯，未歸線報告另列全部數量。`lineState` 與即時 `sessionState` 分開，工作／等你／授權／異常優先於舊卡點與完成報告；卡點保留摘要，線完成附加 ✓。完成事件以實體 task＋line 身分比較，新到以 session 身分比較。task key 用實體路徑，commander 只信同 socket/session 範圍核實的存活 session id，README 只當標籤。
@@ -74,7 +75,7 @@ are English.
 - `console.mjs task-ack <lines/工作線/report.md>` 由 readCommanderScope 解析任務，拒絕無任務及越界路徑；最新報告雜湊不同即為未核對，核對後重寫會再次出現。
 - 保留使用者所有檔案；不刪除任務、工作線、報告或其他使用者資料，只清除本次寫入建立的暫存檔。
 - 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等 Morgan（`Morgan（`、`Morgan 試用／決定…`、`等 Morgan`、`pending-hannah`）才歸等你，只提到她的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`（正本任務沒有機械事實、不寫），無任務維持上游輸出。
-- 專注側欄在 `focus.taskBoard` 存在時新增第一個「任務」分頁（t），開面板預設顯示任務看板；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
+- 專注側欄在 `focus.taskBoard` 存在時只有「工作線」（t）與「待辦」（g）兩分頁（decisions 10-07：待決／全部／封存／閒置分頁移除），分頁列是牆面樣式：選中分頁以 │ 與 ⋄ 圍住、下緣 ┘ └ 開口，未選分頁保留同寬空格不跳動；熱鍵掛在隱藏按鈕上，標籤不畫 `t:`。開面板預設顯示工作線；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。工作線的待決是 `╭ ⋄ 待決 · N` 框、區段標題是「⋄ 字樣 ╌╌╌」；數字粗、標籤淡（待決 · N、n/m 項、已完成 N 項、時間線 · N、還有 N 項）。項目樹整棵放在最急成員的狀態分區（待回答＞受阻＞待驗收＞進行＞待辦／停泊），子項以累積的 ├─／╰─ 跟在父項下、各自保留狀態符號，群組顯示整棵樹的最急狀態。待辦分頁照 round15-todo-spec §2–§4：摘要列、樹（完成子項收起只留 ✶、超過四項留需要處理的再補到三項並列「還有 N 項」）、「已完成 N 項」與「時間線 · N」（預設展開、最近 20 筆）；不加動畫。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
 
 ## Task home (fork)
 
@@ -85,7 +86,7 @@ are English.
 
 ## Task todos (fork)
 
-- 正本模式使用 item／attempt ID，`task-todos --json` 回傳 `{taskId, revision, title, tree, timeline, reports, pending}`；Focus 靜態 ◇ 待驗收、完成分區收合、時間線明確展開。重開按 taskId＋itemId＋attemptId 去重一次新到，核對與舊報告不重播。Herdr 下未帶 `--dir` 的 task／todos 只用本 pane 的 registry 綁定：未綁定拒絕；綁 Markdown 任務時 todos 走舊 parser、typed commands 拒絕；永不退回全域選取。Herdr 的 `task-new` 與每種寫法的 `task-bind`（含 `--`、`--json`）只替換本 pane 登記、不改全域 task-mode 選取，其他選項明確拒絕。無宿主的核心入口保持不依賴 commander。完成分區 ★ 由 `taskBoardModel` 的 `section.stars` 決定（未核對報告數；舊 Markdown 路徑依報告去重），board 與 Focus 只讀這個欄位。
+- 正本模式使用 item／attempt ID，`task-todos --json` 回傳 `{taskId, revision, title, tree, timeline, reports, pending}`；Focus 靜態 ⍚ 待驗收、完成分區收合，時間線在待辦分頁。重開按 taskId＋itemId＋attemptId 去重一次新到，核對與舊報告不重播。Herdr 下未帶 `--dir` 的 task／todos 只用本 pane 的 registry 綁定：未綁定拒絕；綁 Markdown 任務時 todos 走舊 parser、typed commands 拒絕；永不退回全域選取。Herdr 的 `task-new` 與每種寫法的 `task-bind`（含 `--`、`--json`）只替換本 pane 登記、不改全域 task-mode 選取，其他選項明確拒絕。無宿主的核心入口保持不依賴 commander。完成分區 ★ 由 `taskBoardModel` 的 `section.stars` 決定（未核對報告數；舊 Markdown 路徑依報告去重），board 與 Focus 只讀這個欄位。
 - `task-todos.mjs` 只讀 `board.md` 的 `## 待辦`（可附括號）；有序主項與巢狀 bullets 保留原順序。
 - 首行可放 `<!-- todo id=<slug> status=<todo|doing|waiting|blocked|done|dropped> line=<name> -->`，各鍵可省略；缺狀態為 unset，不由 session 或文字猜測。
 - 無 id 的身分以父項身分與 NFC 正規化標題共同雜湊；重新排序不變，改名會變。同層重名保留全部，第二項起加確定性後綴與 `ambiguous: true`，文字附 ` (?)`，JSON 同樣揭露歧義；line 對應未核對報告才標 ★。

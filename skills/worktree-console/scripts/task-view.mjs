@@ -2,11 +2,20 @@ import path from "node:path";
 import os from "node:os";
 import { normalize } from "./commander-scope.mjs";
 import { displayWidth as cells, graphemes } from "./display-width.mjs";
+import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 
-const groups = [["waiting", "◆", "等你"], ["permission", "!", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "○", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
+const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
-const ITEM_SECTION = { queued: "idle", parked: "idle", doing: "busy", waiting: "waiting", blocked: "blocked", review: "review", done: "done", cancelled: "done" };
-const ITEM_SECTION_LABEL = { idle: ["○", "待辦"], busy: ["✳", "工作中"], waiting: ["◆", "等你"], blocked: ["!", "卡住"], review: ["◇", "待驗收"], done: ["✓", "已完成"] };
+const ITEM_SECTION = { queued: "idle", todo: "idle", parked: "idle", unset: "idle", doing: "busy", waiting: "waiting", blocked: "blocked", review: "review", done: "done", cancelled: "done", dropped: "done" };
+const ITEM_SECTION_LABEL = { idle: ["◦", "待辦"], busy: ["✳", "工作中"], waiting: ["◊", "等你"], blocked: ["!", "卡住"], review: ["⍚", "待驗收"], done: ["✓", "已完成"] };
+const URGENCY = ["waiting", "blocked", "review", "doing", "queued", "todo", "parked", "unset"];
+// A tree is drawn whole: it takes the most urgent status among its unfinished members, so a waiting child lifts its
+// parent into 等你 instead of hanging under it in another section; only an all-finished tree counts as done.
+function treeStatus(item) {
+  const statuses = new Set();
+  (function walk(node) { statuses.add(node.status); node.children.forEach(walk); })(item);
+  return URGENCY.find(status => statuses.has(status)) ?? "done";
+}
 const ITEM_STATUS_NOTE = { parked: "停泊", cancelled: "已取消" };
 const STATE_SECTION_ORDER = { waiting: 0, permission: 1, blocked: 2, anomaly: 3, review: 4, busy: 5, idle: 6, offline: 7, unknown: 8, done: 9 };
 const value = (text) => text && text !== "—" ? text.replace(/<!--\s*line=[^\s>]+\s*-->/g, "").trim().replace(/^`|`$/g, "") : "";
@@ -26,12 +35,8 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
   if (folder.view) {
     const view = folder.view;
     const sections = [];
-    function addItem(item, prefix = "") {
-      const key = ITEM_SECTION[item.status];
-      const [symbol, label] = ITEM_SECTION_LABEL[key];
-      let section = sections.find(section => section.key === key);
-      if (!section) sections.push(section = { key, symbol, label, cards: [] });
-      const unreadReports = view.reports.filter(report => report.itemId === item.id && report.unread);
+    const unreadOf = item => view.reports.filter(report => report.itemId === item.id && report.unread).length;
+    function changedAt(item) {
       const event = view.timeline.findLast(event => {
         if (event.command === "report ack") return false;
         const report = view.reports.find(report => report.id === event.result?.id);
@@ -39,11 +44,35 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
         const affected = folder.state.items.find(candidate => candidate.id === (report?.itemId ?? event.result?.id ?? event.entity?.id));
         return affected?.id === item.id || item.kind === "group" && affected?.parentId === item.id;
       });
-      const changedAt = Date.parse(event?.occurredAt ?? folder.state.createdAt);
-      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: `${prefix}${item.title}${item.progress ? ` ${item.progress.done}/${item.progress.total}${item.progress.review ? ` ◇${item.progress.review}` : ""}` : ""}`, line: item.lineId ?? null, state: key, lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextAction].filter(Boolean).join("："), star: unreadReports.length, at: changedAt, reportAt: changedAt, attemptId: item.attemptId });
-      item.children.forEach((child, index) => addItem(child, index === item.children.length - 1 ? "╰─ " : "├─ "));
+      return Date.parse(event?.occurredAt ?? folder.state.createdAt);
     }
-    view.tree.forEach(item => addItem(item));
+    // Rails grow by one column group per depth, so a grandchild keeps its parent's trunk instead of restarting at ├─.
+    function addItem(section, item, rails = "", continuation = "") {
+      const at = changedAt(item);
+      // A group shows its tree's status, the same one that placed it in this section; its children keep their own.
+      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: item.title, rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextAction].filter(Boolean).join("："), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
+      item.children.forEach((child, index) => {
+        const last = index === item.children.length - 1;
+        addItem(section, child, continuation + (last ? "╰─ " : "├─ "), continuation + (last ? "   " : "│  "));
+      });
+    }
+    for (const item of view.tree) {
+      const key = ITEM_SECTION[treeStatus(item)];
+      let section = sections.find(section => section.key === key);
+      if (!section) {
+        const [symbol, label] = ITEM_SECTION_LABEL[key];
+        sections.push(section = { key, symbol, label, cards: [] });
+      }
+      addItem(section, item);
+    }
+    const itemById = new Map(folder.state.items.map(item => [item.id, item]));
+    const todoOf = item => ({
+      id: item.id, title: item.title, status: item.status, tone: treeStatus(item), stars: unreadOf(item),
+      progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
+      blockers: (item.blockedBy ?? []).map(id => itemById.get(id)).filter(blocker => blocker && !["done", "cancelled"].includes(blocker.status))
+        .map(blocker => (blocker.parentId ?? blocker.id) === (item.parentId ?? item.id) || !itemById.get(blocker.parentId) ? blocker.title : `${itemById.get(blocker.parentId).title}/${blocker.title}`),
+      children: item.children.map(todoOf),
+    });
     function lineOf(session) {
       const cwd = physical(session?.cwd);
       if (!cwd) return null;
@@ -68,7 +97,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
-      commander, name: view.title,
+      commander, name: view.title, todos: view.tree.map(todoOf),
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: sessions.filter(session => !isSelf(session, self)).length,
       sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,
@@ -114,7 +143,13 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
   const lineReports = new Set(folder.lines.map((row) => row.line).filter(Boolean));
   // Several sessions on one line repeat that line's report, so count each unread report once.
   const sections = groups.map(([key, symbol, label]) => ({ key, symbol, label, cards: cards.filter((c) => c.state === key) })).filter((s) => s.cards.length).map((s) => ({ ...s, stars: new Set(s.cards.filter((c) => c.star).map((c) => c.reportPath)).size }));
-  return { key: physical(folder.dir), commander, name: folder.name, pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
+  const unreadLines = new Set(reports.filter((r) => unread.has(r.path)).map((r) => r.line));
+  const todoOf = (item) => ({
+    id: item.id, title: item.title, status: item.status, tone: treeStatus(item), stars: Number(unreadLines.has(item.line)),
+    progress: item.children.length ? { done: item.children.filter((child) => child.status === "done").length, total: item.children.filter((child) => child.status !== "dropped").length } : null,
+    at: null, blockers: [], ambiguous: !!item.ambiguous, children: item.children.map(todoOf),
+  });
+  return { key: physical(folder.dir), commander, name: folder.name, todos: (folder.todos ?? []).map(todoOf), pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
 }
 
 function truncate(text, width) {
@@ -149,22 +184,25 @@ export function taskBoardText(model, width = 46) {
   if (model.revision !== undefined) out.push(`revision ${model.revision}`);
   if (model.revision !== undefined) out.push(...model.problems);
   if (model.pending.length) out.push(`待你決定 ${model.pending.length}`, ...model.pending.slice(0, 3).map((text, i) => `${i + 1} ${text}`));
-  if (model.unacked) out.push(`★ ${model.unacked} 份回報未核對`);
+  if (model.unacked) out.push(`${STAR} ${model.unacked} 份回報未核對`);
   if (model.orphanReports?.length) out.push(`未歸線報告 ${model.orphanReports.length}`, ...model.orphanReports.slice(0, 2).map((p) => `   ${p}`));
   if (model.notice) out.push(`任務範圍：${model.notice}`);
   if (model.revision === undefined) out.push(...model.problems);
   for (const section of model.sections) {
-    out.push(`${section.symbol} ${section.label} ${section.cards.length}${section.key === "done" && section.stars ? ` ★${section.stars}` : ""}`);
+    out.push(`${section.symbol} ${section.label} ${section.cards.length}${section.key === "done" && section.stars ? ` ${STAR}${section.stars}` : ""}`);
     if (section.key === "done") continue;
     for (const card of section.cards) {
-      const nameWidth = Math.max(0, width - 15);
-      const marker = card.lineState === "done" && card.state !== "done" ? " ✓" : "";
-      const name = truncate(card.name, Math.max(0, nameWidth - cells(marker))) + marker;
-      out.push(` ${section.symbol} ${name}${" ".repeat(Math.max(0, nameWidth - cells(name)))} ${pad(card.star ? `★${card.star}` : "", 3)} ${pad(truncate(elapsed(card.at, model.now), 6), 6)} `);
+      // Item rows carry their own glyph under the section's, so a tree shows each member's state.
+      const lead = card.status ? `${card.rails}${TODO_GLYPHS[card.status]}` : section.symbol;
+      const nameWidth = Math.max(0, width - 14 - cells(lead));
+      const marker = card.lineState === "done" && card.state !== "done" && !card.status ? " ✓" : "";
+      const progress = card.progress ? ` ${card.progress.done}/${card.progress.total} 項${card.progress.review ? ` ${TODO_GLYPHS.review}${card.progress.review}` : ""}` : "";
+      const name = truncate(card.name + progress, Math.max(0, nameWidth - cells(marker))) + marker;
+      out.push(` ${lead} ${name}${" ".repeat(Math.max(0, nameWidth - cells(name)))} ${pad(card.star ? `${STAR}${card.star}` : "", 3)} ${pad(truncate(elapsed(card.at, model.now), 6), 6)} `);
       if (card.detail) out.push(`   ${card.detail}`);
     }
   }
-  out.push("", "本視窗", `○ ${model.current}`);
-  out.push("◆ 等你  ! 授權／卡住  ✳ 工作中", "○ 閒置  ◌ 未連  ? 不明  ! 異常", "✓ 完成  ↪ 已交接  ★ 未核對回報", "本視窗  時間：距狀態變化");
+  out.push("", "本視窗", `⋄ ${model.current}`);
+  out.push("◊ 等你  ⊛ 授權  ! 卡住／異常  ✳ 工作中", "- 閒置  ◌ 未連  ? 不明  ✓ 完成  ↪ 已交接", "➞ 進行  ◦ 待辦  ⍚ 待驗收  = 停泊  ✗ 取消", `${STAR} 未核對回報  本視窗  時間：距狀態變化`);
   return out.map((line) => truncate(line, width));
 }
