@@ -64,6 +64,8 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       section.cards.push({ key: session.paneKey, name: session.branch ?? line?.["白話任務名"] ?? "session", line: line?.line ?? null, lineState: items.length && items.every(item => item.status === "done") ? "done" : "unknown", sessionState: key, detail: session.status?.raw ?? "", star: 0, session, sessionId: session.agent?.sessionId, at: session.agent?.stateStartedAt ?? null });
     }
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
+    // Each unread report belongs to exactly one item card, so the section total is the sum.
+    for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
       commander, name: view.title,
@@ -110,7 +112,8 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
   for (const r of rows) add(r.row, [...byReceipt.get(r), ...byWorktree.get(r)], r.row.line && !shared(r.row.line) ? r.row.line : `row-${r.index}`);
   for (const session of sessions) if (!used.has(session) && !isSelf(session, self)) add({}, [session], `session:${session.handle}`);
   const lineReports = new Set(folder.lines.map((row) => row.line).filter(Boolean));
-  const sections = groups.map(([key, symbol, label]) => ({ key, symbol, label, cards: cards.filter((c) => c.state === key) })).filter((s) => s.cards.length);
+  // Several sessions on one line repeat that line's report, so count each unread report once.
+  const sections = groups.map(([key, symbol, label]) => ({ key, symbol, label, cards: cards.filter((c) => c.state === key) })).filter((s) => s.cards.length).map((s) => ({ ...s, stars: new Set(s.cards.filter((c) => c.star).map((c) => c.reportPath)).size }));
   return { key: physical(folder.dir), commander, name: folder.name, pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
 }
 
@@ -151,8 +154,7 @@ export function taskBoardText(model, width = 46) {
   if (model.notice) out.push(`任務範圍：${model.notice}`);
   if (model.revision === undefined) out.push(...model.problems);
   for (const section of model.sections) {
-    const stars = new Set(section.cards.filter((c) => c.star).map((c) => c.line)).size;
-    out.push(`${section.symbol} ${section.label} ${section.cards.length}${section.key === "done" && stars ? ` ★${stars}` : ""}`);
+    out.push(`${section.symbol} ${section.label} ${section.cards.length}${section.key === "done" && section.stars ? ` ★${section.stars}` : ""}`);
     if (section.key === "done") continue;
     for (const card of section.cards) {
       const nameWidth = Math.max(0, width - 15);

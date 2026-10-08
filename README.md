@@ -112,7 +112,7 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 
 `board`、`task-todos` 與 Focus 任務分頁讀取同一份已補收結果的正本，顯示 revision、完成進度與 committed 時間線；不從生成 Markdown、報告檔名或修改時間猜測完成。Focus 的「時間線」按鈕展開已提交事件，完成分區預設收合。◇ 待驗收與 ★ 未核對分開：核對只清除 ★，驗收才完成；舊 attempt 的報告保留歷史，不復活已完成項目。unknown／interrupted run 與下一步常駐首屏。
 不在 Orca 或 herdr 時，`board` 與 Focus 直接顯示 task-mode 選取的正本任務，不需要 commander 登記；沒有排隊題目時用「狀態」開面板再切「任務」分頁。
-Herdr 下 `task-bind` 只替換本 pane 的登記；`task`／`task-todos` 優先使用該 pane 綁定，不借用另一 pane 的全域選取。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
+Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ★ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 
 ## Development
 
@@ -122,7 +122,7 @@ cd worktree-console
 npm test
 ```
 
-Run tests inside a herdr tab as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID npm test`. The focus band and `focus-show` tests run with `claude plugin test .` and `claude plugin test mods/focus-show`.
+Run tests inside a herdr tab as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID npm test`. The focus band and `focus-show` tests run with `npm run test:focus` (captures this checkout's CLI task payloads, then `claude plugin test .`) and `claude plugin test mods/focus-show`.
 
 M3b 的 Focus 測試使用實際 CLI 案例擷取的純資料 fixtures（測試沙盒不允許 Node 模組）；修改模型契約時先執行 `node test/fixtures/capture-m3b-focus.mjs` 更新，再執行上述測試。
 

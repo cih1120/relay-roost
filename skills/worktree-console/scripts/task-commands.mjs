@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { coreTaskMain } from "./task-core-cli.mjs";
-import { atomicWrite, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
+import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
@@ -120,7 +120,7 @@ function transaction(root, command, envelope, options) {
   }
   const generate = (state) => {
     const errors = [];
-    try { atomicWrite(taskPath(root, ".console/events.json"), JSON.stringify(state.events, null, 2) + "\n", options.fault); }
+    try { writeIfChanged(taskPath(root, ".console/events.json"), JSON.stringify(state.events, null, 2) + "\n", options.fault); }
     catch (error) { errors.push(`事件鏡像：${error.message}`); }
     return [...errors, ...generateTaskViews(root, state, options.viewFault)];
   };

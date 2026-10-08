@@ -40,6 +40,11 @@ export function atomicWrite(file, content, fault = () => {}) {
     fs.rmSync(temp, { force: true });
   }
 }
+// Reads regenerate snapshots on every call; comparing content keeps unchanged files untouched while a missing or damaged one is still rewritten.
+export function writeIfChanged(file, content, fault) {
+  try { if (fs.readFileSync(file, "utf8") === content) return; } catch {}
+  atomicWrite(file, content, fault);
+}
 // Reject symlinks, including intermediate directories; writes stay inside this task.
 export function taskPath(root, relative, createParents = false) {
   if (typeof relative !== "string" || !relative || relative.includes("\\") || path.isAbsolute(relative) || path.win32.isAbsolute(relative)) fail("UNSAFE_PATH", "必須使用任務內相對路徑，不可包含反斜線");

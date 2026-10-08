@@ -89,7 +89,6 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
   const { readTaskMode, writeTaskMode } = await import("./task-core-home.mjs");
   const mode = readTaskMode();
   const scope = process.env.HERDR_PANE_ID ? readCommanderScope() : null;
-  const scopedTask = scope?.task && fs.existsSync(path.join(scope.task, "task-state.json")) ? scope.task : null;
   if (scope?.reason && ["task", "task-todos"].includes(command)) {
     console.error(`任務綁定失效：${scope.reason}；請重新 task-bind。`);
     process.exit(1);
@@ -117,36 +116,42 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
       process.exit(0);
     } catch (error) { console.error(error.message); process.exit(1); }
   }
-  if (command === "task") {
+  if (command === "task" || command === "task-todos") {
     let parsed;
     try { parsed = parseCoreTaskArgs(rest); }
     catch { process.exit(await coreTaskMain(command, rest)); }
-    const root = parsed.values.dir ?? scopedTask ?? mode.task;
-    if (scopedTask && !parsed.values.dir) parsed.values.dir = scopedTask;
-    let fork = false;
-    try { fork = root && readTask(root).runs !== undefined; } catch {}
-    if (fork) {
-      const { taskMain } = await import("./task-commands.mjs");
-      process.exit(await taskMain(rest, { parsed }));
+    // A Herdr pane acts only on its own binding; the global selection belongs to whichever pane chose last.
+    if (process.env.HERDR_PANE_ID && !parsed.values.dir) {
+      if (!scope.task) {
+        console.error("本 pane 尚未綁定任務：請先 task-bind <資料夾> 或 task-new <名稱>，或以 --dir 指定任務。");
+        process.exit(1);
+      }
+      if (fs.existsSync(path.join(scope.task, "task-state.json"))) parsed.values.dir = scope.task;
+      else if (command === "task") {
+        console.error("本 pane 綁定的是舊 Markdown 任務；typed commands 需先匯入正本，待辦請用 task-todos。");
+        process.exit(1);
+      }
     }
-    process.exit(await coreTaskMain(command, rest, { parsed }));
-  }
-  if (command !== "task-todos" || scopedTask || (mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))))) {
-    let execute, parsed, render, view;
-    if (command === "task-todos") {
-      try { parsed = parseCoreTaskArgs(rest); }
-      catch { process.exit(await coreTaskMain(command, rest)); }
-      const root = parsed.values.dir ?? scopedTask ?? mode.task;
-      if (scopedTask && !parsed.values.dir) parsed.values.dir = scopedTask;
+    const legacyTodos = process.env.HERDR_PANE_ID ? !parsed.values.dir : !(mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))));
+    if (command === "task" || !legacyTodos) {
+      const root = parsed.values.dir ?? mode.task;
       let fork = false;
       try { fork = root && readTask(root).runs !== undefined; } catch {}
+      if (command === "task") {
+        if (fork) {
+          const { taskMain } = await import("./task-commands.mjs");
+          process.exit(await taskMain(rest, { parsed }));
+        }
+        process.exit(await coreTaskMain(command, rest, { parsed }));
+      }
+      let execute, render, view;
       if (fork) {
         ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
         ({ renderForkTaskGraph: render, forkTaskStateView: view } = await import("./task-generated.mjs"));
       }
+      process.exit(await coreTaskMain(command, rest, { execute, parsed, render, view }));
     }
-    process.exit(await coreTaskMain(command, rest, { execute, parsed, render, view }));
-  }
+  } else process.exit(await coreTaskMain(command, rest, process.env.HERDR_PANE_ID && command === "task-new" ? { bindCreated: bindTask } : {}));
 }
 const { values, positionals } = parseArgs({
   args: rest,

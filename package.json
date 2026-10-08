@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:focus": "node test/fixtures/capture-m3b-focus.mjs && claude plugin test ."
   }
 }

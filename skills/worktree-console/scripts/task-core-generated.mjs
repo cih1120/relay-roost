@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { atomicWrite, taskPath } from "./task-store.mjs";
+import { writeIfChanged, taskPath } from "./task-store.mjs";
 import { computeProgress } from "./task-core-schema.mjs";
 import { currentReport } from "./task-completion.mjs";
 
@@ -37,10 +37,10 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
   const errors = [];
   let boardPath = "board.md";
   try { const file = taskPath(root, ".console/config.json"); if (fs.existsSync(file)) boardPath = JSON.parse(fs.readFileSync(file, "utf8")).boardPath ?? boardPath; } catch (error) { errors.push(`設定：${error.message}`); boardPath = null; }
-  const header = `<!-- GENERATED / taskId=${state.taskId} / revision=${state.revision} / generatedAt=${new Date().toISOString()} / 離線快照 -->\n\n`;
+  const header = `<!-- GENERATED / taskId=${state.taskId} / revision=${state.revision} / generatedAt=${state.updatedAt} / 離線快照 -->\n\n`;
   const reserved = new Set(["task-state.json", "pending-hannah.md", "decisions.md", "readme.md", "policy.md"]);
   const key = typeof boardPath === "string" ? boardPath.toLowerCase() : null;
   if (boardPath !== null && (!key || reserved.has(key) || key.startsWith(".console/") || key.startsWith("runs/") || key.startsWith("lines/"))) { errors.push("看板路徑不可覆寫正本、證據或其他生成文件"); boardPath = null; }
-  for (const [relative, body] of [[boardPath, `# ${state.title}\n\n${boardPrefix}## 待辦\n\n${renderTaskGraph(state)}\n`], ...extraFiles]) { if (!relative) continue; try { atomicWrite(taskPath(root, relative, true), header + body, fault); } catch (error) { errors.push(`${relative}：${error.message}`); } }
+  for (const [relative, body] of [[boardPath, `# ${state.title}\n\n${boardPrefix}## 待辦\n\n${renderTaskGraph(state)}\n`], ...extraFiles]) { if (!relative) continue; try { writeIfChanged(taskPath(root, relative, true), header + body, fault); } catch (error) { errors.push(`${relative}：${error.message}`); } }
   return errors;
 }

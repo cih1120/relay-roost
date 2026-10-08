@@ -34,7 +34,8 @@ type TaskBoard = {
   unacked: number
   orphanReports: string[]
   workers: number
-  sections: { key: TaskState; symbol: string; label: string; cards: TaskCard[] }[]
+  // stars counts unread reports in the section; the model owns the rule for board and Focus alike.
+  sections: { key: TaskState; symbol: string; label: string; cards: TaskCard[]; stars: number }[]
   current: string
   now: number
   freshness?: { stale: boolean; observedAgoMs: number; boardAgoMs: number | null }
@@ -933,10 +934,9 @@ export const register: Register = on => {
           {model.notice && text('task-notice', `? 歸屬不明：${model.notice}`, BOARD_THEME.error)}
           {!earlyProblems && model.problems.map((problem, i) => text(`task-problem:${i}`, problem, BOARD_THEME.error))}
           {model.sections.map(section => {
-            const stars = new Set(section.cards.filter(card => card.star).map(card => card.line ?? card.key)).size
             const sectionIcon = statusIcon(taskStatus(section.key), 0, { animated: false })
             if (visibleSections.has(section.key)) remember(sectionIcon.glyph, section.label)
-            const label = `${section.key === 'done' ? doneOpen ? '▾ ' : '▸ ' : ''}${sectionIcon.glyph} ${section.key === 'waiting' ? '待回答' : section.label} ${section.cards.length}${section.key === 'done' && stars ? ` ★${stars}` : ''}`
+            const label = `${section.key === 'done' ? doneOpen ? '▾ ' : '▸ ' : ''}${sectionIcon.glyph} ${section.key === 'waiting' ? '待回答' : section.label} ${section.cards.length}${section.key === 'done' && section.stars ? ` ★${section.stars}` : ''}`
             return (
               <Box key={`task-section:${section.key}`} flexDirection="column">
                 <Box key={`task-label:${section.key}`} height={1} width={cols} backgroundColor={BOARD_THEME.S1} flexShrink={0}>

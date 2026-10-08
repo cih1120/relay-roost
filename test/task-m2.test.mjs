@@ -337,9 +337,13 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
       report: { evidence: ["result.txt"], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } } },
   } }));
   const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", HERDR_BIN: fake,
-    FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console") };
+    FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console"), COMMANDER_REGISTRY_DIR: path.join(root, "registry") };
   fs.mkdirSync(env.WORKTREE_CONSOLE_HOME, { recursive: true });
   fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json"), JSON.stringify({ enabled: true, task: root }));
+  if (!explicit) {
+    const bound = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task-bind", root], { env, encoding: "utf8" });
+    assert.equal(bound.status, 0, bound.stdout + bound.stderr);
+  }
   const started = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "start", ...(explicit ? [`--dir=${root}`] : []), `--file=${startFile}`], { env, encoding: "utf8" });
   assert.equal(started.status, 0, started.stdout + started.stderr);
   const launch = JSON.parse(started.stdout).launch;

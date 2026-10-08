@@ -5,3 +5,6 @@ npm-debug.log*
 # worktrees
 .worktrees/
 .claude/worktrees/
+
+# Focus payloads captured from the CLI right before the plugin tests
+test/fixtures/generated/

@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 import { BOARD_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
 import { inViewport } from './worktree-console-focus.tsx'
-import { scenarios, cases, unknown } from '../test/fixtures/task-m3b-focus.mjs'
+import { scenarios, cases, unknown, doneStars } from '../test/fixtures/generated/task-m3b-focus.mjs'
 
 const PLUGIN = 'worktree-console'
 const PANE = 'worktree-console-pending'
@@ -1076,7 +1076,7 @@ test('密集清單一列且選取不改列表高度，偏好存在 plugin 而非
 test('任務列保留授權、線完成與過期，完成收合可展開並保留星數', async ($, on) => {
   const model = { ...taskBoard(), pending: [], notice: '', problems: [], orphanReports: [], freshness: { stale: true, observedAgoMs: 17 * 60000, boardAgoMs: null }, sections: [
     { key: 'permission', symbol: '!', label: '等待授權', cards: [{ key: 'line:permission', name: '執行命令', line: 'permission', detail: '等待授權：刪除建置檔', star: 1, at: 5940000, lineState: 'done', reportPath: 'lines/permission/report.md' }] },
-    { key: 'done', symbol: '✓', label: '完成／已交接', cards: [{ key: 'line:done', name: '完成項目', line: 'done', detail: '', star: 2, at: null }] },
+    { key: 'done', symbol: '✓', label: '完成／已交接', stars: 1, cards: [{ key: 'line:done', name: '完成項目', line: 'done', detail: '', star: 1, at: null }] },
   ] }
   const w = world(focusOf('perm', [], { taskBoard: model }))
   await start($, on, w)
@@ -2032,61 +2032,144 @@ async function openTaskPane($: any, columns: number, rows: number) {
   return ui
 }
 
+type Frame = { revision: string | undefined; labels: string[]; rows: { key: string; text: string }[]; screen: string; toasts: number }
+const ITEM_ROW = /父項|子項/
+const SECTION_GLYPH: Record<string, string> = { done: '✓', review: '◇', idle: '-', busy: '✳' }
+const sectionOf = (row: { key: string }) => row.key.split(':')[1]!
+const itemRows = (frame: Frame) => frame.rows.filter(row => ITEM_ROW.test(row.text))
+const glyphOf = (row: { text: string }) => [...row.text][1]
+// An arrival flash swaps a row's static glyph for ◇ on alternate frames; a review row is ◇ already.
+const arrivalFlash = (frame: Frame) => itemRows(frame).some(row => sectionOf(row) !== 'review' && glyphOf(row) === '◇' && SECTION_GLYPH[sectionOf(row)] !== '◇')
+const spinner = (frame: Frame) => itemRows(frame).some(row => /[◜◝◞◟]/.test(row.text))
+// One flash alternates glyphs every two ticks, so frames within three ticks belong to the same episode.
+function episodes(frames: Frame[], seen: (frame: Frame) => boolean) {
+  let count = 0, gap = Infinity
+  for (const frame of frames) {
+    if (seen(frame)) { if (gap > 3) count++; gap = 0 } else gap++
+  }
+  return count
+}
+
+// Samples the task tab on every 150ms animation tick, so a notice that starts and ends between two 5s polls is still observed.
+// The 已完成 section is expanded as soon as it exists, so done rows are watched too.
+async function watch(ui: any, clock: any, w: World, ms: number) {
+  const frames: Frame[] = []
+  for (let t = 0; t < ms; t += 150) {
+    await clock.advance(150)
+    if (await ui.find({ key: 'done-toggle' }) && !(await ui.find({ key: 'task-card:done:0' }))) await ui.press({ key: 'done-toggle' })
+    const boxes = await ui.findAll({ type: 'Box' })
+    frames.push({
+      revision: (await ui.find({ key: 'task-revision' }))?.text,
+      labels: boxes.filter((b: any) => b.key?.startsWith('task-label:')).map((b: any) => b.key),
+      rows: boxes.filter((b: any) => b.key?.startsWith('task-row:')).map((b: any) => ({ key: b.key, text: b.text })),
+      screen: (await texts(ui)).join('\n'),
+      toasts: w.toasts.length,
+    })
+  }
+  return frames
+}
+
+type Watched = { shown: Frame[]; landed: Frame[]; settled: Frame[] }
+const allDone = (frame: Frame) => itemRows(frame).length === 2 && itemRows(frame).every(row => sectionOf(row) === 'done')
+const noticeChecks: ((f: Watched) => void)[] = [
+  ({ shown, landed, settled }) => {
+    expect(shown.every(frame => frame.labels.includes('task-label:review'))).toBe(true)
+    for (const frame of [...landed, ...settled]) {
+      expect(frame.labels).not.toContain('task-label:review')
+      expect(allDone(frame)).toBe(true)
+      expect(frame.screen).not.toMatch(/執行中斷|執行狀態未確認/)
+    }
+    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
+  },
+  ({ shown, landed, settled }) => {
+    expect(shown.every(frame => frame.screen.includes('★ 1 份回報未核對') && itemRows(frame).some(row => row.text.includes('★1')))).toBe(true)
+    for (const frame of [...landed, ...settled]) {
+      expect(frame.screen).not.toContain('份回報未核對')
+      expect(itemRows(frame).some(row => row.text.includes('★'))).toBe(false)
+      expect(frame.labels).toContain('task-label:review')
+      expect(frame.labels).not.toContain('task-label:done')
+    }
+    expect(episodes([...landed, ...settled], spinner)).toBe(0)
+  },
+  ({ shown, landed, settled }) => {
+    expect(shown.every(frame => frame.labels.includes('task-label:review'))).toBe(true)
+    for (const frame of [...landed, ...settled]) {
+      expect(frame.labels).not.toContain('task-label:review')
+      expect(allDone(frame)).toBe(true)
+      expect(itemRows(frame).some(row => row.text.includes('父項 1/1'))).toBe(true)
+    }
+    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
+  },
+  ({ shown, landed, settled }) => {
+    for (const frame of [...shown, ...landed, ...settled]) {
+      expect(allDone(frame)).toBe(true)
+      expect(frame.labels).not.toContain('task-label:review')
+      expect(itemRows(frame).some(row => row.text.includes('★'))).toBe(false)
+    }
+    expect(episodes([...landed, ...settled], spinner)).toBe(0)
+  },
+  ({ shown, landed, settled }) => {
+    expect(shown.every(frame => frame.screen.includes('執行中斷') && frame.screen.includes('下一步：核對日誌並重開工作'))).toBe(true)
+    for (const frame of [...landed, ...settled]) {
+      expect(frame.screen).not.toMatch(/執行中斷|重開/)
+      expect(allDone(frame)).toBe(true)
+    }
+    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
+  },
+  ({ landed, settled }) => {
+    for (const frame of [...landed, ...settled]) expect(itemRows(frame).find(row => row.text.includes('子項'))?.key).toMatch(/^task-row:idle:/)
+    expect(episodes(landed, arrivalFlash)).toBe(1)
+  },
+]
+
 for (const [index, name] of cases.entries()) test(`M3b Focus ${name}`, async ($, on) => {
   const s = scenarios[index]
-  const w = world({ ...s.payload, active: true, taskBoard: s.before ?? s.payload.taskBoard })
+  const w = world({ ...s.before, active: true })
   const clock = await start($, on, w)
   const ui = await openTaskPane($, 80, 200)
-  if (index === 4) {
-    expect((await ui.find({ key: 'task-problem:0' }))!.text).toContain('執行中斷')
-    expect((await ui.find({ key: 'task-problem:1' }))!.text).toContain('下一步：核對日誌並重開工作')
-    w.focus.taskBoard = s.payload.taskBoard
-    await clock.advance(5000)
-  }
-  if (index !== 5) expect((await ui.find({ key: 'task-revision' }))!.text).toContain(`revision ${s.state.revision}`)
-  if (index === 1) {
-    expect((await ui.find({ key: 'task-label:review' }))!.text).toContain('◇ 待驗收')
-    expect(await ui.find({ key: 'task-unacked' })).toBeUndefined()
-    expect((await ui.find({ key: 'task-detail:review:0' }))!.text).toContain('Morgan')
-  } else if (index === 5) {
-    w.focus.taskBoard = s.payload.taskBoard
-    await clock.advance(5000)
-    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).toContain('╰─')
-    await clock.advance(300)
-    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).toContain('◇')
-    await clock.advance(6500)
-    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).not.toContain('◇')
-    expect(await ui.find({ key: 'task-unacked' })).toBeUndefined()
-  } else {
-    expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('已完成')
-    expect(await ui.find({ key: 'task-label:review' })).toBeUndefined()
-    expect(await ui.find({ key: 'task-problem:0' })).toBeUndefined()
-    await ui.press({ key: 'done-toggle' })
-    expect((await ui.find({ key: 'task-row:done:0' }))!.text).toContain('父項 1/1')
-    await clock.advance(10000)
-    expect((await ui.find({ key: 'task-row:done:1' }))!.text).not.toContain('◇')
-  }
+  const shown = await watch(ui, clock, w, 1500)
+  w.focus = { ...s.after, active: true }
+  const transition = await watch(ui, clock, w, 15000)
+  w.focus = { ...s.again, active: true }
+  const settled = await watch(ui, clock, w, 15000)
+  const revision = `revision ${s.after.taskBoard.revision}`
+  const landedAt = transition.findIndex(frame => frame.revision === revision)
+  expect(landedAt).toBeGreaterThanOrEqual(0)
+  const landed = transition.slice(landedAt)
+  expect([...landed, ...settled].every(frame => frame.revision === revision)).toBe(true)
+  expect([...shown, ...transition, ...settled].every(frame => frame.toasts === 0)).toBe(true)
+  if (index !== 5) expect(episodes([...shown, ...transition, ...settled], arrivalFlash)).toBe(0)
+  expect(episodes([...shown, ...settled], arrivalFlash)).toBe(0)
+  expect(episodes(settled, spinner)).toBe(0)
+  noticeChecks[index]!({ shown, landed, settled })
   await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${s.state.events[0].id}` }))!.text).toContain('r0')
-  expect(w.toasts).toEqual([])
+  expect((await ui.find({ key: `task-event:${s.events[0].id}` }))!.text).toContain('r0')
+  await ui.unmount()
+})
+
+test('M3b Focus 完成分區 ★ 與 board 同為未核對報告數', async ($, on) => {
+  const w = world({ ...doneStars.payload, active: true })
+  await start($, on, w)
+  const ui = await openTaskPane($, 80, 200)
+  expect((await ui.find({ key: 'done-toggle' }))!.text).toContain('★2')
   await ui.unmount()
 })
 
 test('M3b Focus 切換兩任務不保留前一任務項目通知與時間線', async ($, on) => {
   const a = scenarios[5], b = scenarios[4]
-  const w = world({ ...a.payload, active: true })
+  const w = world({ ...a.after, active: true })
   const clock = await start($, on, w)
   const ui = await openTaskPane($, 80, 200)
   await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${a.state.events.at(-1).id}` }))!.text).toContain('item reopen')
-  w.focus = { ...b.payload, active: true }
+  expect((await ui.find({ key: `task-event:${a.events.at(-1).id}` }))!.text).toContain('item reopen')
+  w.focus = { ...b.after, active: true }
   await clock.advance(5000)
-  expect(await ui.find({ key: `task-event:${a.state.events.at(-1).id}` })).toBeUndefined()
-  expect(await ui.find({ key: `name:${a.state.taskId}:item:leaf` })).toBeUndefined()
+  expect(await ui.find({ key: `task-event:${a.events.at(-1).id}` })).toBeUndefined()
+  expect(await ui.find({ key: `name:${a.after.taskBoard.taskId}:item:leaf` })).toBeUndefined()
   expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('已完成')
   expect(await ui.find({ key: 'task-problem:0' })).toBeUndefined()
   await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${b.state.events.at(-1).id}` }))!.text).toContain('report accept')
+  expect((await ui.find({ key: `task-event:${b.events.at(-1).id}` }))!.text).toContain('report accept')
   expect(w.toasts).toEqual([])
   await ui.unmount()
 })

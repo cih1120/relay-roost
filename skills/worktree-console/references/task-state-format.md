@@ -30,7 +30,7 @@ Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 
 | Script-owned protection | `.console/`: configuration, transaction lock, revision backups, migration manifest. `live-state.json` holds reconstructible observations, never intent. |
 | Generated, read-only | Configured board path, `pending-hannah.md`, `decisions.md`; `handoff-vN.md` is a snapshot with optional agent-written handoff rationale. |
 
-Generated headers contain `GENERATED / taskId / revision / generatedAt / 離線快照`. Never write generated content back into state. Regeneration failures must be reported and repaired without undoing committed completion.
+Generated headers contain `GENERATED / taskId / revision / generatedAt / 離線快照`; `generatedAt` is the state's `updatedAt`, so a read that changes nothing leaves the files untouched while a missing or damaged file is rewritten. Never write generated content back into state. Regeneration failures must be reported and repaired without undoing committed completion.
 
 ## Value conventions
 
@@ -97,7 +97,7 @@ Snapshot validation cannot prove ID stability across renames/reordering, that a 
 - `.console/previous-<revision>.json` 是完整持久前版；持鎖保留立即前版及最多 20 份更舊快照（`OLDER_BACKUPS = 20`），成功提交後依 revision 清理。正本 rename 是交易提交點，`afterRename` 注入點在 rename 後、目錄 fsync 前；state 與其 events／command result 永遠同一版本。`.console/events.json` 只作可重建鏡像，不作第二正本。
 - 原子寫入在目的檔同目錄使用獨立 `.wtc-<pid>-<base64url 啟動身分>-<UUID>.tmp`，名稱長度不隨目的 basename 增加。停用孤兒暫存與 owner 殘檔清理：Node 無可攜的目錄描述符相對刪除 API，根目錄及子目錄均可能被換成 symlink；因此保留殘檔而不冒險刪除任務外文件。交易鎖回收與前版備份保留規則不變；本次寫入自己的暫存檔仍在 finally 清除。
 - 同一 commandId 且相同 command／actor／data 摘要才回傳原 result／revision，不重做操作；不同內容回 `COMMAND_ID_CONFLICT`。摘要不含 expectedRevision。之後其他指令已提交，也不覆寫回舊版；revision 衝突需重讀並以新 commandId 重新判斷。
-- 生成錯誤回傳 `viewErrors`，不撤回已提交事實；`read`／`validate` 與重播會重試生成。三份文件附 GENERATED、taskId、revision、generatedAt、離線快照標頭。
+- 生成錯誤回傳 `viewErrors`，不撤回已提交事實；`read`／`validate` 與重播會重試生成。三份文件附 GENERATED、taskId、revision、generatedAt（取正本 updatedAt）、離線快照標頭；內容相同不重寫，遺失或損壞才補寫。
 - `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生 `pending-hannah.md` 與 `decisions.md`。
 - `runs/<runId>/result.json` 保存完整原始 submission、run／report、submittedAt 與指令摘要。結果落盤後、state 提交前中斷，`read`／`validate` 在同一鎖內驗來源並補收；沿用原 report ID／requestedAt，舊 attempt／spec 只進 history。壞結果回 `collectionErrors`，不隱藏，也不冒充收件成功。
 
