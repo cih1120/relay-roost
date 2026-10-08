@@ -86,7 +86,7 @@ import {
 const [command, ...rest] = process.argv.slice(2);
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
-  const { readTaskMode, writeTaskMode } = await import("./task-core-home.mjs");
+  const { readTaskMode } = await import("./task-core-home.mjs");
   const mode = readTaskMode();
   const scope = process.env.HERDR_PANE_ID ? readCommanderScope() : null;
   if (scope?.reason && ["task", "task-todos"].includes(command)) {
@@ -101,18 +101,19 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
       process.exit(await coreTaskMain(command, rest, { parsed }));
     } catch (error) { console.error(error.message); process.exit(1); }
   }
-  if (process.env.HERDR_PANE_ID && command === "task-bind" && rest.length === 1 && fs.existsSync(path.join(rest[0], "task-state.json"))) {
+  // Every Herdr spelling of task-bind replaces only this pane's registry entry; the global selection belongs to non-Herdr use.
+  if (process.env.HERDR_PANE_ID && command === "task-bind") {
+    let bindArgs;
+    try { bindArgs = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { json: { type: "boolean" } } }); }
+    catch (error) { console.error(`用法：console.mjs task-bind <資料夾> [--json]（${error.message}）`); process.exit(1); }
+    if (bindArgs.positionals.length !== 1) { console.error("用法：console.mjs task-bind <資料夾> [--json]"); process.exit(1); }
     try {
-      console.log(JSON.stringify({ task: bindTask(rest[0]) }));
-      process.exit(0);
-    } catch (error) { console.error(error.message); process.exit(1); }
-  }
-  if (process.env.HERDR_PANE_ID && command === "task-bind" && rest.length === 1 && !fs.existsSync(path.join(rest[0], "task-state.json"))) {
-    try {
-      const folder = bindTask(rest[0]);
-      writeTaskMode({ enabled: true, task: folder, forkLegacy: true });
-      console.log(folder);
-      console.log("下一步：console.mjs task-todos；舊 Markdown 任務需預覽匯入後才用 typed commands。");
+      const task = bindTask(bindArgs.positionals[0]);
+      if (bindArgs.values.json || fs.existsSync(path.join(task, "task-state.json"))) console.log(JSON.stringify({ task }));
+      else {
+        console.log(task);
+        console.log("下一步：console.mjs task-todos；舊 Markdown 任務需預覽匯入後才用 typed commands。");
+      }
       process.exit(0);
     } catch (error) { console.error(error.message); process.exit(1); }
   }
@@ -251,7 +252,8 @@ function taskModel(data) {
     const reports = folder.view ? folder.view.reports.map(report => ({ ...report, path: report.id })) : reportsOf(data.scope.task);
     const terminals = data.scope.identity?.socketPath === normalize(process.env.HERDR_SOCKET_PATH) && data.scope.identity?.socketSession === (process.env.HERDR_SESSION ?? "") ? data.terminals : [];
     const model = taskBoardModel({ folder, reports, unackedPaths: unacked(data.scope.task, reports).map((report) => report.path), sessions, terminals, self: data.self, scope: data.scope, now });
-    writeLiveState(data.scope.task, model.facts, now);
+    // Canonical boards carry no session facts and take freshness from now, so only Markdown tasks keep a heartbeat.
+    if (!folder.view) writeLiveState(data.scope.task, model.facts, now);
     model.freshness = folder.view ? { observedAt: now, observedAgoMs: 0, boardEditedAt: null, boardAgoMs: null, unacked: model.unacked, stale: false } : freshness(data.scope.task, now, reports);
     return model;
   } catch (error) {

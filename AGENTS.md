@@ -73,7 +73,7 @@ are English.
 - 寫入只限任務內實體 `.console/`：`acked.json` 保存報告相對路徑與內容 SHA-256；`live-state.json` 保存機械事實、observedAt 與同值首次觀察的 changedAt。以暫存檔加 rename 原子替換，board.md 判斷欄仍由總指揮維護。
 - `console.mjs task-ack <lines/工作線/report.md>` 由 readCommanderScope 解析任務，拒絕無任務及越界路徑；最新報告雜湊不同即為未核對，核對後重寫會再次出現。
 - 保留使用者所有檔案；不刪除任務、工作線、報告或其他使用者資料，只清除本次寫入建立的暫存檔。
-- 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等 Morgan（`Morgan（`、`Morgan 試用／決定…`、`等 Morgan`、`pending-hannah`）才歸等你，只提到她的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`，無任務維持上游輸出。
+- 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等 Morgan（`Morgan（`、`Morgan 試用／決定…`、`等 Morgan`、`pending-hannah`）才歸等你，只提到她的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`（正本任務沒有機械事實、不寫），無任務維持上游輸出。
 - 專注側欄在 `focus.taskBoard` 存在時新增第一個「任務」分頁（t），開面板預設顯示任務看板；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
 
 ## Task home (fork)
@@ -85,7 +85,7 @@ are English.
 
 ## Task todos (fork)
 
-- 正本模式使用 item／attempt ID，`task-todos --json` 回傳 `{taskId, revision, title, tree, timeline, reports, pending}`；Focus 靜態 ◇ 待驗收、完成分區收合、時間線明確展開。重開按 taskId＋itemId＋attemptId 去重一次新到，核對與舊報告不重播。Herdr 下未帶 `--dir` 的 task／todos 只用本 pane 的 registry 綁定：未綁定拒絕；綁 Markdown 任務時 todos 走舊 parser、typed commands 拒絕；永不退回全域選取。Herdr 的 `task-new` 建立後同時綁定本 pane。無宿主的核心入口保持不依賴 commander。完成分區 ★ 由 `taskBoardModel` 的 `section.stars` 決定（未核對報告數；舊 Markdown 路徑依報告去重），board 與 Focus 只讀這個欄位。
+- 正本模式使用 item／attempt ID，`task-todos --json` 回傳 `{taskId, revision, title, tree, timeline, reports, pending}`；Focus 靜態 ◇ 待驗收、完成分區收合、時間線明確展開。重開按 taskId＋itemId＋attemptId 去重一次新到，核對與舊報告不重播。Herdr 下未帶 `--dir` 的 task／todos 只用本 pane 的 registry 綁定：未綁定拒絕；綁 Markdown 任務時 todos 走舊 parser、typed commands 拒絕；永不退回全域選取。Herdr 的 `task-new` 與每種寫法的 `task-bind`（含 `--`、`--json`）只替換本 pane 登記、不改全域 task-mode 選取，其他選項明確拒絕。無宿主的核心入口保持不依賴 commander。完成分區 ★ 由 `taskBoardModel` 的 `section.stars` 決定（未核對報告數；舊 Markdown 路徑依報告去重），board 與 Focus 只讀這個欄位。
 - `task-todos.mjs` 只讀 `board.md` 的 `## 待辦`（可附括號）；有序主項與巢狀 bullets 保留原順序。
 - 首行可放 `<!-- todo id=<slug> status=<todo|doing|waiting|blocked|done|dropped> line=<name> -->`，各鍵可省略；缺狀態為 unset，不由 session 或文字猜測。
 - 無 id 的身分以父項身分與 NFC 正規化標題共同雜湊；重新排序不變，改名會變。同層重名保留全部，第二項起加確定性後綴與 `ambiguous: true`，文字附 ` (?)`，JSON 同樣揭露歧義；line 對應未核對報告才標 ★。

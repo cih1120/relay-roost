@@ -207,8 +207,11 @@ test('M3b 複製正本的相同 taskId 仍以實體任務路徑隔離 scope', t 
 
 const runIn = (s, pane, ...args) => spawnSync(process.execPath, ['skills/worktree-console/scripts/console.mjs', ...args], { env: { ...s.env, HERDR_PANE_ID: pane, CLAUDE_CODE_SESSION_ID: `${pane}-session` }, encoding: 'utf8' });
 
+const outsideHerdr = (s, ...args) => { const { HERDR_PANE_ID, ...env } = s.env; return spawnSync(process.execPath, ['skills/worktree-console/scripts/console.mjs', ...args], { env, encoding: 'utf8' }); };
+
 test('Herdr 未綁定的 pane 拒絕 task 與 task-todos，不讀寫全域選取的任務', t => {
   const s = scenario(5); t.after(s.cleanup);
+  assert.equal(outsideHerdr(s, 'task-bind', s.root).status, 0);
   const before = fs.readFileSync(path.join(s.root, 'task-state.json'), 'utf8');
   for (const args of [['task', 'read'], ['task', 'item', 'add', '--title', '誤寫項目', '--criterion', '不應出現'], ['task-todos']]) {
     const result = runIn(s, 'w:other', ...args);
@@ -226,9 +229,8 @@ test('Herdr 綁定 Markdown 任務的 pane 讀舊待辦，typed commands 明確�
   fs.writeFileSync(path.join(legacy, 'board.md'), '## 待辦\n\n1. 舊待辦項目\n');
   const bound = runIn(s, 'w:legacy', 'task-bind', legacy);
   assert.equal(bound.status, 0, bound.stdout + bound.stderr);
-  // Binding a Markdown task moves the global selection; select the canonical task again so a fallback would show.
-  const { HERDR_PANE_ID, ...outsideHerdr } = s.env;
-  assert.equal(spawnSync(process.execPath, ['skills/worktree-console/scripts/console.mjs', 'task-bind', s.root], { env: outsideHerdr, encoding: 'utf8' }).status, 0);
+  // Select the canonical task globally so any fallback to the global selection would show.
+  assert.equal(outsideHerdr(s, 'task-bind', s.root).status, 0);
   const before = fs.readFileSync(path.join(s.root, 'task-state.json'), 'utf8');
   const todos = runIn(s, 'w:legacy', 'task-todos');
   assert.equal(todos.status, 0, todos.stdout + todos.stderr);
@@ -268,9 +270,50 @@ test('task read 生成內容未變時不重寫 board／pending-hannah／decision
   const first = snapshot();
   s.cli('task', 'read'); s.cli('task-todos'); s.focus(); s.board();
   assert.deepEqual(snapshot(), first);
+  assert.equal(fs.existsSync(path.join(s.root, '.console/live-state.json')), false);
   assert.match(first[0].text, new RegExp(`generatedAt=${readTask(s.root).updatedAt} `));
   fs.rmSync(files[0]);
   fs.writeFileSync(files[2], '損壞');
   s.cli('task', 'read');
   assert.deepEqual(snapshot().map(entry => entry.text), first.map(entry => entry.text));
+});
+
+test('Herdr 每種 task-bind 寫法都只綁定本 pane：-- 與 --json 換到 B 後項目只落 B，不支援的選項拒絕', t => {
+  const s = scenario(5); t.after(s.cleanup);
+  const a = readTask(s.root);
+  const created = outsideHerdr(s, 'task-new', '任務 B');
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const b = JSON.parse(created.stdout).task;
+  for (const [index, spelling] of [['--', b], [b, '--json']].entries()) {
+    assert.equal(runIn(s, 'w:console', 'task-bind', s.root).status, 0);
+    const bound = runIn(s, 'w:console', 'task-bind', ...spelling);
+    assert.equal(bound.status, 0, bound.stdout + bound.stderr);
+    assert.equal(JSON.parse(bound.stdout).task, fs.realpathSync(b));
+    const added = runIn(s, 'w:console', 'task', 'item', 'add', '--id', `b-${index}`, '--title', 'B 的項目', '--criterion', '驗收');
+    assert.equal(added.status, 0, added.stdout + added.stderr);
+  }
+  assert.deepEqual(readTask(b).items.map(item => item.id), ['b-0', 'b-1']);
+  assert.deepEqual(readTask(s.root).items, a.items);
+  const rejected = runIn(s, 'w:console', 'task-bind', s.root, '--dir', s.root);
+  assert.equal(rejected.status, 1, rejected.stdout);
+  assert.match(rejected.stderr, /用法：console.mjs task-bind/);
+  assert.equal(JSON.parse(runIn(s, 'w:console', 'task', 'read').stdout).state.taskId, readTask(b).taskId);
+});
+
+test('Herdr 建立或綁定任務不改全域選取：非 Herdr 選 A 後，pane 建立 B、綁定正本與 Markdown 任務，外部 CLI 仍指向 A', t => {
+  const s = scenario(5); t.after(s.cleanup);
+  assert.equal(outsideHerdr(s, 'task-bind', s.root).status, 0);
+  const modeBefore = JSON.parse(outsideHerdr(s, 'task-mode', 'read').stdout);
+  const created = runIn(s, 'w:console', 'task-new', '任務 B');
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const b = JSON.parse(created.stdout).task;
+  assert.deepEqual(JSON.parse(outsideHerdr(s, 'task-mode', 'read').stdout), modeBefore);
+  const legacy = path.join(s.home, '舊任務');
+  fs.mkdirSync(legacy);
+  fs.writeFileSync(path.join(legacy, 'board.md'), '## 待辦\n\n1. 舊待辦項目\n');
+  for (const folder of [b, legacy]) assert.equal(runIn(s, 'w:console', 'task-bind', folder).status, 0);
+  assert.deepEqual(JSON.parse(outsideHerdr(s, 'task-mode', 'read').stdout), modeBefore);
+  const read = outsideHerdr(s, 'task', 'read');
+  assert.equal(read.status, 0, read.stdout + read.stderr);
+  assert.equal(JSON.parse(read.stdout).state.taskId, readTask(s.root).taskId);
 });

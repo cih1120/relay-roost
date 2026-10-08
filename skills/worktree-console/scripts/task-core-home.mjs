@@ -10,7 +10,7 @@ export const tasksDirectory = (env = process.env) => path.resolve(env.WORKTREE_C
 export function writeTaskMode(changes, env = process.env) { const config = { ...readTaskMode(env), ...changes }; fs.mkdirSync(modeHome(env), { recursive: true }); atomicWrite(path.join(modeHome(env), "task-mode.json"), JSON.stringify(config, null, 2) + "\n"); return config; }
 export function selectedTask(env = process.env) { const mode = readTaskMode(env); if (!mode.enabled) return null; if (!mode.task) fail("TASK_REQUIRED", "請先 task-new <名稱> 或 task-bind <資料夾>"); try { const root = fs.realpathSync(mode.task); readTask(root); return root; } catch (error) { fail("INVALID_BINDING", `任務綁定失效，請重新 task-bind：${error.message}`); } }
 export function bindCoreTask(folder, env = process.env) { const root = fs.realpathSync(folder); readTask(root); writeTaskMode({ enabled: true, task: root }, env); return root; }
-export function createCoreTask(title, { env = process.env, now = new Date() } = {}) {
+export function createCoreTask(title, { env = process.env, now = new Date(), bind = (root) => bindCoreTask(root, env) } = {}) {
   const time = now.toISOString();
   const taskId = randomUUID();
   const state = checked({ schemaVersion: 1, taskId, revision: 0, title, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, createdAt: time, updatedAt: time, items: [], reports: [], events: [{ id: randomUUID(), revision: 0, entity: { type: "task", id: taskId }, actor: { host: "local", id: "task-new" }, occurredAt: time, recordedAt: time, commandId: randomUUID(), command: "建立任務" }] });
@@ -20,5 +20,5 @@ export function createCoreTask(title, { env = process.env, now = new Date() } = 
   atomicWrite(taskPath(root, "task-state.json"), JSON.stringify(state, null, 2) + "\n");
   fs.writeFileSync(taskPath(root, "README.md"), `# ${title}\n\n## 目的\n\n${title}\n\n## 範圍\n\n依已確認需求拆成可驗收待辦；進度只由 CLI 維護。\n\n## 規格入口\n\n有規格時在此連結。board.md 為生成的離線快照，不回寫。\n`);
   const errors = generateCoreViews(root, state); if (errors.length) fail("GENERATED_VIEW", errors.join("\n"));
-  return bindCoreTask(root, env);
+  return bind(fs.realpathSync(root));
 }

@@ -2,7 +2,7 @@
 
 ## Unreleased (fork-local)
 
-- 修正 Herdr 任務範圍：未帶 `--dir` 的 `task`／`task-todos` 只解析本 pane 綁定，未綁定明確拒絕、Markdown 綁定走舊待辦且 typed commands 拒絕，不再退回全域選取；Herdr `task-new` 建立後綁定本 pane，後續項目只寫入新任務。
+- 修正 Herdr 任務範圍：未帶 `--dir` 的 `task`／`task-todos` 只解析本 pane 綁定，未綁定明確拒絕、Markdown 綁定走舊待辦且 typed commands 拒絕，不再退回全域選取；Herdr `task-new` 與所有寫法的 `task-bind`（含 `--`、`--json`）只綁定本 pane、不改全域 task-mode 選取，不支援的選項明確拒絕；正本任務讀取不再寫 live-state。
 - 修正完成分區 ★：board 與 Focus 共用模型的區內未核對報告數，正本路徑不再以工作線去重而少算。
 - 讀取任務時生成內容未變就不重寫 board.md、pending-hannah.md、decisions.md 與事件鏡像，標頭時間取正本 updatedAt；遺失或損壞仍補寫。
 - 「完成後不打擾」六案例改在 Herdr console pane 跑 CLI，Focus 測試讀當次擷取的 before／after／再輪詢資料，逐個動畫 tick 觀察轉換期間不出現新到、完成重播或通知；擷取檔不入庫。

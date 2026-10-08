@@ -11,14 +11,14 @@ export function parseCoreTaskArgs(args) {
   for (const key of ["todo-graph", "json", "expand", "timeline"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options });
 }
-export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated = (root) => root } = {}) {
+export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated } = {}) {
   try {
     const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args);
     let result;
     if (command === "task-mode") {
       if (!["enable", "disable", "read"].includes(p[0])) fail("INVALID_COMMAND", "用法：task-mode enable [--todo-graph]、disable 或 read");
       result = p[0] === "read" ? readTaskMode(env) : writeTaskMode({ enabled: p[0] === "enable", ...(v["todo-graph"] !== undefined ? { todoGraph: v["todo-graph"] } : {}), ...(v["tasks-dir"] ? { tasksDir: v["tasks-dir"] } : {}) }, env);
-    } else if (command === "task-new") result = { task: bindCreated(createCoreTask(p.join(" "), { env })), next: "console.mjs task item add --title <名稱> --criterion <完成條件>" };
+    } else if (command === "task-new") result = { task: createCoreTask(p.join(" "), { env, bind: bindCreated }), next: "console.mjs task item add --title <名稱> --criterion <完成條件>" };
     else if (command === "task-bind") { if (p.length !== 1) fail("INVALID_COMMAND", "用法：task-bind <資料夾>"); result = { task: bindCoreTask(p[0], env) }; }
     else {
       const root = v.dir ?? selectedTask(env); if (!root) fail("TASK_REQUIRED", "請先 task-new 或 task-bind 明確啟用任務模式");
