@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -26,6 +25,9 @@ import { sweepDisposable } from "./disposable.mjs";
 import { loadFocus, modsActive } from "./focus.mjs";
 import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, sessionFor } from "./log.mjs";
 import { gitScene } from "./memory.mjs";
+import { acquireWatcher, checkMutation } from "./commander-scope.mjs";
+import { consoleHome } from "./lib.mjs";
+import { acquireCommanderActionLock } from "./commander-actions.mjs";
 
 // The git scene goes with each stop, so a later reply is learnt under the scene it answered.
 const stopEvent = (row, x) => ({ ...stopFields(row, x), scene: gitScene(row.path, row.baseRef) });
@@ -37,32 +39,8 @@ const { values } = parseArgs({
 const INTERVAL = Number(process.env.WATCH_INTERVAL_MS || 10_000);
 const TIMEOUT = Number(process.env.WATCH_TIMEOUT_MS || 110 * 60_000);
 
-function ancestors() {
-  const pids = new Set([String(process.pid)]);
-  let pid = String(process.ppid);
-  for (let i = 0; i < 20 && pid && pid !== "0" && pid !== "1"; i++) {
-    pids.add(pid);
-    pid = spawnSync("ps", ["-o", "ppid=", "-p", pid], { encoding: "utf8" }).stdout.trim();
-  }
-  return pids;
-}
-
-// One watcher per machine, old `--repo` ones included; `--takeover` stops the others first.
-const PATTERN = process.env.WATCH_PGREP_PATTERN || "worktree-console/scripts/watch\\.mjs";
-const mine = ancestors();
-const others = spawnSync("pgrep", ["-f", PATTERN], { encoding: "utf8" })
-  .stdout.split("\n")
-  .map((s) => s.trim())
-  .filter((pid) => pid && !mine.has(pid));
-if (others.length > 0 && !values.takeover) {
-  console.log("[watch] already-running");
-  process.exit(0);
-}
-for (const pid of others) {
-  try {
-    process.kill(Number(pid), "SIGTERM");
-  } catch {}
-}
+// Resolve the console session from the first snapshot before choosing its lock.
+let scope = null;
 
 let unreachable = null;
 
@@ -90,7 +68,21 @@ for (;;) {
     console.log(`[watch] ${unreachable}-unreachable`);
     process.exit(0);
   }
+  if (!scope) {
+    scope = data.scope;
+    const lock = acquireWatcher(consoleHome(), scope, { takeover: values.takeover });
+    if (!lock.ok) {
+      console.log(lock.running ? "[watch] already-running" : `[watch] ${lock.reason}`);
+      process.exit(lock.running ? 0 : 1);
+    }
+    process.on("exit", lock.release);
+    process.on("SIGTERM", () => process.exit(0));
+  }
   if (first) registerConsole({ handle: data.self.handle, paneKey: data.self.paneKey, repo: path.basename(mainCheckout(process.cwd())) });
+  if (data.scope.key !== scope.key || data.scope.reason) {
+    console.log(`[watch] 任務範圍已變更或無法確認，停止 watcher`);
+    process.exit(1);
+  }
   const start = first && values.baseline === undefined;
   commitLog(start ? { force: true, reason: "中控台啟動" } : {});
   first = false;
@@ -101,9 +93,15 @@ for (;;) {
     console.log(`baseline: ${formatBaseline(baseline ?? current)}`);
     process.exit(0);
   }
-  const handoffs = handoffLines(data.rows, handoffEvents());
+  const handoffs = handoffLines(data.rows, handoffEvents(scope));
   if (handoffs.length > 0) {
-    let kept = readKeepalive();
+    const eventLock = acquireCommanderActionLock(scope);
+    if (!eventLock.ok) {
+      await new Promise((resolve) => setTimeout(resolve, INTERVAL));
+      continue;
+    }
+    try {
+    let kept = readKeepalive(scope);
     for (const { ev, line, row } of handoffs) {
       console.log(line);
       markHandoffReported(ev);
@@ -121,7 +119,8 @@ for (;;) {
         newSessionId: sessionFor(ev.newHandle),
       });
     }
-    writeKeepalive(kept);
+    writeKeepalive(kept, scope);
+    } finally { eventLock.release(); }
     console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }
@@ -131,17 +130,31 @@ for (;;) {
     console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }
-  const kept = keepaliveStep(data.rows, readKeepalive());
+  const deliveryLock = acquireCommanderActionLock(scope);
+  const canDeliver = !deliveryLock || deliveryLock.ok;
+  const kept = canDeliver ? keepaliveStep(data.rows, readKeepalive(scope), Date.now(), { scope }) : { state: readKeepalive(scope), actions: [], lines: [] };
+  try {
   for (const { type, row, session, tag, text, tokens } of kept.actions) {
+    const decision = checkMutation(terminals(), { handle: session.handle }, { sessionId: session.agent?.sessionId });
+    if (!decision.ok) {
+      delete kept.state[session.paneKey];
+      console.log(decision.reason);
+      continue;
+    }
     const fields = { repo: row.repo, ticket: tag, handle: session.handle, paneKey: session.paneKey };
     if (type === "kept") {
       logEvent("keepalive", { ...fields, step: "kept", usage: keepaliveUsage(sessionEntries(row, session)) });
       continue;
     }
+    if (type === "handoff") writeKeepalive(kept.state, scope);
     const sent = session.handle ? terminals().send(session.handle, text, { enter: true }) : { ok: false, code: "no-handle" };
     logEvent("keepalive", { ...fields, step: type === "handoff" ? "handoff" : "sent", tokens: tokens ?? null, ok: sent.ok, reason: sent.ok ? null : sent.code ?? "unknown" });
+    if (!sent.ok && type === "handoff") kept.state[session.paneKey] = { ...kept.state[session.paneKey], phase: "expired", authority: null };
   }
-  writeKeepalive(kept.state);
+  if (canDeliver) writeKeepalive(kept.state, scope);
+  } finally {
+    if (deliveryLock?.ok) deliveryLock.release();
+  }
   if (kept.lines.length > 0) {
     for (const line of kept.lines) console.log(line);
     console.log(`baseline: ${formatBaseline(current)}`);

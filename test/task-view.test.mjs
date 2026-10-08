@@ -1,0 +1,244 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { taskBoardModel, taskBoardText } from "../skills/worktree-console/scripts/task-view.mjs";
+
+const now = new Date(2026, 9, 7, 14, 6).getTime();
+const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
+function fixture(extra = {}) {
+  return { folder: { dir: "/task", name: "結帳系統 / 本次改版", pending: [], lines: [
+    { line: "wait", worktree: "/work/wait", 白話任務名: "結帳占用提示", 卡在什麼: "等 Morgan 選 tooltip 或 inline" },
+    { line: "block", worktree: "/work/block", 白話任務名: "API contract", 卡在什麼: "等後端確認欄位" },
+    { line: "busy", worktree: "/work/busy", 白話任務名: "補齊測試", 下一步: "補 empty state 測試" },
+    { line: "idle", worktree: "/work/idle", 白話任務名: "資源選單", 下一步: "核對結果" },
+    { line: "offline", 白話任務名: "批次權限", 下一步: "確認權限需求" },
+    { line: "done", 白話任務名: "匯出格式" },
+  ] }, reports: [{ line: "busy", path: "lines/busy/report.md", done: false, hash: "busy" }, { line: "done", path: "lines/done/report.md", done: true, hash: "done" }], unackedPaths: ["lines/busy/report.md", "lines/done/report.md"], sessions: [session("wait", "idle"), session("block", "idle", 18), session("busy", "busy", 1), session("idle", "done", 72)], self: { handle: "console" }, now, ...extra };
+}
+
+test("分區依固定順序，空分區省略，未連工作線仍可見", () => {
+  const model = taskBoardModel(fixture());
+  assert.deepEqual(model.sections.map((s) => s.key), ["waiting", "blocked", "busy", "idle", "offline", "done"]);
+  assert.match(taskBoardText(model, 46).join("\n"), /◌ 未連 1\n ◌ 批次權限/);
+  assert.equal(taskBoardModel(fixture({ sessions: [], reports: [], unackedPaths: [], folder: { name: "空任務", lines: [] } })).sections.length, 0);
+});
+
+test("Morgan 卡點歸等你，授權與異常保持獨立狀態", () => {
+  const model = taskBoardModel(fixture({ sessions: [...fixture().sessions, session("permission", "permission"), session("waiting", "waiting"), session("anomaly", "anomaly")] }));
+  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["結帳占用提示", "waiting"]);
+  assert.deepEqual(model.sections.find((s) => s.key === "blocked").cards.map((c) => c.name), ["API contract"]);
+  assert.equal(model.sections.find((s) => s.key === "permission").cards[0].name, "permission");
+  assert.equal(model.sections.find((s) => s.key === "anomaly").cards[0].name, "anomaly");
+});
+
+test("卡點只提到 Morgan（例如誰叫停）歸卡住，寫明等 Morgan 或 pending-hannah 才歸等你", () => {
+  const rows = [["paused", "Morgan 10-06 23:5x 叫停"], ["asks", "Morgan（pending-hannah.md）"], ["file", "見 pending-hannah.md"]];
+  const input = fixture({ sessions: [] });
+  input.folder.lines = rows.map(([line, why]) => ({ line, worktree: `/work/${line}`, 白話任務名: line, 卡在什麼: why }));
+  const model = taskBoardModel(input);
+  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["asks", "file"]);
+  assert.deepEqual(model.sections.find((s) => s.key === "blocked").cards.map((c) => c.name), ["paused"]);
+});
+
+test("舊完成報告不覆蓋即時工作、等待與授權，線完成另行標記", () => {
+  for (const kind of ["busy", "waiting", "permission", "anomaly"]) {
+    const input = fixture({ sessions: [session("busy", kind)], reports: [{ line: "busy", path: "lines/busy/report.md", done: true, hash: "done" }] });
+    input.folder.lines[2].卡在什麼 = "Morgan 試用舊版";
+    if (kind === "anomaly") input.sessions[0].status.raw = "模型呼叫失敗";
+    const model = taskBoardModel(input);
+    const card = model.sections.flatMap((s) => s.cards).find((c) => c.line === "busy");
+    assert.equal(card.sessionState, kind);
+    assert.equal(card.lineState, "done");
+    assert.equal(card.state, kind);
+    assert.match(card.detail, /Morgan 試用舊版/);
+    if (kind === "anomaly") assert.match(card.detail, /模型呼叫失敗/);
+    assert.match(taskBoardText(model, 80).join("\n"), /補齊測試.*✓/);
+    if (kind === "permission") assert.match(taskBoardText(model, 80).join("\n"), /等待授權/);
+  }
+  const input = fixture({ sessions: [session("busy", "busy")], reports: [{ line: "busy", path: "lines/busy/report.md", done: true }] });
+  input.folder.lines[2].白話任務名 = "非常長的中文任務名稱".repeat(4) + " <!-- line=busy -->";
+  const model = taskBoardModel(input);
+  assert.equal(model.sections.find(section => section.key === "busy").cards[0].name, "非常長的中文任務名稱".repeat(4));
+  const output = taskBoardText(model, 36).join("\n");
+  assert.match(output, /✳ .* ✓/);
+  assert.equal(output.includes("<!--"), false);
+});
+
+
+test("總指揮使用實體任務身分及核實 session，不採 README 自稱身分", () => {
+  const input = fixture({ sessions: [{ ...session("console", "idle"), agent: { sessionId: "verified" } }], scope: { identity: { selfHandle: "console", sessionId: "verified" } } });
+  input.folder.commander = "標籤 session fake";
+  const model = taskBoardModel(input);
+  assert.equal(model.key, "/task");
+  assert.deepEqual(model.commander, { label: "標籤 session fake", sessionId: "verified", offline: false });
+  input.scope.identity.sessionId = "old";
+  assert.deepEqual(taskBoardModel(input).commander, { label: "標籤 session fake", sessionId: null, offline: true });
+});
+test("自己的 session 對到看板列時不成卡片，本視窗顯示該列名稱", () => {
+  const model = taskBoardModel(fixture({ self: { handle: "busy" } }));
+  assert.equal(model.current, "補齊測試");
+  assert.equal(model.sections.some((s) => s.cards.some((c) => c.name === "補齊測試")), false);
+});
+
+test("兩條線共用 worktree 時依 receipt 歸線，不因表格順序搶走", () => {
+  const input = fixture({ sessions: [session("shared", "busy")] });
+  input.folder.lines = [{ line: "first", worktree: "/work/shared", 白話任務名: "第一條" }, { line: "second", worktree: "/work/shared", 白話任務名: "第二條" }];
+  input.folder.receipts = [{ task: "/task", doc: "/task/lines/second/handoff.md", worktree: "/work/shared" }];
+  const model = taskBoardModel(input);
+  assert.deepEqual(model.sections.find((s) => s.key === "busy").cards.map((c) => c.name), ["第二條"]);
+  assert.deepEqual(model.sections.find((s) => s.key === "offline").cards.map((c) => c.name), ["第一條"]);
+});
+
+test("不在看板列上的報告不論核對與否皆列出，不靠名稱猜配", () => {
+  const input = fixture({ reports: [{ line: "gone", path: "lines/gone/report-1.md", done: true, hash: "g" }], unackedPaths: [] });
+  const text = taskBoardText(taskBoardModel(input), 46).join("\n");
+  assert.match(text, /未歸線報告 1\n   lines\/gone\/report-1.md/);
+});
+
+test("看板一小時以上沒改時在第二行註明", () => {
+  const model = taskBoardModel(fixture());
+  model.freshness = { observedAgoMs: 0, boardAgoMs: 3 * 60 * 60000, stale: false };
+  assert.match(taskBoardText(model, 80)[1], /看板 3h0m 前改/);
+});
+
+test("每條線標記未核對回報，完成收合保留 ★ 數量", () => {
+  const lines = taskBoardText(taskBoardModel(fixture()), 46);
+  assert.match(lines.find((l) => l.includes("補齊測試")), /★1\s+1m\s*$/);
+  assert.ok(lines.includes("✓ 完成／已交接 1 ★1"));
+  assert.ok(!lines.some((l) => l.includes("匯出格式")));
+});
+
+test("首屏顯示 worker 數、待決定前三題，接著是未核對回報數", () => {
+  const input = fixture();
+  input.folder.pending = ["第一題", "第二題", "第三題", "第四題"];
+  const lines = taskBoardText(taskBoardModel(input), 46);
+  assert.deepEqual(lines.slice(1, 6), ["本任務：總指揮＋4 個 worker", "待你決定 4", "1 第一題", "2 第二題", "3 第三題"]);
+  assert.equal(lines[6], "★ 2 份回報未核對");
+  assert.equal(taskBoardText(taskBoardModel(fixture()), 46)[2], "★ 2 份回報未核對");
+  assert.equal(taskBoardText(taskBoardModel(fixture({ unackedPaths: [] })), 46)[2], "◆ 等你 1");
+});
+
+const cellWidth = (text) => [...text].reduce((n, c) => n + (/[\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff00-\uff60]/u.test(c) ? 2 : 1), 0);
+test("46 與 36 格中英混排截斷不溢出，星號與時間欄對齊", () => {
+  const input = fixture();
+  input.folder.name = "很長的中文任務名稱與英文 task ".repeat(5);
+  input.folder.lines[2].白話任務名 = "結帳占用提示與加班時間很長的名稱".repeat(2);
+  input.folder.lines[2].下一步 = "全形標點：，／？".repeat(8);
+  for (const width of [46, 36]) {
+    const lines = taskBoardText(taskBoardModel(input), width);
+    assert.ok(lines.every((l) => cellWidth(l) <= width));
+    const card = lines.find((l) => l.startsWith(" ✳ "));
+    assert.ok(card.includes("…"));
+    assert.equal(cellWidth(card), width);
+    assert.match(card, /★1\s+1m\s*$/);
+  }
+});
+
+test("過期頁首顯示資料分鐘數，新鮮頁首時鐘靠右", () => {
+  const input = fixture();
+  input.folder.freshness = { stale: true, observedAgoMs: 17 * 60000 };
+  assert.match(taskBoardText(taskBoardModel(input), 46)[0], /資料 17 分前$/);
+  const header = taskBoardText(taskBoardModel(fixture()), 46)[0];
+  assert.equal(cellWidth(header), 46);
+  assert.ok(header.endsWith("14:06"));
+});
+
+test("receipt 對應工作線，未列工作線的 session 用分支名，本視窗與機械事實保留", () => {
+  const input = fixture({ sessions: [session("receipt", "busy"), session("other", "idle")], self: { handle: "receipt" } });
+  input.folder.receipts = [{ task: "/task", doc: "/task/lines/busy/handoff.md", worktree: "/work/receipt" }];
+  const model = taskBoardModel(input);
+  assert.equal(model.current, "補齊測試");
+  assert.equal(model.facts.busy.handle, "receipt");
+  assert.equal(model.facts.busy.reportHash, "busy");
+  assert.ok(model.sections.find((s) => s.key === "idle").cards.some((c) => c.name === "other"));
+  const unnamed = taskBoardModel({ ...input, self: { handle: "other" } });
+  assert.equal(unnamed.current, "總指揮");
+  assert.equal(unnamed.sections.some((s) => s.cards.some((c) => c.name === "other")), false);
+});
+
+function integration(t, registered) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-task-view-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const app = path.join(root, "app"), work = path.join(root, "work"), outside = path.join(root, "outside"), task = path.join(root, "任務"), registry = path.join(root, "registry"), receipts = path.join(root, "receipts");
+  for (const dir of [app, registry, path.join(receipts, "spawned"), path.join(task, "lines", "code"), path.join(task, "lines", "offline"), path.join(root, "herdr")]) fs.mkdirSync(dir, { recursive: true });
+  const git = (...args) => {
+    const r = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test", ...args], { cwd: app, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(app, "a"), "夾具\n");
+  git("add", "a"); git("commit", "-qm", "fixture");
+  git("worktree", "add", "-q", "-b", "PROJ-1", work);
+  git("worktree", "add", "-q", "-b", "PROJ-2", outside);
+  fs.writeFileSync(path.join(task, "README.md"), "# 測試任務看板\n");
+  fs.writeFileSync(path.join(task, "board.md"), `## 活著的線\n| 工作線 | 白話任務名 | worktree | 卡在什麼 | 下一步 |\n| --- | --- | --- | --- | --- |\n| code <!-- line=code --> | 文字看板施工 | ${work} | — | 核對結果 |\n| offline <!-- line=offline --> | 尚未連線 | — | — | 等待啟動 |\n`);
+  fs.writeFileSync(path.join(task, "lines", "code", "report.md"), "Status: partial\n待核對\n");
+  const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", CLAUDE_CODE_SESSION_ID: "self", COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: receipts, WORKTREE_CONSOLE_HOME: path.join(root, "console"), WORKTREE_CONSOLE_LOG_DIR: path.join(root, "log"), AUTO_HANDOFF_HOME: path.join(root, "handoff"), CLAUDE_PROJECTS_DIR: path.join(root, "projects"), CLAUDE_HOME: path.join(root, "claude"), HERDR_BIN: path.resolve("test/fixtures/worktree-console/fake-herdr.mjs"), FAKE_HERDR_DIR: path.join(root, "herdr") };
+  if (registered) {
+    fs.writeFileSync(path.join(registry, "self.json"), JSON.stringify({ host: "herdr", handle: "w1:p1", session_id: "self", task, scope: { socket_path: env.HERDR_SOCKET_PATH, session: "fixture" }, at: new Date().toISOString() }));
+    fs.writeFileSync(path.join(receipts, "spawned", "code.receipt"), `handoff-receipt handle=w1:p2 worktree=${JSON.stringify(work)} doc=${JSON.stringify(path.join(task, "lines/code/handoff.md"))} host=herdr mode=worker gen=1\n`);
+  }
+  const specs = [["w1:p1", app, "self"], ["w1:p2", work, "worker"], ["w2:p1", outside, "outside"]];
+  fs.writeFileSync(path.join(env.FAKE_HERDR_DIR, "state.json"), JSON.stringify({ panes: specs.map(([pane_id, cwd]) => ({ pane_id, cwd, foreground_cwd: cwd, workspace_id: pane_id.split(":")[0] })), agents: specs.map(([pane_id, cwd, id]) => ({ pane_id, cwd, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: id } })) }));
+  const run = (args) => spawnSync(process.execPath, args, { env, cwd: app, encoding: "utf8" });
+  return { root, task, env, run };
+}
+
+test("有登記任務的 board 使用任務看板、只顯示範圍內 session 並刷新 live-state", (t) => {
+  const f = integration(t, true);
+  const result = f.run([path.resolve("skills/worktree-console/scripts/console.mjs"), "board", "--repo", path.join(f.root, "app")]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /測試任務看板/);
+  assert.match(result.stdout, /本任務：總指揮＋1 個 worker/);
+  assert.match(result.stdout, /文字看板施工/);
+  assert.match(result.stdout, /◌ 未連 1/);
+  assert.ok(!result.stdout.includes("PROJ-2"));
+  const state = JSON.parse(fs.readFileSync(path.join(f.task, ".console/live-state.json"), "utf8"));
+  assert.equal(state.lines.code.handle, "w1:p2");
+  assert.equal(state.lines.code.alive, true);
+  assert.equal(state.lines.offline.alive, false);
+  assert.equal(state.observedAt, state.lines.code.changedAt);
+  const second = f.run([path.resolve("skills/worktree-console/scripts/console.mjs"), "board", "--repo", path.join(f.root, "app")]);
+  assert.equal(second.status, 0, second.stderr);
+  const refreshed = JSON.parse(fs.readFileSync(path.join(f.task, ".console/live-state.json"), "utf8"));
+  assert.equal(refreshed.lines.code.changedAt, state.lines.code.changedAt);
+});
+
+test("focus 已綁定時攜帶任務看板與未連工作線，未綁定時不帶任務欄位", (t) => {
+  for (const registered of [true, false]) {
+    const f = integration(t, registered);
+    const script = path.resolve("skills/worktree-console/scripts/console.mjs");
+    const board = f.run([script, "board", "--repo", path.join(f.root, "app")]);
+    assert.equal(board.status, 0, board.stderr);
+    fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "focus.json"), JSON.stringify({ consoleSessions: ["self"] }));
+    fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), JSON.stringify(["w1:p1"]));
+    const result = f.run([script, "focus", "--session", "self"]);
+    assert.equal(result.status, 0, result.stderr);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.active, true);
+    if (!registered) {
+      assert.equal(Object.hasOwn(payload, "taskBoard"), false);
+      continue;
+    }
+    const model = payload.taskBoard;
+    assert.equal(model.name, "測試任務看板");
+    assert.equal(model.key, fs.realpathSync(f.task));
+    assert.deepEqual(model.commander, { label: null, sessionId: "self", offline: false });
+    assert.equal(model.workers, 1);
+    assert.equal(model.current, "總指揮");
+    assert.equal(model.unacked, 1);
+    assert.equal(model.sections.find((s) => s.key === "offline").cards[0].name, "尚未連線");
+    const workerCard = model.sections.flatMap(section => section.cards).find(card => card.line === "code");
+    assert.ok(payload.sessions.some(session => session.key === workerCard.key), "任務工作列與 session 卡片必須共用身分");
+    assert.equal(payload.sessions.find(session => session.key === workerCard.key).sessionId, "worker");
+    assert.equal(model.sections.some((s) => s.cards.some((c) => c.name === "PROJ-2")), false);
+    assert.equal(model.sections.every((s) => s.cards.every((c) => !Object.hasOwn(c, "session"))), true);
+    const state = JSON.parse(fs.readFileSync(path.join(f.task, ".console/live-state.json"), "utf8"));
+    assert.equal(state.lines.code.handle, "w1:p2");
+  }
+});
+

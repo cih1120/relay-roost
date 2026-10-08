@@ -25,3 +25,66 @@
 Skill bodies, references, script output and test strings are Traditional
 Chinese. Keep them that way; code identifiers, comments and commit messages
 are English.
+`skills/task-writing/SKILL.md` is English by explicit user request.
+
+## Theme and status icon (fork)
+
+- `hooks/` 的 hex 色碼集中於 `board-theme.ts`；focus band 與卡片共用 tokens。
+- `status-icon.ts` 動畫只給需要使用者處理的狀態（round14-motion-spec.md）：工作中靜止 ✳；待回答只有 `primaryKey()` 選出的首要題 ◆／◇ 每 900ms 交替，其餘待回答固定 ◆；所有可見待授權 ◆ 都明暗呼吸（共用 tick，blocked 1.2s／text3 0.6s，2026-10-08 Morgan）；異常與卡住永遠靜止（紅色＋!）。新到閃一次（300ms ◆／◇ 共 6 格）後停。帶與任務列共用 session／line key，同一目標帶優先動畫，不因隱藏帶而另選第一列。
+- 動畫共用單一 150ms 時鐘，只更新影格與重繪、不輪詢資料。同時最多首要題、一則新到、事件／已確認 writing 的 handoff 各一處；事件依實體任務、穩定 session／line 身分與時間去重；首次載入不算新到，沒名額停格、不排隊補播。沒有可見動畫或停用專注時取消並歸零。
+- Focus 帶維持 S0 底板與 S1 圓角卡片，問題單列截斷；低高度依序移除佇列、底板 padding、框線。≥80 欄即使佇列隱藏仍保留數字熱鍵；窄版只保留 0／8／9。
+
+## Panel v2 (fork)
+
+- 面板卡片無框與空白分隔，一般有問題兩列、無問題一列；選中 SEL＋self 左緣 `▌` 才展開完整詳情。選取與翻頁不投遞，查看問題與既有操作保持明確按鈕。
+- 清單模式 ↑↓ 只換項目；`v 操作` 進入選中項目的詳情操作，person 焦點導覽僅在該項目的查看、取消封存、上段／下段間循環，Enter 執行；`v 回清單` 或 Esc 返回清單並聚焦原項目。宿主沒有 pane ←／→ 事件，沿用字母 hotkey。操作模式的 person 關閉事件先返回清單，再按才關面板，提示同時說明此規則。
+- 可見性依宿主回傳的 bodyRows／offset 與程式列高模型計算，不讀取終端畫格幾何。session 清單共同配置固定詳情、操作提示、控制列、尾頁 footer 及可見圖例（含 ★／✓）高度，清單禁止 flexShrink；任務頁扣除固定詳情、操作提示與控制列。只有模型內可見符號能佔動畫名額或列進圖例。測試共用 `inViewport()` 與掛載列高，不宣稱已驗真實終端裁切；測試工具的 Pane 沒有 Client，`Mounted.key()` 無法投遞 Esc。無問題的一列保留最後動態，與 ★／時間共用欄寬，選中詳情保留完整摘要。
+- `d` 切換密集一列清單；底部共用詳情固定高度，長內容可用上段／下段讀完。密度與首次圖例／收合狀態存 plugin `panel-v2`，不寫任務資料夾。完成分區預設收合、可展開，未核對數仍留在標題。
+- 圖例只列目前可見狀態族，靜態列出影格，不消耗第四個動畫名額。底部 `l 圖例` 可點擊，`l` 切換圖例；宿主 hotkey 只接受 0–9／a–z，因此不用 `?`，不能宣稱支援真正 `?` 鍵。
+- board 任一格 `lines/<name>/` 或 `<!-- line=<name> -->` 才明示關聯，未歸線報告另列全部數量。`lineState` 與即時 `sessionState` 分開，工作／等你／授權／異常優先於舊卡點與完成報告；卡點保留摘要，線完成附加 ✓。完成事件以實體 task＋line 身分比較，新到以 session 身分比較。task key 用實體路徑，commander 只信同 socket/session 範圍核實的存活 session id，README 只當標籤。
+
+## Commander scope (fork)
+
+- 修改 session 顯示或操作入口時，先使用 `skills/worktree-console/scripts/commander-scope.mjs`；ownership 資料只讀。
+- 輸入：`CLAUDE_HOME/commander-registry/*.json`、`TMPDIR/claude-handoff/{spawned/*.receipt,*.handed-off}`、Herdr pane 的 cwd／存活 agent／session id。測試以 `COMMANDER_REGISTRY_DIR`、`COMMANDER_RECEIPTS_DIR` 覆寫來源；handle 比對須包含 `HERDR_SOCKET_PATH` 與 `HERDR_SESSION`，也可依 console 的 session id 解析任務。
+- `readCommanderScope()` 回傳 `task`、`key`、`reason`、`notice` 與 `visible(target)`／`mutation(target)`；工作線以 `gen` 優先、mtime 次之取最新 receipt，路徑依實體祖先正規化。本任務只包含自己 pane 與最新 worktree 的存活 sessions；其他任務優先排除。
+- 無任務時顯示沿用上游，但已被任務認領的 sessions 禁止操作。登記目錄本身讀不到時 `reason` 非空：看板只顯示原因、不列全機 sessions。單一壞檔逐筆處理：只有 `{task, at}` 的舊格式登記仍認領該任務 receipts、不認領 pane；能指出所屬任務的壞登記／壞 receipt 讓該任務的操作暫停（自己 pane 除外），指不出任務的壞登記讓未認領 sessions 的操作暫停；看板照常顯示並以 `notice` 一行說明。receipt 值 `-` 代表空欄位；`HERDR_SESSION` 未設定時以空字串比對。mutation 被拒回傳 `{ok:false, reason}`。每次送文字、按鍵、建立／關閉 pane、封存、移除 worktree 前，用 `checkMutation()` 重讀來源與 session 身分；不可用先前清單當授權。
+- watcher 以 task path（未綁任務為 `global`）持有鎖；takeover 只動同範圍且程序身分吻合的鎖。任務的 keepalive 與 handoff sessions／notes／events 放在各 home 的 `scopes/<scopeName(key)>/`；global 使用原路徑。快取交棒只接受同範圍 `handing` 紀錄授權的確切 session；Stop hook 仍重查來源、新 pane 與 ownership。保留上游時序、門檻與訊息。
+
+## Commander actions (fork)
+
+- `commander-actions.mjs` 只接受已綁定任務、registry 指向自己 pane 且 session 身分吻合的 console；worker 與未綁定 console 不顯示按鈕，指令以繁體中文拒絕。
+- `commander-ping` 沿用投遞與畫面確認，只送一次；最後模型呼叫滿 60 分鐘、狀態不明、正在執行或該 pane 有任何上游記錄時拒絕，送出前重查 `checkMutation()`。自己的每次 stop 投遞保留獨立保存，不改寫上游 kept／keptAt；明確拒送釋放保留，不明投遞保留防重送，兩者都不自動重送。快取過期後不靠重送繞過保護。
+- `commander-pin on|off` 在 keepalive 旁的 scope state 保存旗標；既有 focus 輪詢在停下滿 KEEPALIVE_AFTER_MS 時每個 stop 最多送一次 Ping，不另建 timer／process。上游保溫與交棒優先；共享投遞鎖防止並送，Pin 不延後自動交棒。
+- `commander-handoff` 只請本 session 寫 `<task>/handoff-v<N>.md`（最大編號加一），交代現況、下一步與待釐清問題。`commander-status` 與 focus 狀態僅在該確切文件存在且 mtime > sentAt 時確認成功；三種操作均不建立或關閉 pane、不開新 session、不接力。
+- handoff 在投遞前保存 `{path, sentAt}`，投遞未確認仍保留確切文件防護；精確文件確認為 confirmed，十五分鐘未產檔為 failed（未寫出），按鈕可要求新的編號，不重用未產檔的舊路徑。程序中斷的送出中在下一次 status／poll 持鎖時轉 uncertain（結果不明），不重送；新文件確認或較新的權威狀態清除 UI 舊失敗。
+- watcher 所有 keepalive 的讀取後寫回，包括 handoff events，均持同一投遞鎖；保留上游時序、門檻與訊息。
+
+
+## Task board (fork)
+
+- `task-board.mjs` 讀取任務的 README.md、board.md、pending-hannah.md 與 lines/*/report*.md，輸出原文欄位、巢狀待辦、最新報告與新鮮度；缺少檔案回傳空值，壞表格附繁體中文 problems。
+- 寫入只限任務內實體 `.console/`：`acked.json` 保存報告相對路徑與內容 SHA-256；`live-state.json` 保存機械事實、observedAt 與同值首次觀察的 changedAt。以暫存檔加 rename 原子替換，board.md 判斷欄仍由總指揮維護。
+- `console.mjs task-ack <lines/工作線/report.md>` 由 readCommanderScope 解析任務，拒絕無任務及越界路徑；最新報告雜湊不同即為未核對，核對後重寫會再次出現。
+- 保留使用者所有檔案；不刪除任務、工作線、報告或其他使用者資料，只清除本次寫入建立的暫存檔。
+- 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等 Morgan（`Morgan（`、`Morgan 試用／決定…`、`等 Morgan`、`pending-hannah`）才歸等你，只提到她的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`，無任務維持上游輸出。
+- 專注側欄在 `focus.taskBoard` 存在時新增第一個「任務」分頁（t），開面板預設顯示任務看板；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
+
+## Task home (fork)
+
+- 任務模式明確啟用：`task-new` 預設放在 `${WORKTREE_CONSOLE_TASKS_DIR:-$CLAUDE_HOME/worktree-console/tasks}`（CLAUDE_HOME 未設為 ~/.claude）；`task-bind` 接受含 board.md 的既有資料夾。失效綁定首屏只列原因與重新綁定，不回退全機清單。
+- herdr 綁定只原子替換本 pane 的 registry 檔案；檔名為 Python `json.dumps([socket_path, session, handle])` 的 UTF-8 SHA-256（ensure_ascii、逗號加空白），沿用 Commander schema。解除綁定只移除自己的登記。
+- `task-archive` 先預覽 sessions、工作線、未核對報告與 dirty worktrees；有其他存活 session 或工作樹不乾淨／無法確認時拒絕。`--yes` 才將預設位置內任務搬至 archive；外部資料夾只解除綁定。確認前重新讀 sessions 與 worktrees 再判一次。只核對本任務的 receipts。封存時其他分頁指向本任務的登記移至 registry/history，刪除本任務 scope 下可重建的 keepalive、handoff sessions／events 與 live-state；保留交棒 notes、核對、筆記、報告與 worktrees。
+- `task-gc` 預設預覽；`--yes` 將不存在任務、同 herdr scope 已離線且 session 檔逾七天、或舊格式登記移至 registry/history。無法確認的資料保留；永不刪除使用者文件。
+
+## Task todos (fork)
+
+- `task-todos.mjs` 只讀 `board.md` 的 `## 待辦`（可附括號）；有序主項與巢狀 bullets 保留原順序。
+- 首行可放 `<!-- todo id=<slug> status=<todo|doing|waiting|blocked|done|dropped> line=<name> -->`，各鍵可省略；缺狀態為 unset，不由 session 或文字猜測。
+- 無 id 的身分以父項身分與 NFC 正規化標題共同雜湊；重新排序不變，改名會變。同層重名保留全部，第二項起加確定性後綴與 `ambiguous: true`，文字附 ` (?)`，JSON 同樣揭露歧義；line 對應未核對報告才標 ★。
+- `console.mjs task-todos [--expand] [--json] [--columns N]` 讀已綁定任務；不顯示大／小標籤，JSON 不含 size。有子項預設收合，自己或後代 waiting／blocked／★ 則展開；`--expand` 展開全部，但 done 永遠收合。深層分支保留父層 │ 與 ├─／╰─，窄版仍保留狀態與 ★，不改既有票務 `todo`。
+
+## Auto-handoff (fork)
+
+- herdr 自動／手動交棒沿用舊 transcript 最後一筆本 session 的 `custom-title.customTitle`，缺少時讀舊 tab label，最後用「交棒接手」。尾端 `v<N>` 升一版，無版本加 ` v2`；先移除尾端 `（已交接）`，其餘文字保留。
+- 新 Claude 以 `-n` 命名；接手確認與全部來源／目的端範圍核對通過後，新 tab 用相同名稱、舊 tab 標為 `（已交接）`。舊 tab label 與改名目標由新鮮 snapshot 解析 pane 所屬 tab，不信任 `HERDR_TAB_ID`；每次改名前重新解析，只有沒有其他 pane 的專屬 tab 才改名。無法核實、共用 tab 或命名失敗只記入交棒 event 的 `namingErrors`，照常交棒。Orca 路徑暫維持原行為。

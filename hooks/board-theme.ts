@@ -1,0 +1,16 @@
+export const BOARD_THEME = {
+  S0: '#282a36',
+  S1: '#343746',
+  SEL: '#44475a',
+  text1: '#f8f8f2',
+  text2: '#c3c8de',
+  text3: '#9aa1c2',
+  waiting: '#ff79c6',
+  blocked: '#ffb86c',
+  busy: '#50fa7b',
+  star: '#f1fa8c',
+  self: '#bd93f9',
+  error: '#ff7b7b',
+  button: '#565a78',
+  buttonHover: '#62689a',
+} as const
