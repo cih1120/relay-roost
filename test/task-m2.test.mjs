@@ -307,7 +307,7 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
   }
 });
 
-for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確" : "省略"}目錄的獨立 runner 在舊 pane 關閉後落盤並提交`, async (t) => {
+for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確" : "省略"}目錄的獨立 runner 重播啟動在交付前與舊 pane 關閉後維持同一工作`, async (t) => {
   let runnerPid;
   let shellPid;
   const { root, request } = setup(t, async () => {
@@ -346,9 +346,25 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
   runnerPid = launch.hostIds.pid;
   assert.ok(Number.isInteger(runnerPid));
   assert.notEqual(launch.hostIds.pane, "old:pane");
+  const replayFile = path.join(root, "replay.json");
+  fs.writeFileSync(replayFile, JSON.stringify({ data: { id: "dispatch" } }));
+  const replayLaunch = (paneCount) => {
+    const replay = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
+      "task", "run", "launch", ...(explicit ? [`--dir=${root}`] : []), `--file=${replayFile}`], { env, encoding: "utf8" });
+    assert.equal(replay.status, 0, replay.stdout + replay.stderr);
+    const run = JSON.parse(replay.stdout).result;
+    assert.equal(run.status, "running");
+    assert.equal(run.hostIds.pid, runnerPid);
+    assert.equal(run.hostIds.pane, launch.hostIds.pane);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.length, paneCount);
+    const calls = fs.readFileSync(path.join(host, "calls.log"), "utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(calls.filter((call) => call[0] === "tab" && call[1] === "create").length, 1);
+  };
+  replayLaunch(2);
   confirmed(root, request);
   const closed = spawnSync(fake, ["pane", "close", "old:pane"], { env, encoding: "utf8" });
   assert.equal(closed.status, 0, closed.stderr);
+  replayLaunch(1);
   fs.writeFileSync(gate, "");
   const deadline = Date.now() + 5000;
   while (readTask(root).runs[0].status !== "completed" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));

@@ -131,5 +131,5 @@ export function inspectLocalRun(run, snapshot) {
   const match = /^(.*?)\s+(\S+)$/.exec(observed.stdout.trim());
   if (!match) return "unknown";
   if (match[2].startsWith("Z") || match[1] !== ids.processStart) return "dead";
-  return pane && agent?.agent_session?.value === ids.session ? "live" : "unknown";
+  return pane && (run.mode === "independent" || agent?.agent_session?.value === ids.session) ? "live" : "unknown";
 }

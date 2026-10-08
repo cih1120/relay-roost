@@ -2,6 +2,7 @@
 
 ## Unreleased (fork-local)
 
+- 修正獨立 runner 重播 `run launch` 的存活判斷：核實獨立 pane、scope、回條與 PID／程序啟動時間，不要求 shell pane 持有原 owner 的 agent session；交付前與原 pane 關閉後重播均保留同一工作、不新增 pane，session-bound 仍核對 agent session。
 - 修正 fork `task` 以單次解析的最終目錄選擇執行器，核心／fork 雙向切換、等號與重複參數不再繞過驗證；明確與省略目錄共用 `run start`／`run launch` 宿主操作。
 - 重播 run 啟動回條時重新核對宿主、PID 與程序啟動身分，舊回條不撤銷已確認中斷；提交結果同交易撤銷過期通知，投遞前再核對目前狀態。
 - fork `task-todos` 終端首屏列出執行異常、run 身分與下一步；補上 CLI／宿主生命週期及完成後不補送通知回歸，移除不再走目錄掃描的失效 N1 測試。
