@@ -209,12 +209,17 @@ let legendJump = false
 // itself never moves.
 let legendReading = false
 
+// The one way out of legend reading, for every path (l, ↑, a click, a tab, d, a vanished selection, a new task);
+// `reveal` brings the selected row back into view, except where a fresh task opens on its first screen.
+function leaveLegend(reveal = true) {
+  legendReading = false
+  if (reveal) follow = true
+}
+
 function legendStep(dir: number): boolean {
   if (!legendReading || dir === 0 || !taskWindow) return false
-  if (dir === -1) {
-    legendReading = false
-    follow = true
-  } else if (windowEnd(taskWindow.heights, top, taskWindow.avail) < taskWindow.heights.length) top += 1
+  if (dir === -1) leaveLegend()
+  else if (windowEnd(taskWindow.heights, top, taskWindow.avail) < taskWindow.heights.length) top += 1
   return true
 }
 let preferencesLoaded = false
@@ -571,6 +576,7 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
     todoFolded.clear()
     todoShowAll.clear()
     top = 0
+    leaveLegend(false)
   }
   const nextSessions = new Set(next.sessions?.map(s => s.sessionId ?? s.key) ?? [])
   const nextCards = new Map(next.taskBoard?.sections.flatMap(section => section.cards.map(card => [next.taskBoard?.revision !== undefined ? card.key : card.line ? `line:${card.line}` : card.sessionId ? `session:${card.sessionId}` : card.key, { ...card, state: section.key }] as const)) ?? [])
@@ -624,7 +630,7 @@ function showTab(t: Tab) {
   const chosen = t === 'task' ? taskSel : t === 'todo' ? todoSel : sel
   held = chosen ? t === 'todo' ? chosen : `name:${chosen}` : null
   top = 0
-  legendReading = false
+  leaveLegend(false)
   // A task tab opens on its first screen (questions, run alerts); only a selection move scrolls it.
   follow = t !== 'task' && t !== 'todo'
 }
@@ -873,7 +879,20 @@ export const register: Register = on => {
     const rows = rowsOf(tab)
     const chosen = chosenOf(rows)
     const denseHeight = Math.min(8, Math.max(4, Math.floor(e.props.scroll.bodyRows / 3)))
-    if (focus.taskBoard && !taskCards().some(card => card.key === taskSel)) taskSel = taskCards()[0]?.key ?? null
+    // A selection a poll took away hands over to the first row: legend reading ends, and focus follows if it sat on
+    // the old row, so ↓ moves rows again from the new one.
+    const replaceSelection = (gone: string | null, next: string | null) => {
+      if (gone === null) return
+      leaveLegend()
+      if (held !== gone) return
+      held = next
+      if (next) void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: next })).catch(() => {})
+    }
+    if (focus.taskBoard && !taskCards().some(card => card.key === taskSel)) {
+      const gone = taskSel
+      taskSel = taskCards()[0]?.key ?? null
+      replaceSelection(gone && `name:${gone}`, taskSel && `name:${taskSel}`)
+    }
     // v 操作 is offered only while the selection has something to act on: a session to show or unarchive, or dense
     // detail pages to turn. When a poll or a new selection takes the last one away, the mode ends by itself.
     const taskChoice = tab === 'task' ? taskCards().find(card => card.key === taskSel) : undefined
@@ -1011,9 +1030,8 @@ export const register: Register = on => {
       else {
         legendOpen = !legendOpen
         legendJump = legendOpen
-        legendReading = false
       }
-      follow = true
+      leaveLegend()
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
       $.ui.invalidate('ui.render')
     }
@@ -1148,7 +1166,6 @@ export const register: Register = on => {
       const count = (key: string, value: number | string) => <Text key={key} color={BOARD_THEME.text1} bold>{String(value)}</Text>
       const quiet = (key: string, value: string) => <Text key={key} color={BOARD_THEME.text3}>{value}</Text>
       const cards = taskCards()
-      if (!cards.some(card => card.key === taskSel)) taskSel = cards[0]?.key ?? null
       const selected = tab === 'task' ? cards.find(card => card.key === taskSel) : undefined
       // The tabs stay on top and the action rows at the bottom on both placements; only the window between them scrolls.
       const viewportRows = Math.max(0, e.props.scroll.bodyRows - 1 - stripRows - (detailNavigation ? 1 : 0) - (tab === 'task' && dense && cards.length ? denseHeight : 0))
@@ -1177,7 +1194,7 @@ export const register: Register = on => {
           follow = false
           legendReading = true
         }
-        if (!legendInline) legendReading = false
+        if (!legendInline) leaveLegend(false)
         legendJump = false
         const requested = top
         // Reserve the legend's rows under the window as the session tabs do; never shrink after drawing.
@@ -1219,7 +1236,11 @@ export const register: Register = on => {
       }
       if (tab === 'todo') {
         const layout = todoLayout()
-        if (!layout.keys.includes(todoSel ?? '')) todoSel = layout.keys[0] ?? null
+        if (!layout.keys.includes(todoSel ?? '')) {
+          const gone = todoSel
+          todoSel = layout.keys[0] ?? null
+          replaceSelection(gone, todoSel)
+        }
         const add = (element: unknown, glyphs: [string, string][] = [], pick?: { key: string; press: () => void }) => blocks.push({
           rows: 1,
           draw: () => element,
@@ -1273,8 +1294,7 @@ export const register: Register = on => {
         const titleColor = (status: string, quietGroup: boolean) => quietGroup || ['parked', 'unset'].includes(status) || FINISHED.has(status) ? BOARD_THEME.text3 : status === 'queued' || status === 'todo' ? BOARD_THEME.text2 : BOARD_THEME.text1
         const select = (key: string, act: () => void) => () => {
           todoSel = key
-          follow = true
-          legendReading = false
+          leaveLegend()
           act()
           $.ui.invalidate('ui.render')
         }
@@ -1445,7 +1465,7 @@ export const register: Register = on => {
       if (model.notice) put(1, () => text('task-notice', `? 歸屬不明：${model.notice}`, BOARD_THEME.error), { seen: () => remember('?', '歸屬不明／資料問題') })
       if (!earlyProblems) model.problems.forEach((problem, i) => put(1, () => text(`task-problem:${i}`, problem, BOARD_THEME.error), { seen: () => remember('?', '歸屬不明／資料問題') }))
       const toggleDone = () => { doneOpen = !doneOpen; $.ui.invalidate('ui.render') }
-      const pickTaskCard = (key: string) => () => { taskSel = key; follow = true; legendReading = false; $.ui.invalidate('ui.render') }
+      const pickTaskCard = (key: string) => () => { taskSel = key; leaveLegend(); $.ui.invalidate('ui.render') }
       const sectionHeader = (section: TaskBoard['sections'][number]) => section.key === 'done'
         ? <Box key="task-label:done" flexDirection="row" height={1} width={cols} flexShrink={0}>
           <Button key="done-toggle" label={section.label} plain dimColor onPress={toggleDone} />

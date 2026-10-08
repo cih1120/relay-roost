@@ -100,6 +100,8 @@ for (const name of [
   "全部完成只剩未核對時，待辦摘要連「沒有未完成項目」一起算寬度，80 與 46 欄都一列",
   "短面板從非末列按 l 跳到圖例後，↓ 讀完圖例、↑ 回原列、再按 l 回到原選取列，選取不動",
   "密集詳情與有 session 的卡也不列預設下一步、空 worktree／session 與無理由停泊",
+  "讀圖例時按 d 回到清單，↓ 換到下一項",
+  "讀圖例時 poll 拿掉選取列，工作線與待辦都結束閱讀並從新選取列以 ↓ 換列",
 ]) {
   test(`focus pane mod test passes: ${name}`, () => {
     assert.ok(out.includes(`(pass) ${name}`), out);

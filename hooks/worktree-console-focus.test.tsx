@@ -2901,3 +2901,60 @@ test('密集詳情與有 session 的卡也不列預設下一步、空 worktree�
     await ui.unmount()
   }
 })
+
+test('讀圖例時按 d 回到清單，↓ 換到下一項', async ($, on) => {
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...taskPane(46, 14, 'inline'), surface: 'terminal' })
+  await hotkey(ui, 'g')
+  await personFocus($, 'todo:fork panel v2')
+  await ringMove($, ui, w)
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  await hotkey(ui, 'd')
+  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('todo:M2 在途與交接')
+  expect(await shownInWindow(ui, 'todo-row:M2 在途與交接')).toBe(true)
+  await hotkey(ui, 'd')
+  await ui.unmount()
+})
+
+test('讀圖例時 poll 拿掉選取列，工作線與待辦都結束閱讀並從新選取列以 ↓ 換列', async ($, on) => {
+  const lines = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [] }
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...lines, todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...taskPane(46, 14, 'inline'), surface: 'terminal' })
+  // 待辦: the selected group leaves the task on the next poll.
+  await hotkey(ui, 'g')
+  await personFocus($, 'todo:fork panel v2')
+  await ringMove($, ui, w)
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, todos: reviewTodos().filter(group => group.id !== 'task-state M1') } }
+  await clock.advance(5000)
+  expect(await shownInWindow(ui, 'todo-row:fork panel v2')).toBe(true)
+  // The plugin moved focus to the new selection; the kit does not log plugin focus requests, so land there as the host does.
+  await personFocus($, 'todo:fork panel v2')
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('todo:M2 在途與交接')
+  expect(await shownInWindow(ui, 'todo-row:M2 在途與交接')).toBe(true)
+  await hotkey(ui, 'l')
+  // 工作線: the selected line leaves on the next poll.
+  await hotkey(ui, 't')
+  await personFocus($, 'name:line:waiting')
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('name:line:blocked')
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, sections: lines.sections.filter(section => section.key !== 'blocked') } }
+  await clock.advance(5000)
+  expect(await shownInWindow(ui, 'task-row:waiting:0')).toBe(true)
+  await personFocus($, 'name:line:waiting')
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('name:line:busy')
+  expect(await shownInWindow(ui, 'task-row:busy:0')).toBe(true)
+  await ui.unmount()
+})
