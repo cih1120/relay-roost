@@ -115,6 +115,15 @@ const shownDetail = (card: TaskCard) => !card.status ? card.detail
   : card.detail === DEFAULT_NEXT_ACTION ? ''
   : card.detail.endsWith(`：${DEFAULT_NEXT_ACTION}`) ? card.detail.slice(0, -DEFAULT_NEXT_ACTION.length - 1)
   : card.detail
+// A note the row already says another way: = marks a parked item, and 已取消 reads inline after the title.
+const BARE_NOTES = new Set(['停泊', '已取消'])
+// What a card's reason line says: no CLI default, no bare status note, and no 「等待授權：」 the section already says.
+const reasonOf = (card: TaskCard, own: TaskState) => {
+  const detail = shownDetail(card)
+  if (own === 'permission') return detail.replace(/^等待授權：?\s*/, '')
+  return BARE_NOTES.has(detail) ? '' : detail
+}
+const inlineNote = (card: TaskCard) => card.status && shownDetail(card) === '已取消' ? '已取消' : ''
 
 const ANIMATION_MS = 150
 const EMPTY = '目前沒有符合條件的 session'
@@ -158,7 +167,18 @@ let follow = true
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
 // `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
-let taskWindow: { heights: number[]; avail: number; span?: [number, number] } | null = null
+let taskWindow: { heights: number[]; avail: number; span?: [number, number]; target?: number } | null = null
+
+// Past the last row ↓ keeps scrolling what trails it (timeline end, a legend carried in the content); ↑ first brings
+// back a selection the wheel scrolled above the window.
+function trailingStep(dir: number, atLast: boolean): boolean {
+  if (!taskWindow || dir === 0) return false
+  const { heights, avail, target } = taskWindow
+  if (dir === 1 && atLast && windowEnd(heights, top, avail) < heights.length) top += 1
+  else if (dir === -1 && target !== undefined && target >= 0 && target < top) top -= 1
+  else return false
+  return true
+}
 let ring: string[] = []
 let held: string | null = null
 let known: Set<string> | null = null
@@ -179,6 +199,8 @@ let permissionVisible = false
 let primaryVisible = false
 let dense = false
 let legendOpen = true
+// Set when `l` opens the legend; a short pane that carries the legend in its scrolled content jumps to it once.
+let legendJump = false
 let preferencesLoaded = false
 let doneOpen = false
 let timelineOpen = false
@@ -706,6 +728,13 @@ export const register: Register = on => {
       const from = held ? ring.indexOf(held) : -1
       const dir = e.origin.kind !== 'person' || to < 0 || from < 0 ? 0 : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
       const i = keys.indexOf(todoSel ?? '')
+      if (i >= 0 && keys.includes(held ?? '') && trailingStep(dir, i === keys.length - 1)) {
+        $.ui.invalidate('ui.render')
+        const stay = keys[i]!
+        const res = await next({ ...e, element: stay })
+        if (!res.deny) held = stay
+        return res
+      }
       const target = dir !== 0 && i >= 0 && keys.includes(held ?? '') && !(focus.commander && !keys.includes(e.element ?? '')) ? keys[Math.max(0, Math.min(keys.length - 1, i + dir))] : keys.find(key => key === e.element)
       if (!target) {
         const res = await next(e)
@@ -733,10 +762,14 @@ export const register: Register = on => {
     // ↑↓ pass over them, and only past the last card do they go on to the commander buttons.
     const cardAction = tab === 'task' && /^(show|unarchive):/.test(e.element ?? '')
     const inList = !!m || cardAction
-    // A selected card taller than the window is read row by row before ↑↓ leave it.
-    const span = tab === 'task' && dir !== 0 && taskWindow?.span && !(focus.commander && !inList) && !held?.startsWith('commander:') ? taskWindow.span : null
-    if (span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])) {
-      top += dir
+    // Focus still on the selected card (its name or its actions), wherever the ring would send it next.
+    const onCard = tab === 'task' && dir !== 0 && (held === `name:${chosen}` || /^(show|unarchive):/.test(held ?? ''))
+    // A selected card taller than the window is read row by row before ↑↓ leave it, and the last card also reads
+    // what trails it, before any move on to the commander buttons.
+    const span = onCard && taskWindow?.span ? taskWindow.span : null
+    const reading = span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])
+    if (reading) top += dir
+    if (reading || onCard && trailingStep(dir, i === rows.length - 1)) {
       $.ui.invalidate('ui.render')
       const stay = `name:${chosen}`
       const res = await next({ ...e, element: stay })
@@ -744,6 +777,7 @@ export const register: Register = on => {
       return res
     }
     if (cardAction && focus.commander && dir === 1 && i === rows.length - 1) {
+      // Read through: the card's own actions are not the way out of the list.
       const onward = ring.slice(to).find(item => !/^(show|unarchive):/.test(item))
       const res = await next({ ...e, element: onward })
       if (!res.deny) held = onward ?? null
@@ -956,7 +990,10 @@ export const register: Register = on => {
     }
     const toggle = async (kind: 'dense' | 'legend') => {
       if (kind === 'dense') dense = !dense
-      else legendOpen = !legendOpen
+      else {
+        legendOpen = !legendOpen
+        legendJump = legendOpen
+      }
       follow = true
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
       $.ui.invalidate('ui.render')
@@ -1030,10 +1067,15 @@ export const register: Register = on => {
       </Box>
     }
     // A motion family already says what it means (「◊⋄ 交替＝目前要回答」), so only plain glyphs take the state word.
-    const legend = () => legendOpen && <Box key="legend-body" flexDirection="column" flexShrink={0}>
-      {focus.taskBoard && <Text key="legend:marker" color={BOARD_THEME.text3} wrap="truncate-end">{cut('⋄ 標記＝區段／目前分頁', cols)}</Text>}
-      {[...meanings].map(([glyph, meaning]) => <Text key={`legend:${glyph}`} color={BOARD_THEME.text3} wrap="truncate-end">{cut(glyph.includes('＝') ? glyph : `${glyph} ${meaning}`, cols)}</Text>)}
-      {focus.commander && ['Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務'].map((text, i) => <Text key={`commander-help:${i}`} color={BOARD_THEME.text3} wrap="truncate-end">{cut(text, cols)}</Text>)}
+    const legendLines = () => [
+      ...(focus.taskBoard ? [{ key: 'legend:marker', text: '⋄ 標記＝區段／目前分頁' }] : []),
+      ...[...meanings].map(([glyph, meaning]) => ({ key: `legend:${glyph}`, text: glyph.includes('＝') ? glyph : `${glyph} ${meaning}` })),
+      ...(focus.commander ? ['Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務'].map((text, i) => ({ key: `commander-help:${i}`, text })) : []),
+    ]
+    // A short task pane carries the legend at the end of its scrolled content instead of under it.
+    let legendInline = false
+    const legend = () => legendOpen && !legendInline && <Box key="legend-body" flexDirection="column" flexShrink={0}>
+      {legendLines().map(line => <Text key={line.key} color={BOARD_THEME.text3} wrap="truncate-end">{cut(line.text, cols)}</Text>)}
     </Box>
     const badges = ({ star, done, event, time, stale }: { star?: number; done: boolean; event: StatusGlyph | null; time: string; stale: string }) => <Box flexDirection="row" flexShrink={0}>
       {!!star && <Text color={BOARD_THEME.star}>{` ${STAR}${star}`}</Text>}
@@ -1096,13 +1138,26 @@ export const register: Register = on => {
       type Block = { rows: number; draw: () => unknown; select?: string; buttons?: { key: string; press: () => void }[]; seen?: () => void }
       const blocks: Block[] = []
       const shell = (chosenKey: string | null, span?: [number, number]) => {
+        const room = Math.max(0, viewportRows - TASK_CHROME)
+        // The whole tab's glyphs decide whether the legend still leaves 4 content rows under it; if not, its lines
+        // join the end of the content and scroll with it.
+        meanings.clear()
+        visibleTasks = []
+        for (const block of blocks) block.seen?.()
+        const legendStart = blocks.length
+        legendInline = legendOpen && room - legendLines().length < 4
+        if (legendInline) for (const line of legendLines()) blocks.push({ rows: 1, draw: () => <Box key={`${line.key}:row`} height={1} flexShrink={0}><Text color={BOARD_THEME.text3} wrap="truncate-end">{cut(line.text, cols)}</Text></Box> })
         const heights = blocks.map(block => block.rows)
         let from = 0
         let to = blocks.length
         let windowRows = 0
-        const room = Math.max(0, viewportRows - TASK_CHROME)
         const target = chosenKey === null ? -1 : blocks.findIndex(block => block.select === chosenKey)
         const lastSelectable = blocks.reduce((last, block, i) => block.select === undefined ? last : i, -1)
+        if (legendInline && legendJump) {
+          top = legendStart
+          follow = false
+        }
+        legendJump = false
         const requested = top
         // Reserve the legend's rows under the window as the session tabs do; never shrink after drawing.
         for (let reserved = 0; reserved <= room; reserved++) {
@@ -1116,8 +1171,8 @@ export const register: Register = on => {
           visibleTasks = []
           for (const block of blocks.slice(from, to)) block.seen?.()
           windowRows = Math.min(avail, rowsBetween(heights, from, to - 1))
-          taskWindow = { heights, avail, span }
-          const legendRows = legendOpen ? 1 + meanings.size + (focus.commander ? 3 : 0) : 0
+          taskWindow = { heights, avail, span, target }
+          const legendRows = legendOpen && !legendInline ? legendLines().length : 0
           if (legendRows <= reserved) break
         }
         follow = false
@@ -1155,16 +1210,25 @@ export const register: Register = on => {
         const order = ['waiting', 'blocked', 'review', 'doing', 'queued', 'parked', 'unset']
         const parts = order.map(status => [status, open.filter(node => (node.status === 'todo' ? 'queued' : node.status) === status).length] as const).filter(([, n]) => n)
         const stars = layout.todos.reduce((n, node) => n + starsIn(node), 0)
-        const partText = parts.map(([status, n]) => `${TODO_GLYPHS[status as keyof typeof TODO_GLYPHS]} ${n}${cols >= 80 || (cols > 36 && ATTENTION.has(status)) ? ` ${TODO_LABEL[status]}` : ''}`)
-        const lead = partText.length ? partText.join(' · ') : layout.todos.length ? '沒有未完成項目' : '尚無待辦'
-        const starText = stars ? `${STAR} ${stars}${cols > 36 ? ' 未核對' : ''}` : ''
-        const gap = cols - width(lead) - width(starText)
+        // The summary is always one row: words drop until it fits — the quiet states first, then 待驗收, 未核對, 受阻 and
+        // 待回答 last — keeping every glyph and count; the row clips as a last resort.
+        const labelled = new Set<string>([...parts.map(([status]) => status).filter(status => cols >= 80 || cols > 36 && ATTENTION.has(status)), ...(stars && cols > 36 ? ['star'] : [])])
+        const summaryWidth = () => {
+          const lead = parts.map(([status, n]) => `${TODO_GLYPHS[status as keyof typeof TODO_GLYPHS]} ${n}${labelled.has(status) ? ` ${TODO_LABEL[status]}` : ''}`).join(' · ')
+          return width(lead) + (stars ? width(` · ${STAR} ${stars}${labelled.has('star') ? ' 未核對' : ''}`) : 0)
+        }
+        for (const label of [...parts.map(([status]) => status).filter(status => !ATTENTION.has(status)), 'review', 'star', 'blocked', 'waiting']) {
+          if (summaryWidth() <= cols) break
+          labelled.delete(label)
+        }
+        const lead = parts.length ? '' : layout.todos.length ? '沒有未完成項目' : '尚無待辦'
+        const gap = cols - summaryWidth() + 3
         // At full width the unread count sits at the right edge, so nothing chains a dangling 「·」 before it.
         const starLead = !stars ? '' : cols >= 80 && gap >= 2 ? ' '.repeat(gap) : ' · '
-        add(<Box key="todo-summary" flexDirection="row" height={1} width={cols} flexShrink={0}>
+        add(<Box key="todo-summary" flexDirection="row" height={1} width={cols} flexShrink={0} overflow="hidden">
           {parts.length ? parts.map(([status, n], i) => {
             const icon = todoIcon(status)
-            const label = cols >= 80 || (cols > 36 && ATTENTION.has(status)) ? ` ${TODO_LABEL[status]}` : ''
+            const label = labelled.has(status) ? ` ${TODO_LABEL[status]}` : ''
             return <Box key={`todo-part:${status}`} flexDirection="row" flexShrink={0}>
               {i > 0 && quiet('sep', ' · ')}
               <Text color={icon.color}>{icon.glyph}</Text>
@@ -1177,7 +1241,7 @@ export const register: Register = on => {
           {!!stars && <Text color={BOARD_THEME.star}>{STAR}</Text>}
           {!!stars && <Text> </Text>}
           {!!stars && count('todo-star-count', stars)}
-          {!!stars && cols > 36 && quiet('todo-star-label', ' 未核對')}
+          {!!stars && labelled.has('star') && quiet('todo-star-label', ' 未核對')}
         </Box>, [...parts.map(([status]) => [TODO_GLYPHS[status as keyof typeof TODO_GLYPHS], TODO_LABEL[status]!] as [string, string]), ...(stars ? [[STAR, '未核對報告'] as [string, string]] : [])])
         add(<Box key="todo-summary-gap" height={1} flexShrink={0} />)
         const railTone = (tone: string, depth: number) => {
@@ -1377,7 +1441,7 @@ export const register: Register = on => {
       // the time stays right and 「n/m 項」 moves to its own line. Dense rows stay one line.
       const progressBelow = (card: TaskCard) => !dense && cols < 60 && !!card.progress
       // The selected card lists its detail in full in the expanded rows, so the cut summary line would repeat it.
-      const detailLine = (card: TaskCard) => dense || taskSel === card.key ? '' : shownDetail(card)
+      const detailLine = (card: TaskCard, own: TaskState) => dense || taskSel === card.key ? '' : reasonOf(card, own)
       const detailTone = (own: TaskState) => own === 'anomaly' ? BOARD_THEME.error : own === 'permission' || own === 'blocked' ? BOARD_THEME.blocked : BOARD_THEME.text2
       const taskCard = (section: TaskBoard['sections'][number], card: TaskCard, i: number) => {
         const own = card.state ?? section.key
@@ -1393,17 +1457,19 @@ export const register: Register = on => {
         const stale = model.freshness?.stale ? `~${age}分前` : ''
         const lineDone = !card.status && card.lineState === 'done' && own !== 'done'
         const marks = `${card.star ? ` ${STAR}${card.star}` : ''}${lineDone ? ' ✓' : ''}${event ? ` ${event.glyph}` : ''}${stale ? ` ${stale}` : ''}`
-        const required = own === 'permission' ? '等待授權' : own === 'anomaly' ? '異常' : ''
+        // Inside the 等待授權 section the header already says it; elsewhere the row names its state.
+        const required = own === 'permission' && section.key !== 'permission' ? '等待授權' : own === 'anomaly' ? '異常' : ''
+        const note = inlineNote(card)
         const line = cols >= 80 && card.line ? ` · ${card.line}` : ''
         const cluster = (progressRight ? width(`${progress} 項`) + 2 : 0) + (time ? 7 : 0)
-        const fixed = 3 + width(rails) + (progressInline ? width(` ${progress} 項`) : 0) + width(review) + width(marks) + (required ? width(required) + 1 : 0)
+        const fixed = 3 + width(rails) + (progressInline ? width(` ${progress} 項`) : 0) + width(review) + width(marks) + (required ? width(required) + 1 : 0) + (note ? width(note) + 2 : 0)
         const nameRoom = Math.max(1, Math.floor((cols - fixed - cluster - 1) * (dense ? 0.4 : 1)))
         const name = cut(card.name + (!dense ? line : ''), nameRoom)
-        const detailSummary = shownDetail(card).replace(/[\r\n\t]/g, ' ')
+        const detailSummary = reasonOf(card, own).replace(/[\r\n\t]/g, ' ')
         const summaryText = required ? detailSummary.replace(/^(等待授權|異常)：?\s*/, '') : detailSummary
         const tail = dense ? cut(`${summaryText ? ` ${summaryText}` : ''}${line}`, Math.max(0, cols - fixed - cluster - width(name) - 1)) : ''
         const spacer = Math.max(cluster ? 1 : 0, cols - fixed - width(name) - width(tail) - cluster)
-        const detail = detailLine(card)
+        const detail = detailLine(card, own)
         return (
           <Box key={`task-card:${section.key}:${i}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : BOARD_THEME.S1}>
             <Box key={`task-row:${section.key}:${i}`} flexDirection="row" height={1} width={cols}>
@@ -1414,6 +1480,7 @@ export const register: Register = on => {
               {progressInline && <Text> </Text>}
               {progressInline && count('progress', progress)}
               {progressInline && quiet('unit', ' 項')}
+              {!!note && quiet('note', `  ${note}`)}
               {!!review && <Text color={BOARD_THEME.self}>{review}</Text>}
               {!!required && <Text color={icon.labelColor}>{` ${required}`}</Text>}
               {badges({ star: card.star, done: lineDone, event, time: '', stale })}
@@ -1438,7 +1505,7 @@ export const register: Register = on => {
         section.cards.forEach((card, i) => {
           const session = byKey(card.key)
           const first = blocks.length
-          put(1 + (progressBelow(card) ? 1 : 0) + (detailLine(card) ? 1 : 0), () => taskCard(section, card, i), {
+          put(1 + (progressBelow(card) ? 1 : 0) + (detailLine(card, card.state ?? section.key) ? 1 : 0), () => taskCard(section, card, i), {
             select: card.key,
             buttons: [{ key: `name:${card.key}`, press: pickTaskCard(card.key) }],
             seen: () => {
@@ -1456,8 +1523,14 @@ export const register: Register = on => {
           // The expanded details are one block per row, so a card taller than the window still scrolls into view row by row.
           const detailRow = (key: string, content: JSX.Element) => <Box key={key} flexDirection="row" height={1} width={cols} paddingLeft={2} backgroundColor={BOARD_THEME.SEL} flexShrink={0}>{content}</Box>
           // The rows carrying the card's own detail keep its warning colour (授權、卡住、異常), now that no summary line shows it.
-          const ownTone = detailTone(card.state ?? section.key)
-          detailRows(session, card).flatMap(value => wrapCells(value, Math.max(1, cols - 2)).map(line => ({ line, color: value === card.detail && ownTone !== BOARD_THEME.text2 ? ownTone : BOARD_THEME.text1 }))).forEach(({ line, color }, n) =>
+          const own = card.state ?? section.key
+          const ownTone = detailTone(own)
+          const reason = reasonOf(card, own)
+          // Empty facts stay out: no 「worktree：—」 or 「session：未連」, and a card with nothing to add keeps its title row only.
+          const expandedRows = session
+            ? detailRows(session, card).filter(value => value !== 'worktree：—')
+            : [reason, card.worktree ? `worktree：${card.worktree}` : '', card.sessionId ? `session：${card.sessionId}` : '', card.reportPath ? `報告：${card.reportPath}` : ''].filter(Boolean)
+          expandedRows.flatMap(value => wrapCells(value, Math.max(1, cols - 2)).map(line => ({ line, color: (value === reason || value === card.detail) && ownTone !== BOARD_THEME.text2 ? ownTone : BOARD_THEME.text1 }))).forEach(({ line, color }, n) =>
             put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={color} wrap="truncate-end">{line}</Text>)))
           if (session) {
             const show = { key: `show:${session.key}`, press: () => void printCard($, session) }
