@@ -2824,3 +2824,80 @@ test('46 欄短面板圖例放不下時接在內容後一起捲：l 跳到圖例
   expect(await wide.find({ key: 'legend:marker:row' })).toBeUndefined()
   await wide.unmount()
 })
+
+test('全部完成只剩未核對時，待辦摘要連「沒有未完成項目」一起算寬度，80 與 46 欄都一列', async ($, on) => {
+  const done = [node('M0', 'done', { tone: 'done', children: [node('schema', 'done', { stars: 2 }), node('validator', 'done')] })]
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: done } }))
+  await start($, on, w)
+  await openPane($)
+  for (const cols of [80, 46]) {
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    await hotkey(ui, 'g')
+    const summary = (await ui.find({ key: 'todo-summary' }))!.text
+    expect(summary).toMatch(/^沒有未完成項目.*✶ 2/)
+    expect(cardWidth(summary)).toBeLessThanOrEqual(cols)
+    if (cols >= 80) expect(cardWidth(summary)).toBe(cols)
+    await ui.unmount()
+  }
+})
+
+test('短面板從非末列按 l 跳到圖例後，↓ 讀完圖例、↑ 回原列、再按 l 回到原選取列，選取不動', async ($, on) => {
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...taskPane(46, 14, 'inline'), surface: 'terminal' })
+  await hotkey(ui, 'g')
+  await personFocus($, 'todo:fork panel v2')
+  await ringMove($, ui, w)
+  expect(w.focused.at(-1)).toBe('todo:task-state M1')
+  const selected = async () => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^todo-row:/.test(box.key ?? '')).map(box => box.key)
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  for (let i = 0; i < 12 && !(await shownInWindow(ui, 'legend:✶:row')); i++) {
+    await ringMove($, ui, w)
+    expect(await ui.find({ key: 'legend:marker:row' }) ?? await ui.find({ key: 'legend:✶:row' })).toBeDefined()
+    expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
+  }
+  expect(await shownInWindow(ui, 'legend:✶:row')).toBe(true)
+  // The selected row is scrolled out of the window, but focus never left it.
+  expect(w.focused.at(-1)).toBe('todo:task-state M1')
+  await ringMove($, ui, w, -1)
+  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
+  expect(await selected()).toEqual(['todo-row:task-state M1'])
+  await hotkey(ui, 'l')
+  await hotkey(ui, 'l')
+  expect(await shownInWindow(ui, 'legend:marker:row')).toBe(true)
+  await hotkey(ui, 'l')
+  expect(await ui.find({ key: 'legend:marker:row' })).toBeUndefined()
+  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
+  expect(await selected()).toEqual(['todo-row:task-state M1'])
+  await ui.unmount()
+})
+
+test('密集詳情與有 session 的卡也不列預設下一步、空 worktree／session 與無理由停泊', async ($, on) => {
+  const linked = card('會話', { question: '', summary: '' })
+  const item = (key: string, name: string, detail: string, status = 'doing') => ({ key, name, line: null, detail, star: 0, at: null, rails: '', status, state: status === 'parked' ? 'idle' : 'busy' })
+  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
+    { key: 'busy', symbol: '✳', label: '工作中', stars: 0, cards: [item('t:item:預設', '預設', '依完成條件執行'), item(linked.key, '會話項', '依完成條件執行')] },
+    { key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards: [item('t:item:停著', '停著', '停泊：依完成條件執行', 'parked')] },
+  ] }
+  const w = world(focusOf('perm', [], { sessions: [card('perm'), linked], taskBoard: model, panelPreferences: { dense: false, legendOpen: false, used: true } }))
+  await start($, on, w)
+  await openPane($)
+  for (const cols of [80, 46]) {
+    const ui = await $.ui.mount({ ...pane(cols, 40), surface: 'terminal' })
+    await hotkey(ui, 't')
+    await ui.press({ key: `name:${linked.key}` })
+    const linkedRows = await detailLines(ui, linked.key)
+    expect(linkedRows.join('\n')).not.toMatch(/依完成條件執行|worktree：—|session：未連/)
+    expect(linkedRows.join('\n')).toContain(`session：${linked.key}`)
+    await hotkey(ui, 'd')
+    for (const key of ['t:item:預設', linked.key, 't:item:停著']) {
+      await ui.press({ key: `name:${key}` })
+      const box = (await ui.find({ key: `detail:${key}` }))!.text
+      expect(box).not.toMatch(/依完成條件執行|worktree：—|session：未連|停泊/)
+    }
+    await hotkey(ui, 'd')
+    await ui.unmount()
+  }
+})

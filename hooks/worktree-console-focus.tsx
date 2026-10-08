@@ -123,6 +123,10 @@ const reasonOf = (card: TaskCard, own: TaskState) => {
   if (own === 'permission') return detail.replace(/^等待授權：?\s*/, '')
   return BARE_NOTES.has(detail) ? '' : detail
 }
+// Every place a 工作線 card's details show (normal rows, the dense box, their heights and pages) reads this one list:
+// the reason as above, and no empty worktree or session line.
+const taskDetailRows = (session: Session | null, card: TaskCard, own: TaskState) =>
+  detailRows(session, { ...card, detail: reasonOf(card, own) }).filter(value => value !== 'worktree：—' && value !== 'session：未連')
 const inlineNote = (card: TaskCard) => card.status && shownDetail(card) === '已取消' ? '已取消' : ''
 
 const ANIMATION_MS = 150
@@ -201,6 +205,18 @@ let dense = false
 let legendOpen = true
 // Set when `l` opens the legend; a short pane that carries the legend in its scrolled content jumps to it once.
 let legendJump = false
+// While set, ↓ reads on through a legend carried in the content and ↑ goes back to the selected row; the selection
+// itself never moves.
+let legendReading = false
+
+function legendStep(dir: number): boolean {
+  if (!legendReading || dir === 0 || !taskWindow) return false
+  if (dir === -1) {
+    legendReading = false
+    follow = true
+  } else if (windowEnd(taskWindow.heights, top, taskWindow.avail) < taskWindow.heights.length) top += 1
+  return true
+}
 let preferencesLoaded = false
 let doneOpen = false
 let timelineOpen = false
@@ -608,6 +624,7 @@ function showTab(t: Tab) {
   const chosen = t === 'task' ? taskSel : t === 'todo' ? todoSel : sel
   held = chosen ? t === 'todo' ? chosen : `name:${chosen}` : null
   top = 0
+  legendReading = false
   // A task tab opens on its first screen (questions, run alerts); only a selection move scrolls it.
   follow = t !== 'task' && t !== 'todo'
 }
@@ -728,7 +745,7 @@ export const register: Register = on => {
       const from = held ? ring.indexOf(held) : -1
       const dir = e.origin.kind !== 'person' || to < 0 || from < 0 ? 0 : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
       const i = keys.indexOf(todoSel ?? '')
-      if (i >= 0 && keys.includes(held ?? '') && trailingStep(dir, i === keys.length - 1)) {
+      if (i >= 0 && keys.includes(held ?? '') && (legendStep(dir) || trailingStep(dir, i === keys.length - 1))) {
         $.ui.invalidate('ui.render')
         const stay = keys[i]!
         const res = await next({ ...e, element: stay })
@@ -767,9 +784,10 @@ export const register: Register = on => {
     // A selected card taller than the window is read row by row before ↑↓ leave it, and the last card also reads
     // what trails it, before any move on to the commander buttons.
     const span = onCard && taskWindow?.span ? taskWindow.span : null
-    const reading = span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])
+    const legendMove = onCard && legendStep(dir)
+    const reading = !legendMove && span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])
     if (reading) top += dir
-    if (reading || onCard && trailingStep(dir, i === rows.length - 1)) {
+    if (legendMove || reading || onCard && trailingStep(dir, i === rows.length - 1)) {
       $.ui.invalidate('ui.render')
       const stay = `name:${chosen}`
       const res = await next({ ...e, element: stay })
@@ -861,7 +879,7 @@ export const register: Register = on => {
     const taskChoice = tab === 'task' ? taskCards().find(card => card.key === taskSel) : undefined
     const actionable = tab === 'todo' ? false
       : tab !== 'task' ? !!byKey(chosen)
-      : !!taskChoice && (!!byKey(taskChoice.key) || dense && detailRows(null, taskChoice).flatMap(value => wrapCells(value, Math.max(1, cols - 2))).length > Math.max(1, denseHeight - 3))
+      : !!taskChoice && (!!byKey(taskChoice.key) || dense && taskDetailRows(null, taskChoice, cardState(taskChoice)).flatMap(value => wrapCells(value, Math.max(1, cols - 2))).length > Math.max(1, denseHeight - 3))
     if (detailNavigation && !actionable) {
       detailNavigation = false
       const back = tab === 'task' ? taskSel : chosen
@@ -993,6 +1011,7 @@ export const register: Register = on => {
       else {
         legendOpen = !legendOpen
         legendJump = legendOpen
+        legendReading = false
       }
       follow = true
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
@@ -1090,7 +1109,7 @@ export const register: Register = on => {
         detailIdentity = key
         detailOffset = 0
       }
-      const lines = detailRows(s, card).flatMap(value => wrapCells(value, Math.max(1, cols - 2)))
+      const lines = (card ? taskDetailRows(s, card, cardState(card)) : detailRows(s)).flatMap(value => wrapCells(value, Math.max(1, cols - 2)))
       const pageSize = Math.max(1, denseHeight - 3)
       const last = Math.max(0, Math.ceil(lines.length / pageSize) - 1) * pageSize
       detailOffset = Math.min(detailOffset, last)
@@ -1156,7 +1175,9 @@ export const register: Register = on => {
         if (legendInline && legendJump) {
           top = legendStart
           follow = false
+          legendReading = true
         }
+        if (!legendInline) legendReading = false
         legendJump = false
         const requested = top
         // Reserve the legend's rows under the window as the session tabs do; never shrink after drawing.
@@ -1213,15 +1234,15 @@ export const register: Register = on => {
         // The summary is always one row: words drop until it fits — the quiet states first, then 待驗收, 未核對, 受阻 and
         // 待回答 last — keeping every glyph and count; the row clips as a last resort.
         const labelled = new Set<string>([...parts.map(([status]) => status).filter(status => cols >= 80 || cols > 36 && ATTENTION.has(status)), ...(stars && cols > 36 ? ['star'] : [])])
+        const lead = parts.length ? '' : layout.todos.length ? '沒有未完成項目' : '尚無待辦'
         const summaryWidth = () => {
-          const lead = parts.map(([status, n]) => `${TODO_GLYPHS[status as keyof typeof TODO_GLYPHS]} ${n}${labelled.has(status) ? ` ${TODO_LABEL[status]}` : ''}`).join(' · ')
-          return width(lead) + (stars ? width(` · ${STAR} ${stars}${labelled.has('star') ? ' 未核對' : ''}`) : 0)
+          const counts = parts.map(([status, n]) => `${TODO_GLYPHS[status as keyof typeof TODO_GLYPHS]} ${n}${labelled.has(status) ? ` ${TODO_LABEL[status]}` : ''}`).join(' · ')
+          return width(counts || lead) + (stars ? width(` · ${STAR} ${stars}${labelled.has('star') ? ' 未核對' : ''}`) : 0)
         }
         for (const label of [...parts.map(([status]) => status).filter(status => !ATTENTION.has(status)), 'review', 'star', 'blocked', 'waiting']) {
           if (summaryWidth() <= cols) break
           labelled.delete(label)
         }
-        const lead = parts.length ? '' : layout.todos.length ? '沒有未完成項目' : '尚無待辦'
         const gap = cols - summaryWidth() + 3
         // At full width the unread count sits at the right edge, so nothing chains a dangling 「·」 before it.
         const starLead = !stars ? '' : cols >= 80 && gap >= 2 ? ' '.repeat(gap) : ' · '
@@ -1253,6 +1274,7 @@ export const register: Register = on => {
         const select = (key: string, act: () => void) => () => {
           todoSel = key
           follow = true
+          legendReading = false
           act()
           $.ui.invalidate('ui.render')
         }
@@ -1423,7 +1445,7 @@ export const register: Register = on => {
       if (model.notice) put(1, () => text('task-notice', `? 歸屬不明：${model.notice}`, BOARD_THEME.error), { seen: () => remember('?', '歸屬不明／資料問題') })
       if (!earlyProblems) model.problems.forEach((problem, i) => put(1, () => text(`task-problem:${i}`, problem, BOARD_THEME.error), { seen: () => remember('?', '歸屬不明／資料問題') }))
       const toggleDone = () => { doneOpen = !doneOpen; $.ui.invalidate('ui.render') }
-      const pickTaskCard = (key: string) => () => { taskSel = key; follow = true; $.ui.invalidate('ui.render') }
+      const pickTaskCard = (key: string) => () => { taskSel = key; follow = true; legendReading = false; $.ui.invalidate('ui.render') }
       const sectionHeader = (section: TaskBoard['sections'][number]) => section.key === 'done'
         ? <Box key="task-label:done" flexDirection="row" height={1} width={cols} flexShrink={0}>
           <Button key="done-toggle" label={section.label} plain dimColor onPress={toggleDone} />
@@ -1527,9 +1549,7 @@ export const register: Register = on => {
           const ownTone = detailTone(own)
           const reason = reasonOf(card, own)
           // Empty facts stay out: no 「worktree：—」 or 「session：未連」, and a card with nothing to add keeps its title row only.
-          const expandedRows = session
-            ? detailRows(session, card).filter(value => value !== 'worktree：—')
-            : [reason, card.worktree ? `worktree：${card.worktree}` : '', card.sessionId ? `session：${card.sessionId}` : '', card.reportPath ? `報告：${card.reportPath}` : ''].filter(Boolean)
+          const expandedRows = taskDetailRows(session, card, own)
           expandedRows.flatMap(value => wrapCells(value, Math.max(1, cols - 2)).map(line => ({ line, color: (value === reason || value === card.detail) && ownTone !== BOARD_THEME.text2 ? ownTone : BOARD_THEME.text1 }))).forEach(({ line, color }, n) =>
             put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={color} wrap="truncate-end">{line}</Text>)))
           if (session) {
