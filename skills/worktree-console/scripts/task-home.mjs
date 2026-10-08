@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { legacyEntry, normalize, scopeName, scopePaths, readCommanderScope, targetFromTerminal } from "./commander-scope.mjs";
 import { readTaskFolder, unacked } from "./task-board.mjs";
 import { tasksDirectory } from "./task-core-home.mjs";
+import { readTask } from "./task-store.mjs";
 
 export const taskHome = (env = process.env) => tasksDirectory(env);
 const inside = (root, file) => file.startsWith(root + path.sep);
@@ -23,7 +24,8 @@ export function taskFolderReason(task) {
   try {
     if (!fs.statSync(task).isDirectory()) return "任務資料夾不存在或無法讀取。";
     fs.accessSync(task, fs.constants.R_OK | fs.constants.X_OK);
-    fs.readFileSync(path.join(task, "board.md"), "utf8");
+    if (fs.existsSync(path.join(task, "task-state.json"))) readTask(task);
+    else fs.readFileSync(path.join(task, "board.md"), "utf8");
     return null;
   } catch (error) { return `任務資料夾不存在或無法讀取：${task}（${error.code}）`; }
 }

@@ -2,9 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { displayWidth, graphemes } from "./display-width.mjs";
-import { unacked } from "./task-board.mjs";
-import { readTask } from "./task-store.mjs";
-import { taskTree } from "./task-core-generated.mjs";
+import { unacked, readTaskFolder } from "./task-board.mjs";
 
 const glyphs = { todo: "○", doing: "▶", waiting: "◆", blocked: "!", review: "◇", parked: "=", done: "✓", dropped: "×", unset: "·" };
 
@@ -64,7 +62,7 @@ export function parseTodos(markdown) {
 
 export function readTaskTodos(dir) {
   if (fs.existsSync(path.join(dir, "task-state.json"))) {
-    const tree = taskTree(readTask(dir));
+    const tree = readTaskFolder(dir).view.tree;
     function adapt(item) {
       item.status = ({ queued: "todo", cancelled: "dropped" })[item.status] ?? item.status;
       item.line = item.lineId ?? null;

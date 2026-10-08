@@ -4,6 +4,7 @@ import type { On } from 'claude-code'
 import { BOARD_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
 import { inViewport } from './worktree-console-focus.tsx'
+import { scenarios, cases, unknown } from '../test/fixtures/task-m3b-focus.mjs'
 
 const PLUGIN = 'worktree-console'
 const PANE = 'worktree-console-pending'
@@ -2021,4 +2022,89 @@ test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失�
   }
   expect(w.toasts.filter(text => text === `失敗：${reason}`)).toEqual([`失敗：${reason}`])
   await ui.unmount()
+})
+
+// Nothing is queued, so there is no band: 「狀態」 opens the pane and the 任務 tab shows the task graph.
+async function openTaskPane($: any, columns: number, rows: number) {
+  await $.prompt.submit({ text: '狀態', wait: false, origin: { kind: 'user' } } as any)
+  const ui = await $.ui.mount({ ...pane(columns, rows), surface: 'terminal' })
+  await ui.press({ key: 'tab:task' })
+  return ui
+}
+
+for (const [index, name] of cases.entries()) test(`M3b Focus ${name}`, async ($, on) => {
+  const s = scenarios[index]
+  const w = world({ ...s.payload, active: true, taskBoard: s.before ?? s.payload.taskBoard })
+  const clock = await start($, on, w)
+  const ui = await openTaskPane($, 80, 200)
+  if (index === 4) {
+    expect((await ui.find({ key: 'task-problem:0' }))!.text).toContain('執行中斷')
+    expect((await ui.find({ key: 'task-problem:1' }))!.text).toContain('下一步：核對日誌並重開工作')
+    w.focus.taskBoard = s.payload.taskBoard
+    await clock.advance(5000)
+  }
+  if (index !== 5) expect((await ui.find({ key: 'task-revision' }))!.text).toContain(`revision ${s.state.revision}`)
+  if (index === 1) {
+    expect((await ui.find({ key: 'task-label:review' }))!.text).toContain('◇ 待驗收')
+    expect(await ui.find({ key: 'task-unacked' })).toBeUndefined()
+    expect((await ui.find({ key: 'task-detail:review:0' }))!.text).toContain('Morgan')
+  } else if (index === 5) {
+    w.focus.taskBoard = s.payload.taskBoard
+    await clock.advance(5000)
+    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).toContain('╰─')
+    await clock.advance(300)
+    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).toContain('◇')
+    await clock.advance(6500)
+    expect((await ui.find({ key: 'task-row:idle:1' }))!.text).not.toContain('◇')
+    expect(await ui.find({ key: 'task-unacked' })).toBeUndefined()
+  } else {
+    expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('已完成')
+    expect(await ui.find({ key: 'task-label:review' })).toBeUndefined()
+    expect(await ui.find({ key: 'task-problem:0' })).toBeUndefined()
+    await ui.press({ key: 'done-toggle' })
+    expect((await ui.find({ key: 'task-row:done:0' }))!.text).toContain('父項 1/1')
+    await clock.advance(10000)
+    expect((await ui.find({ key: 'task-row:done:1' }))!.text).not.toContain('◇')
+  }
+  await ui.press({ key: 'task-timeline' })
+  expect((await ui.find({ key: `task-event:${s.state.events[0].id}` }))!.text).toContain('r0')
+  expect(w.toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('M3b Focus 切換兩任務不保留前一任務項目通知與時間線', async ($, on) => {
+  const a = scenarios[5], b = scenarios[4]
+  const w = world({ ...a.payload, active: true })
+  const clock = await start($, on, w)
+  const ui = await openTaskPane($, 80, 200)
+  await ui.press({ key: 'task-timeline' })
+  expect((await ui.find({ key: `task-event:${a.state.events.at(-1).id}` }))!.text).toContain('item reopen')
+  w.focus = { ...b.payload, active: true }
+  await clock.advance(5000)
+  expect(await ui.find({ key: `task-event:${a.state.events.at(-1).id}` })).toBeUndefined()
+  expect(await ui.find({ key: `name:${a.state.taskId}:item:leaf` })).toBeUndefined()
+  expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('已完成')
+  expect(await ui.find({ key: 'task-problem:0' })).toBeUndefined()
+  await ui.press({ key: 'task-timeline' })
+  expect((await ui.find({ key: `task-event:${b.state.events.at(-1).id}` }))!.text).toContain('report accept')
+  expect(w.toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('M3b Focus unknown run 首屏保留身分與下一步，不被 doing 隱藏', async ($, on) => {
+  const s = unknown
+  const w = world({ ...s.payload, active: true })
+  await start($, on, w)
+  for (const columns of [36, 46, 80]) {
+    const ui = await openTaskPane($, columns, 14)
+    expect((await ui.find({ key: 'task-problem:0' }))!.text).toContain('unknown-run')
+    expect((await ui.find({ key: 'task-problem:1' }))!.text).toContain('下一步：核對原執行身分')
+    expect((await ui.find({ key: 'task-problem:0' }))!.children[0]!.props.color).toBe(BOARD_THEME.text3)
+    await ui.unmount()
+  }
+  const full = await $.ui.mount({ ...pane(80, 200), surface: 'terminal' })
+  const legend = (await full.find({ key: 'legend-body' }))!.text
+  expect(legend).toContain('? 執行狀態未確認')
+  expect(legend).not.toContain('! 執行異常')
+  await full.unmount()
 })

@@ -2,6 +2,10 @@
 
 ## Unreleased (fork-local)
 
+- M3b：board／todos／Focus 從同 revision 的 task-state 共用 view 讀取進度、全部報告與 committed 時間線，不再解析生成文件；歷史報告不佔目前星號，ack 與驗收保持分開。
+- Focus 新增靜態 ◇ 待驗收、待辦階層與時間線展開；unknown／interrupted run 與下一步保留首屏，完成預設收合。明確重開按 taskId＋itemId＋attemptId 播一次新到，不重播舊事件。
+- Orca／herdr 之外，`board` 與 Focus 讀 task-mode 選取的正本任務（新手路徑不需 commander）；Orca 與 herdr 的既有看板路徑不變。
+- Herdr 正本任務綁定與 typed commands／todos 使用本 pane scope，兩任務不借用全域選取；獨立 session 狀態不改寫 item 完成進度。保留尚未遷移的 Markdown-only 路徑供 M4／M5 切換，未部署 runtime cache。
 - 修正獨立 runner 重播 `run launch` 的存活判斷：核實獨立 pane、scope、回條與 PID／程序啟動時間，不要求 shell pane 持有原 owner 的 agent session；交付前與原 pane 關閉後重播均保留同一工作、不新增 pane，session-bound 仍核對 agent session。
 - 修正 fork `task` 以單次解析的最終目錄選擇執行器，核心／fork 雙向切換、等號與重複參數不再繞過驗證；明確與省略目錄共用 `run start`／`run launch` 宿主操作。
 - 重播 run 啟動回條時重新核對宿主、PID 與程序啟動身分，舊回條不撤銷已確認中斷；提交結果同交易撤銷過期通知，投遞前再核對目前狀態。

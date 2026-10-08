@@ -124,7 +124,7 @@ function transaction(root, command, envelope, options) {
     catch (error) { errors.push(`事件鏡像：${error.message}`); }
     return [...errors, ...generateTaskViews(root, state, options.viewFault)];
   };
-  return { ...envelope, validate: validateTaskState, requestHash: requestHash(command, envelope), fault: options.fault, generate, apply(state, now) {
+  return { ...envelope, command, validate: validateTaskState, requestHash: requestHash(command, envelope), fault: options.fault, generate, apply(state, now) {
     if (command !== "run submit") checkQueueOwner(state, envelope.actor);
     const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope);
     propagateCompletion(state);

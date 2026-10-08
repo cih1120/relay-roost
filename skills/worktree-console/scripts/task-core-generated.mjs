@@ -1,21 +1,36 @@
 import fs from "node:fs";
 import { atomicWrite, taskPath } from "./task-store.mjs";
 import { computeProgress } from "./task-core-schema.mjs";
+import { currentReport } from "./task-completion.mjs";
+
+const historical = (state, report) => !!report.history || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
+// Acceptance does not mark a report read: ★ follows ack alone, and history never claims the current ★.
+const unread = (state, report) => !report.ack && !historical(state, report);
 
 export function taskTree(state) {
-  const row = (item) => ({ ...item, star: state.reports.some((report) => report.itemId === item.id && !report.ack), progress: item.kind === "group" ? computeProgress(state, item.id) : null, children: state.items.filter((child) => child.parentId === item.id).sort((a, b) => a.order - b.order).map(row) });
+  const row = (item) => ({ ...item, star: state.reports.some((report) => report.itemId === item.id && unread(state, report)), progress: item.kind === "group" ? computeProgress(state, item.id) : null, children: state.items.filter((child) => child.parentId === item.id).sort((a, b) => a.order - b.order).map(row) });
   return state.items.filter((item) => item.parentId === undefined).sort((a, b) => a.order - b.order).map(row);
+}
+
+export function taskStateView(state) {
+  return {
+    taskId: state.taskId, revision: state.revision, title: state.title,
+    tree: taskTree(state), timeline: state.events,
+    reports: state.reports.map((report) => ({ ...report, historical: historical(state, report), unread: unread(state, report) })),
+    pending: (state.questions ?? []).filter((question) => question.status === "open").map((question) => question.text),
+  };
 }
 const glyphs = { queued: "○", doing: "✳", waiting: "◆", blocked: "!", parked: "·", review: "◇", done: "✓", cancelled: "×" };
 export function renderTaskGraph(state, { timeline = true, graph = true } = {}) {
-  const lines = [`${state.title}（${state.taskId}）`, `revision ${state.revision}`];
+  const view = taskStateView(state);
+  const lines = [`${view.title}（${view.taskId}）`, `revision ${view.revision}`];
   function row(item, prefix) {
     lines.push(`${prefix}${glyphs[item.status]} ${item.title}${item.progress ? ` ${item.progress.done}/${item.progress.total}` : ""}${item.star ? " ★" : ""}${item.status === "review" ? " 待驗收" : ""}${item.nextAction ? ` — ${item.nextAction}` : ""}${item.review ? `；驗收者 ${item.review.reviewer}；再看 ${item.review.revisitAt}` : ""}`);
     item.children.forEach((child, index) => row(child, graph ? (index === item.children.length - 1 ? "╰─ " : "├─ ") : "  "));
   }
-  taskTree(state).forEach((item) => row(item, ""));
-  if (!state.items.length) lines.push("尚無待辦：console.mjs task item add --title <名稱> --criterion <完成條件>");
-  if (timeline) { lines.push("", "時間線（已提交事件）"); for (const event of state.events) lines.push(`${event.occurredAt} r${event.revision} ${event.command ?? "更新"}${event.result?.id ? `（${event.result.id}）` : ""}`); }
+  view.tree.forEach((item) => row(item, ""));
+  if (!view.tree.length) lines.push("尚無待辦：console.mjs task item add --title <名稱> --criterion <完成條件>");
+  if (timeline) { lines.push("", "時間線（已提交事件）"); for (const event of view.timeline) lines.push(`${event.occurredAt} r${event.revision} ${event.command ?? "更新"}${event.result?.id ? `（${event.result.id}）` : ""}`); }
   return lines.join("\n");
 }
 export function generateCoreViews(root, state, fault = () => {}, { boardPrefix = "", extraFiles = [] } = {}) {

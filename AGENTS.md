@@ -63,6 +63,7 @@ are English.
 
 ## Task board (fork)
 
+- 有 `task-state.json` 時，board／todos／Focus 先以對應核心或 fork executor 補收，再由 `taskStateView` 消費同 revision 的 tree、reports、pending 與 committed timeline。正本模式不解析生成 Markdown、不靠標題雜湊或 mtime 判 done；report ID 為核對入口，ack 不代替 accept，歷史報告不占目前 ★。unknown／interrupted 與下一步分列首屏。以下 Markdown-only 規則只供尚未遷移的任務，M4／M5 切換後清退。
 - `task-board.mjs` 讀取任務的 README.md、board.md、pending-hannah.md 與 lines/*/report*.md，輸出原文欄位、巢狀待辦、最新報告與新鮮度；缺少檔案回傳空值，壞表格附繁體中文 problems。
 - 寫入只限任務內實體 `.console/`：`acked.json` 保存報告相對路徑與內容 SHA-256；`live-state.json` 保存機械事實、observedAt 與同值首次觀察的 changedAt。以暫存檔加 rename 原子替換，board.md 判斷欄仍由總指揮維護。
 - `console.mjs task-ack <lines/工作線/report.md>` 由 readCommanderScope 解析任務，拒絕無任務及越界路徑；最新報告雜湊不同即為未核對，核對後重寫會再次出現。
@@ -79,6 +80,7 @@ are English.
 
 ## Task todos (fork)
 
+- 正本模式使用 item／attempt ID，`task-todos --json` 回傳 `{taskId, revision, title, tree, timeline, reports, pending}`；Focus 靜態 ◇ 待驗收、完成分區收合、時間線明確展開。重開按 taskId＋itemId＋attemptId 去重一次新到，核對與舊報告不重播。Herdr 下 task／todos 優先使用本 pane 的 registry 綁定，不使用其他 pane 的全域選取；無宿主的核心入口保持不依賴 commander。
 - `task-todos.mjs` 只讀 `board.md` 的 `## 待辦`（可附括號）；有序主項與巢狀 bullets 保留原順序。
 - 首行可放 `<!-- todo id=<slug> status=<todo|doing|waiting|blocked|done|dropped> line=<name> -->`，各鍵可省略；缺狀態為 unset，不由 session 或文字猜測。
 - 無 id 的身分以父項身分與 NFC 正規化標題共同雜湊；重新排序不變，改名會變。同層重名保留全部，第二項起加確定性後綴與 `ambiguous: true`，文字附 ` (?)`，JSON 同樣揭露歧義；line 對應未核對報告才標 ★。

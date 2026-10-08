@@ -1,7 +1,7 @@
 import { BOARD_THEME } from './board-theme.ts'
 
 export type Status = '等待回應' | '等待授權' | '回覆完畢' | '執行中' | '閒置' | 'session 異常，需手動排程'
-export type IconStatus = Status | '工作中' | '未連' | '不明' | '任務完成' | '已交接' | '卡住'
+export type IconStatus = Status | '工作中' | '未連' | '不明' | '待驗收' | '任務完成' | '已交接' | '卡住'
 export type StatusGlyph = { glyph: string; color: string; labelColor: string }
 
 export const ANIMATION_FRAMES = {
@@ -28,6 +28,7 @@ const STATIC = {
   閒置: { glyph: '-', color: BOARD_THEME.text3 },
   'session 異常，需手動排程': { glyph: '!', color: BOARD_THEME.error },
   未連: { glyph: '◌', color: BOARD_THEME.text3 },
+  待驗收: { glyph: '◇', color: BOARD_THEME.text2 },
   不明: { glyph: '?', color: BOARD_THEME.text3 },
   任務完成: { glyph: '✓', color: BOARD_THEME.text3 },
   已交接: { glyph: '↪', color: BOARD_THEME.text3 },

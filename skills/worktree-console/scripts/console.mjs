@@ -53,7 +53,7 @@ import { consoleSessionOk, focusPayload, focusPick, focusReplied, focusSkip, loa
 import { usageLines } from "./console-usage.mjs";
 import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
-import { maybeTerminals, runOrca, terminals } from "./terminals.mjs";
+import { maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
 import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
@@ -88,6 +88,26 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
   const { readTaskMode, writeTaskMode } = await import("./task-core-home.mjs");
   const mode = readTaskMode();
+  const scope = process.env.HERDR_PANE_ID ? readCommanderScope() : null;
+  const scopedTask = scope?.task && fs.existsSync(path.join(scope.task, "task-state.json")) ? scope.task : null;
+  if (scope?.reason && ["task", "task-todos"].includes(command)) {
+    console.error(`任務綁定失效：${scope.reason}；請重新 task-bind。`);
+    process.exit(1);
+  }
+  if (process.env.HERDR_PANE_ID && command === "task-mode" && rest[0] === "disable") {
+    try {
+      const parsed = parseCoreTaskArgs(rest);
+      if (parsed.positionals.length !== 1) throw new Error("用法：task-mode disable");
+      unbindTask();
+      process.exit(await coreTaskMain(command, rest, { parsed }));
+    } catch (error) { console.error(error.message); process.exit(1); }
+  }
+  if (process.env.HERDR_PANE_ID && command === "task-bind" && rest.length === 1 && fs.existsSync(path.join(rest[0], "task-state.json"))) {
+    try {
+      console.log(JSON.stringify({ task: bindTask(rest[0]) }));
+      process.exit(0);
+    } catch (error) { console.error(error.message); process.exit(1); }
+  }
   if (process.env.HERDR_PANE_ID && command === "task-bind" && rest.length === 1 && !fs.existsSync(path.join(rest[0], "task-state.json"))) {
     try {
       const folder = bindTask(rest[0]);
@@ -101,7 +121,8 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
     let parsed;
     try { parsed = parseCoreTaskArgs(rest); }
     catch { process.exit(await coreTaskMain(command, rest)); }
-    const root = parsed.values.dir ?? mode.task;
+    const root = parsed.values.dir ?? scopedTask ?? mode.task;
+    if (scopedTask && !parsed.values.dir) parsed.values.dir = scopedTask;
     let fork = false;
     try { fork = root && readTask(root).runs !== undefined; } catch {}
     if (fork) {
@@ -110,20 +131,21 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
     }
     process.exit(await coreTaskMain(command, rest, { parsed }));
   }
-  if (command !== "task-todos" || (mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))))) {
-    let execute, parsed, render;
+  if (command !== "task-todos" || scopedTask || (mode.enabled && !(mode.forkLegacy && mode.task && !fs.existsSync(path.join(mode.task, "task-state.json"))))) {
+    let execute, parsed, render, view;
     if (command === "task-todos") {
       try { parsed = parseCoreTaskArgs(rest); }
       catch { process.exit(await coreTaskMain(command, rest)); }
-      const root = parsed.values.dir ?? mode.task;
+      const root = parsed.values.dir ?? scopedTask ?? mode.task;
+      if (scopedTask && !parsed.values.dir) parsed.values.dir = scopedTask;
       let fork = false;
       try { fork = root && readTask(root).runs !== undefined; } catch {}
       if (fork) {
         ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
-        ({ renderForkTaskGraph: render } = await import("./task-generated.mjs"));
+        ({ renderForkTaskGraph: render, forkTaskStateView: view } = await import("./task-generated.mjs"));
       }
     }
-    process.exit(await coreTaskMain(command, rest, { execute, parsed, render }));
+    process.exit(await coreTaskMain(command, rest, { execute, parsed, render, view }));
   }
 }
 const { values, positionals } = parseArgs({
@@ -221,11 +243,11 @@ function taskModel(data) {
     folder.receipts = data.scope.receipts;
     folder.notice = data.scope.notice;
     const sessions = data.rows.flatMap((row) => row.sessions.map((session) => ({ ...session, cwd: row.path, branch: row.branch })));
-    const reports = reportsOf(data.scope.task);
+    const reports = folder.view ? folder.view.reports.map(report => ({ ...report, path: report.id })) : reportsOf(data.scope.task);
     const terminals = data.scope.identity?.socketPath === normalize(process.env.HERDR_SOCKET_PATH) && data.scope.identity?.socketSession === (process.env.HERDR_SESSION ?? "") ? data.terminals : [];
     const model = taskBoardModel({ folder, reports, unackedPaths: unacked(data.scope.task, reports).map((report) => report.path), sessions, terminals, self: data.self, scope: data.scope, now });
     writeLiveState(data.scope.task, model.facts, now);
-    model.freshness = freshness(data.scope.task, now, reports);
+    model.freshness = folder.view ? { observedAt: now, observedAgoMs: 0, boardEditedAt: null, boardAgoMs: null, unacked: model.unacked, stale: false } : freshness(data.scope.task, now, reports);
     return model;
   } catch (error) {
     if (["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(error.code)) return null;
@@ -233,7 +255,23 @@ function taskModel(data) {
   }
 }
 
-function board() {
+// Outside Orca and herdr there is no commander scope: the selected canonical task is the whole board.
+async function standaloneTaskModel() {
+  if (terminalKind()) return null;
+  const { readTaskMode, selectedTask } = await import("./task-core-home.mjs");
+  if (readTaskMode().forkLegacy) return null;
+  const root = selectedTask();
+  if (!root) return null;
+  const { facts, ...model } = taskBoardModel({ folder: readTaskFolder(root) });
+  return { ...model, freshness: { stale: false, observedAgoMs: 0, boardAgoMs: null } };
+}
+
+async function board() {
+  let standalone;
+  try { standalone = await standaloneTaskModel(); }
+  catch (error) { fail(`讀取任務失敗：${error.message}`); }
+  if (standalone) return console.log(taskBoardText(standalone, process.stdout.columns || 46).join("\n"));
+  manager();
   const intro = taskBoardIntro(readCommanderScope());
   if (intro.blocked) {
     intro.lines.forEach((line) => console.log(line));
@@ -373,6 +411,10 @@ async function focusOut(data, { change = null, show = false } = {}) {
 }
 
 async function focus() {
+  let taskBoard = null;
+  // A broken binding is reported by board and task commands; the polled band just stays off.
+  try { taskBoard = await standaloneTaskModel(); } catch {}
+  if (taskBoard) return console.log(JSON.stringify({ active: true, home: consoleHome(), sessions: [], queue: [], taskBoard }));
   if (!isConsole(maybeTerminals()?.selfHandle()) || !consoleSessionOk(values.session ?? process.env.CLAUDE_CODE_SESSION_ID)) return console.log(JSON.stringify({ active: false }));
   return focusOut(load({}, { repoOptional: true }));
 }
@@ -1350,7 +1392,7 @@ const commands = {
   "ask-tab": askTab,
   nickname,
 };
-const OFFLINE = new Set(["task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt"]);
+const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt"]);
 if (!commands[command]) fail(`未知指令：${command ?? "（未指定）"}\n用法：console.mjs <${Object.keys(commands).join("|")}> ...`);
 if (!OFFLINE.has(command)) manager();
 await commands[command]();

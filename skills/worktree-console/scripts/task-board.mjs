@@ -3,7 +3,10 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { executeTaskCommand } from "./task-commands.mjs";
-import { runAlerts } from "./task-runs.mjs";
+import { executeCoreCommand } from "./task-core-commands.mjs";
+import { readTask } from "./task-store.mjs";
+import { taskStateView } from "./task-core-generated.mjs";
+import { forkTaskStateView } from "./task-generated.mjs";
 
 function optional(file, fallback, read) {
   try { return read(file); }
@@ -72,19 +75,22 @@ function parseTodos(board) {
 }
 
 export function readTaskFolder(dir) {
-  let alerts = [];
-  const stateProblems = [];
   if (fs.existsSync(path.join(dir, "task-state.json"))) {
-    try {
-      const result = executeTaskCommand(dir, "read");
-      alerts = runAlerts(result.state);
-      stateProblems.push(...result.collectionErrors, ...result.viewErrors);
-    } catch (error) { stateProblems.push(`任務正本：${error.message}`); }
+    const execute = readTask(dir).runs ? executeTaskCommand : executeCoreCommand;
+    const result = execute(dir, "read");
+    const state = result.state;
+    const view = state.runs ? forkTaskStateView(state) : taskStateView(state);
+    const alerts = view.runAlerts ?? [];
+    return {
+      dir, name: view.title, commander: null, lines: (state.lines ?? []).map(line => ({ line: line.id, worktree: line.worktree, "白話任務名": line.label })),
+      todos: view.tree, pending: view.pending, view, state, runAlerts: alerts,
+      boardEditedAt: null, problems: [...(result.collectionErrors ?? []), ...(result.viewErrors ?? [])],
+    };
   }
   const readme = textOf(path.join(dir, "README.md"));
   const board = textOf(path.join(dir, "board.md"));
   const pending = textOf(path.join(dir, "pending-hannah.md"));
-  const problems = [...stateProblems, ...alerts.map((run) => `! ${run.title}：${run.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}；${run.nextAction}`)];
+  const problems = [];
   const folders = entriesOf(path.join(dir, "lines")).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   return {
     dir,
@@ -94,12 +100,15 @@ export function readTaskFolder(dir) {
     todos: parseTodos(board),
     pending: /^\s*（無）\s*$/m.test(pending) ? [] : [...pending.matchAll(/^##\s+(.+)$/gm)].map((m) => m[1].trim()),
     boardEditedAt: mtimeOf(path.join(dir, "board.md")),
-    ...(alerts.length ? { runAlerts: alerts } : {}),
     problems,
   };
 }
 
 export function reportsOf(dir) {
+  if (fs.existsSync(path.join(dir, "task-state.json"))) {
+    const state = readTask(dir);
+    return taskStateView(state).reports.map(report => ({ ...report, path: report.id, line: state.items.find(item => item.id === report.itemId)?.lineId ?? null, done: report.acceptance.status === "accepted" && !report.historical, mtime: null }));
+  }
   const reports = [];
   for (const folder of entriesOf(path.join(dir, "lines"))) {
     if (!folder.isDirectory()) continue;
@@ -138,6 +147,11 @@ function writeState(dir, name, value) {
 }
 
 export function ackReport(dir, relPath) {
+  if (fs.existsSync(path.join(dir, "task-state.json"))) {
+    const state = readTask(dir);
+    const execute = state.runs ? executeTaskCommand : executeCoreCommand;
+    return execute(dir, "report ack", { commandId: randomUUID(), expectedRevision: state.revision, actor: { host: "local", id: "task-ack" }, data: { id: relPath } });
+  }
   const root = fs.realpathSync(dir);
   const requested = path.resolve(root, relPath);
   const lines = path.join(root, "lines");
@@ -151,6 +165,7 @@ export function ackReport(dir, relPath) {
 }
 
 export function unacked(dir, reports = reportsOf(dir)) {
+  if (fs.existsSync(path.join(dir, "task-state.json"))) return reports.filter(report => report.unread);
   const acked = readState(dir, "acked.json", {});
   return reports.filter((report) => acked[report.path] !== report.hash);
 }

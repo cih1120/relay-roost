@@ -146,7 +146,9 @@ test("M2 relay 殺死 session-bound run 時立即通知且首屏顯示中斷", a
   assert.deepEqual(notified, [{ runId: "run", status: "interrupted", nextAction: "核對日誌並重開工作" }]);
   const view = taskBoardModel({ folder: readTaskFolder(root) });
   assert.equal(view.runAlerts[0].status, "interrupted");
-  assert.match(taskBoardText(view, 80).join("\n"), /執行中斷.*核對日誌並重開工作/);
+  const firstScreen = taskBoardText(view, 80).slice(0, 5).join("\n");
+  assert.ok(firstScreen.includes("執行中斷"));
+  assert.ok(firstScreen.includes(view.runAlerts[0].nextAction));
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行中斷.*核對日誌並重開工作/);
 });
 

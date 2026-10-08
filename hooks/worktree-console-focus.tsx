@@ -21,11 +21,14 @@ type Session = {
   worktree?: string
 }
 
-type TaskState = 'waiting' | 'permission' | 'blocked' | 'anomaly' | 'busy' | 'idle' | 'offline' | 'unknown' | 'done'
-type TaskCard = { key: string; name: string; line: string | null; detail: string; star: number; at: number | null; lineState?: string; sessionState?: string; reportPath?: string | null; reportAt?: number | null; sessionId?: string | null; worktree?: string; activityAt?: number | null }
+type TaskState = 'waiting' | 'permission' | 'blocked' | 'anomaly' | 'busy' | 'idle' | 'offline' | 'unknown' | 'review' | 'done'
+type TaskCard = { key: string; name: string; line: string | null; detail: string; star: number; at: number | null; attemptId?: string; lineState?: string; sessionState?: string; reportPath?: string | null; reportAt?: number | null; sessionId?: string | null; worktree?: string; activityAt?: number | null }
 type TaskBoard = {
   key?: string
   commander?: { label: string | null; sessionId: string | null; offline: boolean }
+  revision?: number
+  timeline?: { id: string; revision: number; occurredAt: string; command?: string; result?: { id?: string } }[]
+  runAlerts?: { status: 'unknown' | 'interrupted' }[]
   name: string
   pending: string[]
   unacked: number
@@ -149,6 +152,7 @@ let dense = false
 let legendOpen = true
 let preferencesLoaded = false
 let doneOpen = false
+let timelineOpen = false
 let taskSel: string | null = null
 let detailOffset = 0
 let detailIdentity: string | null = null
@@ -168,7 +172,8 @@ async function loadPreferences($: EngineInterface) {
   dense = 'dense' in saved && saved.dense === true
   legendOpen = 'used' in saved && saved.used === true ? 'legendOpen' in saved && saved.legendOpen === true : true
 }
-const taskStatus = (state: TaskState) => ({ waiting: '等待回應', permission: '等待授權', blocked: '卡住', anomaly: 'session 異常，需手動排程', busy: '工作中', idle: '閒置', offline: '未連', unknown: '不明', done: '任務完成' } as const)[state]
+const TASK_STATUS = { waiting: '等待回應', permission: '等待授權', blocked: '卡住', anomaly: 'session 異常，需手動排程', busy: '工作中', idle: '閒置', offline: '未連', unknown: '不明', review: '待驗收', done: '任務完成' } as const
+const taskStatus = (state: TaskState) => TASK_STATUS[state]
 const taskCards = () => focus.taskBoard?.sections.flatMap(section => section.key === 'done' && !doneOpen ? [] : section.cards) ?? []
 const cardState = (card: TaskCard): TaskState => focus.taskBoard?.sections.find(section => section.cards.includes(card))?.key ?? 'unknown'
 const iconFor = (status: IconStatus, key: string) => {
@@ -418,9 +423,10 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
     events.clear()
     taskSel = null
     doneOpen = false
+    timelineOpen = false
   }
   const nextSessions = new Set(next.sessions?.map(s => s.sessionId ?? s.key) ?? [])
-  const nextCards = new Map(next.taskBoard?.sections.flatMap(section => section.cards.map(card => [card.line ? `line:${card.line}` : card.sessionId ? `session:${card.sessionId}` : card.key, { ...card, state: section.key }] as const)) ?? [])
+  const nextCards = new Map(next.taskBoard?.sections.flatMap(section => section.cards.map(card => [next.taskBoard?.revision !== undefined ? card.key : card.line ? `line:${card.line}` : card.sessionId ? `session:${card.sessionId}` : card.key, { ...card, state: section.key }] as const)) ?? [])
   const record = (key: string, kind: EventKind, at: number | null | undefined, stableKey = key) => {
     if (at == null) return
     const identity = `${next.taskBoard?.key ?? 'global'}:${stableKey}:${kind}:${at}`
@@ -432,6 +438,7 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
   if (previousCards) for (const [key, card] of nextCards) {
     const prior = previousCards.get(key)
     if (prior && prior.lineState !== 'done' && card.lineState === 'done') record(card.key, 'completion', card.reportAt, key)
+    if (prior?.attemptId && card.attemptId !== prior.attemptId) record(card.key, 'arrival', card.at, `${key}:${card.attemptId}`)
   }
   previousSessions = nextSessions
   previousCards = nextCards
@@ -518,6 +525,7 @@ export const register: Register = on => {
     commanderVisible = false
     preferencesLoaded = false
     doneOpen = false
+    timelineOpen = false
     taskSel = null
     detailOffset = 0
     detailIdentity = null
@@ -861,14 +869,29 @@ export const register: Register = on => {
       const viewportRows = dock ? Math.max(0, e.props.scroll.bodyRows - 1 - stripRows - (detailNavigation ? 1 : 0) - (dense && cards.length ? denseHeight : 0)) : e.props.scroll.bodyRows
       const last = first + viewportRows
       const visibleRow = (at: number) => inViewport(at, viewportRows, first)
-      let row = CHROME + 2 + (model.pending.length ? 1 + Math.min(3, model.pending.length) : 0)
+      const earlyProblems = model.revision !== undefined
+      // The shared view appends two rows (identity, next action) per run alert.
+      const sourceProblems = model.problems.length - 2 * (model.runAlerts?.length ?? 0)
+      const problemState = (i: number): TaskState => i >= sourceProblems && model.runAlerts?.[Math.floor((i - sourceProblems) / 2)]?.status === 'unknown' ? 'unknown' : 'anomaly'
+      let row = CHROME + 2 + (earlyProblems ? 1 : 0)
+      if (earlyProblems) {
+        model.problems.forEach((_, i) => {
+          if (!visibleRow(row + i)) return
+          const state = problemState(i)
+          remember(statusIcon(taskStatus(state), 0, { animated: false }).glyph, state === 'unknown' ? '執行狀態未確認' : '執行異常／資料問題')
+        })
+        row += model.problems.length
+      }
+      row += model.pending.length ? 1 + Math.min(3, model.pending.length) : 0
       if (model.unacked && visibleRow(row)) remember('★', '未核對報告')
       row += model.unacked ? 1 : 0
       row += model.orphanReports.length ? 1 + Math.min(2, model.orphanReports.length) : 0
       if (model.notice && visibleRow(row)) remember('?', '歸屬不明／資料問題')
       row += model.notice ? 1 : 0
-      if (model.problems.some((_, i) => visibleRow(row + i))) remember('?', '歸屬不明／資料問題')
-      row += model.problems.length
+      if (!earlyProblems) {
+        if (model.problems.some((_, i) => visibleRow(row + i))) remember('?', '歸屬不明／資料問題')
+        row += model.problems.length
+      }
       const visibleSections = new Set<TaskState>()
       for (const section of model.sections) {
         if (row >= first && row < last) visibleSections.add(section.key)
@@ -893,19 +916,22 @@ export const register: Register = on => {
           `name:${card.key}`, ...(!dense && card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)?.archived ? [`unarchive:${card.key}`] : [])] : []),
         ])),
       ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', 'detail-mode']
+      if (model.timeline) ring.push('task-timeline')
       return (
         <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? e.props.scroll.bodyRows : undefined}>
           <Box key="task-content" flexDirection="column" height={dock ? viewportRows : undefined} flexShrink={0} overflow="hidden">
           {tabs}
           {text('task-header', title + ' '.repeat(Math.max(1, cols - width(title) - width(clock))) + clock)}
           {text('task-workers', `本任務：總指揮＋${model.workers} 個 worker${note}`)}
+          {model.revision !== undefined && text('task-revision', `revision ${model.revision}`)}
+          {earlyProblems && model.problems.map((problem, i) => text(`task-problem:${i}`, problem, taskColor(problemState(i))))}
           {model.pending.length > 0 && text('task-pending', `待你決定 ${model.pending.length}`, BOARD_THEME.waiting, true)}
           {model.pending.slice(0, 3).map((question, i) => text(`task-question:${i}`, `${i + 1} ${question}`))}
           {model.unacked > 0 && text('task-unacked', `★ ${model.unacked} 份回報未核對`, BOARD_THEME.star, true)}
           {model.orphanReports.length > 0 && text('task-orphans', `未歸線報告 ${model.orphanReports.length}`)}
           {model.orphanReports.slice(0, 2).map((report, i) => text(`task-report:${i}`, `   ${report}`, BOARD_THEME.text2))}
           {model.notice && text('task-notice', `? 歸屬不明：${model.notice}`, BOARD_THEME.error)}
-          {model.problems.map((problem, i) => text(`task-problem:${i}`, problem, BOARD_THEME.error))}
+          {!earlyProblems && model.problems.map((problem, i) => text(`task-problem:${i}`, problem, BOARD_THEME.error))}
           {model.sections.map(section => {
             const stars = new Set(section.cards.filter(card => card.star).map(card => card.line ?? card.key)).size
             const sectionIcon = statusIcon(taskStatus(section.key), 0, { animated: false })
@@ -959,6 +985,8 @@ export const register: Register = on => {
               </Box>
             )
           })}
+          {model.timeline && <Button key="task-timeline" label={timelineOpen ? '▾ 時間線' : '▸ 時間線'} plain onPress={() => { timelineOpen = !timelineOpen; $.ui.invalidate('ui.render') }} />}
+          {timelineOpen && model.timeline?.map(event => text(`task-event:${event.id}`, `${event.occurredAt} r${event.revision} ${event.command ?? '更新'}${event.result?.id ? `（${event.result.id}）` : ''}`))}
           {legend()}
           </Box>
           {dense && selected && details(byKey(selected.key), selected)}

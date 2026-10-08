@@ -106,9 +106,13 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 設定放在 `$WORKTREE_CONSOLE_HOME/task-mode.json`，未設定預設關閉、不改原 session 操作；`task-new`／`task-bind` 明確啟用。
 任務位置優先序為 `WORKTREE_CONSOLE_TASKS_DIR`、設定的 `tasksDir`、`${CLAUDE_HOME:-~/.claude}/worktree-console/tasks`。
 每任務 `.console/config.json` 有 `todoGraph:false`／`boardPath:"board.md"` 預設；啟用線圖時，新任務繼承全域設定。關線圖不停止驗收傳播。
-`task-bind <資料夾>` 選取已有 `task-state.json` 的資料夾；Markdown-only 匯入與 Focus 線圖屬後續階段，不會直接覆寫舊文件。
+`task-bind <資料夾>` 選取已有 `task-state.json` 的資料夾；Markdown-only 匯入屬後續階段，不會直接覆寫舊文件。
 共用核心檔案為 `task-core-{schema,commands,generated,home,cli}.mjs`、`task-store.mjs`、`task-completion.mjs` 和 `display-width.mjs`。
 `task-{schema,commands,generated,home}.mjs` 的 commander 綁定、runs／claims、待答／決策台帳與窄欄硬限制留在 fork；既有 session 範圍不由共用任務選取改變。
+
+`board`、`task-todos` 與 Focus 任務分頁讀取同一份已補收結果的正本，顯示 revision、完成進度與 committed 時間線；不從生成 Markdown、報告檔名或修改時間猜測完成。Focus 的「時間線」按鈕展開已提交事件，完成分區預設收合。◇ 待驗收與 ★ 未核對分開：核對只清除 ★，驗收才完成；舊 attempt 的報告保留歷史，不復活已完成項目。unknown／interrupted run 與下一步常駐首屏。
+不在 Orca 或 herdr 時，`board` 與 Focus 直接顯示 task-mode 選取的正本任務，不需要 commander 登記；沒有排隊題目時用「狀態」開面板再切「任務」分頁。
+Herdr 下 `task-bind` 只替換本 pane 的登記；`task`／`task-todos` 優先使用該 pane 綁定，不借用另一 pane 的全域選取。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 
 ## Development
 
@@ -119,6 +123,8 @@ npm test
 ```
 
 Run tests inside a herdr tab as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID npm test`. The focus band and `focus-show` tests run with `claude plugin test .` and `claude plugin test mods/focus-show`.
+
+M3b 的 Focus 測試使用實際 CLI 案例擷取的純資料 fixtures（測試沙盒不允許 Node 模組）；修改模型契約時先執行 `node test/fixtures/capture-m3b-focus.mjs` 更新，再執行上述測試。
 
 To try a local checkout without replacing your installed copy:
 

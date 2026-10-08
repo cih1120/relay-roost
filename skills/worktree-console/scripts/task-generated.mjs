@@ -1,6 +1,9 @@
-import { generateCoreViews, renderTaskGraph } from "./task-core-generated.mjs";
+import { generateCoreViews, renderTaskGraph, taskStateView } from "./task-core-generated.mjs";
 import { runAlerts } from "./task-runs.mjs";
 const line = (value) => String(value).replace(/[\r\n]/g, " ");
+export function forkTaskStateView(state) {
+  return { ...taskStateView(state), runAlerts: runAlerts(state) };
+}
 export function renderForkTaskGraph(state, options) {
   const alerts = runAlerts(state);
   const prefix = alerts.length ? "執行異常\n" + alerts.map((run) => `! ${line(run.id)} ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "";

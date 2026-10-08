@@ -4,14 +4,14 @@ import { randomUUID } from "node:crypto";
 import { readTask, taskPath, fail } from "./task-store.mjs";
 import { readTaskMode, writeTaskMode, createCoreTask, bindCoreTask, selectedTask } from "./task-core-home.mjs";
 import { executeCoreCommand } from "./task-core-commands.mjs";
-import { renderTaskGraph, taskTree } from "./task-core-generated.mjs";
+import { renderTaskGraph, taskStateView } from "./task-core-generated.mjs";
 export function parseCoreTaskArgs(args) {
   const strings = ["dir", "file", "id", "item", "parent", "title", "next", "source", "criterion", "target", "verifier", "evidence-type", "evidence", "reviewer", "revisit", "by", "reason", "attempt", "spec-revision", "order", "outcome", "tasks-dir", "columns"];
   const options = Object.fromEntries(strings.map((key) => [key, { type: "string" }]));
   for (const key of ["todo-graph", "json", "expand", "timeline"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options });
 }
-export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph } = {}) {
+export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView } = {}) {
   try {
     const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args);
     let result;
@@ -27,7 +27,7 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
         const { state } = result;
         const file = taskPath(root, ".console/config.json");
         const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-        console.log(v.json ? JSON.stringify(taskTree(state)) : render(state, { graph: config.todoGraph ?? false, timeline: v.timeline || config.todoGraph }));
+        console.log(v.json ? JSON.stringify(view(state)) : render(state, { graph: config.todoGraph ?? false, timeline: v.timeline || config.todoGraph }));
         for (const error of [...(result.viewErrors ?? []), ...(result.collectionErrors ?? [])]) console.error(error);
         return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
       }

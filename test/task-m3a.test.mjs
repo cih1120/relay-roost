@@ -104,6 +104,8 @@ test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收並計入完�
   state.items[3].review = { reviewer: "驗收者", requestedAt: "2026-10-08T00:00:00Z", revisitAt: "2026-10-09T00:00:00Z", nextAction: "核對結果" };
   state.events = [];
   state.reports = [{ ...state.reports[0], itemId: "leaf-6", attemptId: state.items[7].attemptId }];
+  state.questions = []; state.decisions = []; state.authorizations = []; state.runs = [];
+  delete state.reports[0].runId;
   fs.writeFileSync(path.join(dir, "task-state.json"), JSON.stringify(state));
   const tree = readTaskTodos(dir);
   assert.equal(tree[0].children[5].status, "parked");
