@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeIfChanged, taskPath } from "./task-store.mjs";
 import { computeProgress } from "./task-core-schema.mjs";
-import { currentReport } from "./task-completion.mjs";
+import { currentReport, isRemoteEvidence } from "./task-completion.mjs";
 
 const historical = (state, report) => !!report.history || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
 // Acceptance does not mark a report read: ★ follows ack alone, and history never claims the current ★.
@@ -53,9 +53,8 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
     if (boardPath !== null) {
       const target = taskPath(root, boardPath).toLowerCase();
       const key = boardPath.toLowerCase();
-      // Evidence submission and file verification do not classify URI schemes; a colon can belong to a local filename.
       const evidence = state.reports.flatMap((report) => report.evidence);
-      const collision = evidence.some((ref) => resolvedPath(path.resolve(fs.realpathSync(root), ref)).toLowerCase() === target);
+      const collision = evidence.some((ref) => !isRemoteEvidence(ref) && resolvedPath(path.resolve(fs.realpathSync(root), ref)).toLowerCase() === target);
       if (collision || reserved.has(key) || [".console", "runs", "lines", "history"].some((dir) => key === dir || key.startsWith(`${dir}/`))) throw new Error("看板路徑不可覆寫正本、證據或其他生成文件");
     }
   } catch (error) { errors.push(`看板路徑：${error.message}`); boardPath = null; }

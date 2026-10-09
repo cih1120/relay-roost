@@ -2,6 +2,11 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { taskPath, fail } from "./task-store.mjs";
 
+// Only explicit URI authorities are remote; a colon alone can belong to a local filename.
+export function isRemoteEvidence(ref) {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(ref);
+}
+
 export function currentReport(item, report) {
   return report.attemptId === item.attemptId && report.specRevision === item.specRevision;
 }
@@ -12,7 +17,7 @@ function unmetMechanical(root, item, report) {
     if (policy.evidenceType !== "file" || !/^[a-f0-9]{64}$/.test(policy.expectedSha256 ?? "")) {
       fail("INVALID_POLICY", "sha256 條件須指定 file 與 expectedSha256");
     }
-    if (!report.evidence.includes(policy.target)) { unmet.push(policy.criterion); continue; }
+    if (!report.evidence.includes(policy.target) || isRemoteEvidence(policy.target)) { unmet.push(policy.criterion); continue; }
     try {
       const file = taskPath(root, policy.target);
       const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex");

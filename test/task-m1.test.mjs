@@ -281,6 +281,34 @@ test("M1 含冒號的本機證據不可被自訂看板覆寫", (t) => {
   assert.match(result.viewErrors.join("\n"), /看板路徑不可覆寫/);
 });
 
+test("M1 遠端歷史證據含父層路徑不阻擋正常看板再生成", (t) => {
+  const { root, cmd } = setup(t);
+  cmd("item add", leaf());
+  start(cmd);
+  submit(cmd, { evidence: ["https://example.com/../../board.md"] });
+  cmd("item reopen", { id: "leaf", reason: "重新驗收" });
+  fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"board.md"}');
+  fs.writeFileSync(path.join(root, "board.md"), "過期看板");
+  const result = spawnSync(process.execPath, [consoleScript, "task", "--dir", root, "read"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /合成小項/);
+  assert.equal(JSON.parse(result.stdout).state.reports[0].history, true);
+});
+
+test("M1 遠端證據不能以同名本機檔案通過 sha256，冒號檔名仍可驗證", (t) => {
+  for (const target of ["HTTPS://example.com/../../result.txt", "report:final.md"]) {
+    const { root, cmd } = setup(t);
+    const bytes = "本機驗收內容";
+    fs.writeFileSync(path.resolve(root, target), bytes);
+    cmd("item add", leaf("leaf", { completionPolicy: [{ criterion: "檔案摘要符合", target, evidenceType: "file", verifier: "sha256", expectedSha256: createHash("sha256").update(bytes).digest("hex") }] }));
+    start(cmd);
+    submit(cmd, { evidence: [target] });
+    const state = readTask(root);
+    assert.equal(state.items[0].status, target === "report:final.md" ? "done" : "blocked");
+    assert.deepEqual(state.reports[0].unmetCriteria, target === "report:final.md" ? [] : ["檔案摘要符合"]);
+  }
+});
+
 test("M1 歷史證據父層變成檔案不阻擋正常看板與待辦指令", (t) => {
   const { root, cmd } = setup(t);
   const artifacts = path.join(root, "artifacts");
