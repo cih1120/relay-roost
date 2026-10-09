@@ -51,7 +51,46 @@ test("M3a 生成看板由正本補建且支援任務內自訂路徑", t => {
   const { env } = isolated(t); const root = createCoreTask("生成工作", { env }); add(root, "parent"); fs.writeFileSync(path.join(root, ".console/config.json"), JSON.stringify({ todoGraph: false, boardPath: "snapshots/board.md" })); executeCoreCommand(root, "read"); const file = path.join(root, "snapshots/board.md"); fs.writeFileSync(file, "錯誤手寫內容"); const result = executeCoreCommand(root, "read"); assert.deepEqual(result.viewErrors, []); assert.match(fs.readFileSync(file, "utf8"), /parent 0\/0/); assert.match(fs.readFileSync(file, "utf8"), new RegExp(`revision=${result.revision}`)); assert.doesNotMatch(fs.readFileSync(file, "utf8"), /錯誤手寫內容/);
 });
 test("M3a 設定位置優先序與失效綁定不退回全機", t => {
-  const { dir, env } = isolated(t); const clean = { ...env }; delete clean.WORKTREE_CONSOLE_TASKS_DIR; assert.equal(tasksDirectory(clean), path.join(dir, "worktree-console/tasks")); writeTaskMode({ tasksDir: path.join(dir, "configured") }, env); assert.equal(tasksDirectory(clean), path.join(dir, "configured")); assert.equal(tasksDirectory(env), env.WORKTREE_CONSOLE_TASKS_DIR); writeTaskMode({ enabled: true, task: path.join(dir, "missing") }, env); assert.throws(() => selectedTask(env), { code: "INVALID_BINDING" });
+  const { dir, env } = isolated(t); const clean = { ...env }; delete clean.WORKTREE_CONSOLE_TASKS_DIR; assert.equal(tasksDirectory(clean), path.join(env.WORKTREE_CONSOLE_HOME, "fork-tasks")); writeTaskMode({ tasksDir: path.join(dir, "configured") }, env); assert.equal(tasksDirectory(clean), path.join(dir, "configured")); assert.equal(tasksDirectory(env), env.WORKTREE_CONSOLE_TASKS_DIR); writeTaskMode({ enabled: true, task: path.join(dir, "missing") }, env); assert.throws(() => selectedTask(env), { code: "INVALID_BINDING" });
+});
+
+test("M3a PR6 共用設定不阻擋 fork 入口且設定與任務資料保持原文", t => {
+  const { env } = isolated(t);
+  delete env.WORKTREE_CONSOLE_TASKS_DIR;
+  fs.mkdirSync(env.WORKTREE_CONSOLE_HOME);
+  const shared = path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json");
+  const foreignTasks = path.join(env.WORKTREE_CONSOLE_HOME, "tasks");
+  fs.mkdirSync(foreignTasks);
+  const foreignTask = path.join(foreignTasks, "pr6");
+  fs.mkdirSync(foreignTask);
+  const stateFile = path.join(foreignTask, "task-state.json");
+  const foreignState = '{"schemaVersion":2,"title":"PR6 任務"}\n';
+  fs.writeFileSync(stateFile, foreignState);
+  const before = Buffer.from(JSON.stringify({ task: foreignTask, tasksDir: foreignTasks }, null, 2) + "\n");
+  fs.writeFileSync(shared, before);
+  const root = JSON.parse(cli(env, "task-new", "獨立 fork 任務")).task;
+  assert.equal(path.dirname(root), fs.realpathSync(path.join(env.WORKTREE_CONSOLE_HOME, "fork-tasks")));
+  assert.match(cli(env, "task-todos"), /獨立 fork 任務/);
+  cli(env, "task-mode", "disable");
+  assert.deepEqual(fs.readFileSync(shared), before);
+  assert.equal(fs.readFileSync(stateFile, "utf8"), foreignState);
+});
+
+test("M3a 舊 fork 設定只遷移一次，保留共用原文與之後的獨立設定", t => {
+  const { env } = isolated(t);
+  fs.mkdirSync(env.WORKTREE_CONSOLE_HOME);
+  const shared = path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json");
+  const fork = path.join(env.WORKTREE_CONSOLE_HOME, "fork-task-mode.json");
+  const before = '{ "enabled": false, "todoGraph": true, "tasksDir": "/舊任務" }\n';
+  fs.writeFileSync(shared, before);
+  assert.equal(readTaskMode(env).todoGraph, true);
+  assert.equal(fs.readFileSync(fork, "utf8"), before);
+  assert.equal(fs.readFileSync(shared, "utf8"), before);
+  writeTaskMode({ todoGraph: false }, env);
+  fs.writeFileSync(shared, '{"enabled":true,"task":"/另一個任務"}\n');
+  assert.equal(readTaskMode(env).enabled, false);
+  assert.equal(readTaskMode(env).todoGraph, false);
+  assert.equal(fs.readFileSync(shared, "utf8"), '{"enabled":true,"task":"/另一個任務"}\n');
 });
 test("M3a shared imports 可獨立載入且不依賴 fork 模組", t => {
   const shared = ["task-core-schema.mjs", "task-store.mjs", "task-completion.mjs", "task-core-commands.mjs", "task-core-generated.mjs", "task-core-home.mjs", "task-core-cli.mjs", "display-width.mjs"];

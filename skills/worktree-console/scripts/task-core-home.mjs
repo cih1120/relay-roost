@@ -5,9 +5,27 @@ import { randomUUID } from "node:crypto";
 import { atomicWrite, taskPath, readTask, checked, fail } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
 export const modeHome = (env = process.env) => path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config/worktree-console"));
-export function readTaskMode(env = process.env) { try { const config = JSON.parse(fs.readFileSync(path.join(modeHome(env), "task-mode.json"), "utf8")); if (typeof config.enabled !== "boolean") fail("INVALID_CONFIG", "任務設定缺少 enabled"); return config; } catch (error) { if (error.code === "ENOENT") return { enabled: false, todoGraph: false }; throw error; } }
-export const tasksDirectory = (env = process.env) => path.resolve(env.WORKTREE_CONSOLE_TASKS_DIR || readTaskMode(env).tasksDir || path.join(env.CLAUDE_HOME || path.join(os.homedir(), ".claude"), "worktree-console/tasks"));
-export function writeTaskMode(changes, env = process.env) { const config = { ...readTaskMode(env), ...changes }; fs.mkdirSync(modeHome(env), { recursive: true }); atomicWrite(path.join(modeHome(env), "task-mode.json"), JSON.stringify(config, null, 2) + "\n"); return config; }
+export function readTaskMode(env = process.env) {
+  const file = path.join(modeHome(env), "fork-task-mode.json");
+  let bytes;
+  try { bytes = fs.readFileSync(file, "utf8"); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    const shared = path.join(modeHome(env), "task-mode.json");
+    let legacy;
+    try { legacy = JSON.parse(fs.readFileSync(shared, "utf8")); }
+    catch (error) { if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; }
+    if (typeof legacy?.enabled !== "boolean") return { enabled: false, todoGraph: false };
+    try { fs.copyFileSync(shared, file, fs.constants.COPYFILE_EXCL); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+    bytes = fs.readFileSync(file, "utf8");
+  }
+  const config = JSON.parse(bytes);
+  if (typeof config.enabled !== "boolean") fail("INVALID_CONFIG", "任務設定缺少 enabled");
+  return config;
+}
+export const tasksDirectory = (env = process.env) => path.resolve(env.WORKTREE_CONSOLE_TASKS_DIR || readTaskMode(env).tasksDir || path.join(modeHome(env), "fork-tasks"));
+export function writeTaskMode(changes, env = process.env) { const config = { ...readTaskMode(env), ...changes }; fs.mkdirSync(modeHome(env), { recursive: true }); atomicWrite(path.join(modeHome(env), "fork-task-mode.json"), JSON.stringify(config, null, 2) + "\n"); return config; }
 export function selectedTask(env = process.env) { const mode = readTaskMode(env); if (!mode.enabled) return null; if (!mode.task) fail("TASK_REQUIRED", "請先 task-new <名稱> 或 task-bind <資料夾>"); try { const root = fs.realpathSync(mode.task); readTask(root); return root; } catch (error) { fail("INVALID_BINDING", `任務綁定失效，請重新 task-bind：${error.message}`); } }
 export function bindCoreTask(folder, env = process.env) { const root = fs.realpathSync(folder); readTask(root); writeTaskMode({ enabled: true, task: root }, env); return root; }
 export function createCoreTask(title, { env = process.env, now = new Date(), bind = (root) => bindCoreTask(root, env) } = {}) {

@@ -339,7 +339,7 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
   const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", HERDR_BIN: fake,
     FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console"), COMMANDER_REGISTRY_DIR: path.join(root, "registry") };
   fs.mkdirSync(env.WORKTREE_CONSOLE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json"), JSON.stringify({ enabled: true, task: root }));
+  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "fork-task-mode.json"), JSON.stringify({ enabled: true, task: root }));
   if (!explicit) {
     const bound = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task-bind", root], { env, encoding: "utf8" });
     assert.equal(bound.status, 0, bound.stdout + bound.stderr);
@@ -579,7 +579,7 @@ for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省�
     HERDR_BIN: fake, FAKE_HERDR_DIR: host, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"),
     WORKTREE_CONSOLE_HOME: path.join(root, "console"), AUTO_HANDOFF_HOME: path.join(root, "handoff") };
   fs.mkdirSync(env.WORKTREE_CONSOLE_HOME, { recursive: true });
-  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "task-mode.json"), JSON.stringify({ enabled: true, task: root }));
+  fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "fork-task-mode.json"), JSON.stringify({ enabled: true, task: root }));
   const directoryArgs = explicit ? [`--dir=${root}`] : [];
   fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
     panes: ["old:pane", "next:pane"].map((pane_id) => ({ pane_id, tab_id: pane_id, cwd: root, foreground_cwd: root, workspace_id: "w1" })),

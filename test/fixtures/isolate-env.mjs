@@ -8,4 +8,5 @@ import path from "node:path";
 const scopeFixtures = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-scope-env-"));
 process.env.COMMANDER_REGISTRY_DIR = path.join(scopeFixtures, "registry");
 process.env.COMMANDER_RECEIPTS_DIR = path.join(scopeFixtures, "receipts");
+process.env.WORKTREE_CONSOLE_HOME = path.join(scopeFixtures, "console");
 process.on("exit", () => fs.rmSync(scopeFixtures, { recursive: true, force: true }));

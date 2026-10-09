@@ -11,7 +11,7 @@ const consolePath = path.resolve("skills/worktree-console/scripts/console.mjs");
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-home-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { CLAUDE_HOME: root, COMMANDER_REGISTRY_DIR: path.join(root, "registry"), COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), HERDR_PANE_ID: "w:1", HERDR_SOCKET_PATH: "/tmp/herdr.sock", HERDR_SESSION: "", HERDR_WORKSPACE_ID: "w", CLAUDE_CODE_SESSION_ID: "self" };
+  const env = { CLAUDE_HOME: root, WORKTREE_CONSOLE_HOME: path.join(root, "console"), COMMANDER_REGISTRY_DIR: path.join(root, "registry"), COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), HERDR_PANE_ID: "w:1", HERDR_SOCKET_PATH: "/tmp/herdr.sock", HERDR_SESSION: "", HERDR_WORKSPACE_ID: "w", CLAUDE_CODE_SESSION_ID: "self" };
   const make = (name = "測試") => newTask(name, { env, cwd: root, now: new Date(2026, 9, 7) });
   const manager = { snapshot: () => ({ terminals: [{ handle: "w:1", agentAlive: true, cwd: root }] }) };
   return { root, env, make, manager, file: () => path.join(env.COMMANDER_REGISTRY_DIR, registryKey(env) + ".json") };
