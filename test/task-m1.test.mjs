@@ -242,6 +242,43 @@ test("M1 自訂 boardPath 與路徑防護不覆寫正本或越界", (t) => {
   assert.deepEqual(fs.readdirSync(outside), []);
 });
 
+test("M1 自訂看板拒絕已登錄證據及其路徑別名，原文不變", (t) => {
+  const { root, cmd } = setup(t);
+  const evidence = path.join(root, "report.md");
+  const before = Buffer.from("驗收證據\n不可覆寫\n");
+  fs.writeFileSync(evidence, before);
+  cmd("item add", leaf());
+  start(cmd);
+  submit(cmd, { evidence: ["report.md"] });
+  fs.symlinkSync("report.md", path.join(root, "alias.md"));
+  fs.mkdirSync(path.join(root, "views"));
+  const config = path.join(root, ".console/config.json");
+  for (const boardPath of ["report.md", "REPORT.MD", "alias.md", "views/../report.md"]) {
+    fs.writeFileSync(config, JSON.stringify({ boardPath }));
+    const result = executeTaskCommand(root, "read");
+    assert.deepEqual(fs.readFileSync(evidence), before, boardPath);
+    assert.ok(result.viewErrors.length > 0, boardPath);
+  }
+  fs.writeFileSync(evidence, before);
+  cmd("item reopen", { id: "leaf", reason: "重新驗收" });
+  fs.writeFileSync(config, JSON.stringify({ boardPath: "report.md" }));
+  assert.ok(executeTaskCommand(root, "read").viewErrors.length > 0);
+  assert.deepEqual(fs.readFileSync(evidence), before);
+});
+
+test("M1 證據登錄含連結或父層路徑時仍保護實體檔案", (t) => {
+  const { root, cmd } = setup(t);
+  fs.mkdirSync(path.join(root, "views"));
+  fs.writeFileSync(path.join(root, "report.md"), "使用者驗收原文");
+  fs.symlinkSync("report.md", path.join(root, "alias.md"));
+  cmd("item add", leaf());
+  start(cmd);
+  submit(cmd, { evidence: ["alias.md", "views/../report.md", "https://example.com/證據"] });
+  fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"report.md"}');
+  assert.ok(executeTaskCommand(root, "read").viewErrors.length > 0);
+  assert.equal(fs.readFileSync(path.join(root, "report.md"), "utf8"), "使用者驗收原文");
+});
+
 test("M1 console task 實際入口讀取、寫入與驗證隔離任務", (t) => {
   const { root, envelope } = setup(t);
   const input = path.join(root, "cli-input.json"); fs.writeFileSync(input, JSON.stringify(envelope(leaf())));
