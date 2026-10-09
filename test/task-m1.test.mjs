@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 import { readTask, withTaskLock } from "../skills/worktree-console/scripts/task-store.mjs";
 import { validateTaskState } from "../skills/worktree-console/scripts/task-schema.mjs";
+import { writeTaskMode } from "../skills/worktree-console/scripts/task-core-home.mjs";
 
 const worker = fileURLToPath(new URL("./fixtures/task-m1-worker.mjs", import.meta.url));
 const consoleScript = fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url));
@@ -264,6 +265,42 @@ test("M1 自訂看板拒絕已登錄證據及其路徑別名，原文不變", (t
   fs.writeFileSync(config, JSON.stringify({ boardPath: "report.md" }));
   assert.ok(executeTaskCommand(root, "read").viewErrors.length > 0);
   assert.deepEqual(fs.readFileSync(evidence), before);
+});
+
+test("M1 含冒號的本機證據不可被自訂看板覆寫", (t) => {
+  const { root, cmd } = setup(t);
+  const evidence = path.join(root, "report:final.md");
+  const before = Buffer.from("驗收證據\n不可覆寫\n");
+  fs.writeFileSync(evidence, before);
+  cmd("item add", leaf());
+  start(cmd);
+  submit(cmd, { evidence: ["report:final.md"] });
+  fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"report:final.md"}');
+  const result = executeTaskCommand(root, "read");
+  assert.deepEqual(fs.readFileSync(evidence), before);
+  assert.match(result.viewErrors.join("\n"), /看板路徑不可覆寫/);
+});
+
+test("M1 歷史證據父層變成檔案不阻擋正常看板與待辦指令", (t) => {
+  const { root, cmd } = setup(t);
+  const artifacts = path.join(root, "artifacts");
+  fs.mkdirSync(artifacts);
+  fs.writeFileSync(path.join(artifacts, "report.md"), "歷史驗收證據");
+  cmd("item add", leaf());
+  start(cmd);
+  submit(cmd, { evidence: ["artifacts/report.md"] });
+  cmd("item reopen", { id: "leaf", reason: "重新驗收" });
+  fs.renameSync(artifacts, path.join(root, "saved-artifacts"));
+  fs.writeFileSync(artifacts, "不再是目錄");
+  fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"board.md"}');
+  fs.writeFileSync(path.join(root, "board.md"), "過期看板");
+  const env = { ...process.env, WORKTREE_CONSOLE_HOME: path.join(root, ".test-home") };
+  writeTaskMode({ enabled: true, task: root }, env);
+  const result = spawnSync(process.execPath, [consoleScript, "task-todos"], { encoding: "utf8", env });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /合成小項/);
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /合成小項/);
+  assert.equal(fs.readFileSync(path.join(root, "saved-artifacts/report.md"), "utf8"), "歷史驗收證據");
 });
 
 test("M1 證據登錄含連結或父層路徑時仍保護實體檔案", (t) => {

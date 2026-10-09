@@ -30,6 +30,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - 首次缺少 fork 設定時，只有含 boolean `enabled` 的舊 `task-mode.json` 會原文複製一次；PR #6 的 `{task,tasksDir}` 格式略過。共用檔不修改、不刪除；遷移保留舊 fork 指定的 task／tasksDir，既有任務不搬移。明確設定目錄時，請選 fork 任務，不選 PR #6 的 v2 資料。
 - `task-mode disable` 關閉全域 fork 任務模式；在 Herdr 也解除本 pane 綁定，不刪任務。停用／移除 plugin 不會刪除設定、任務、commander registry、報告或已啟動的 watcher。
 - 移除前讓各中控台結束自己的 watcher 執行，並用 `task-unbind` 解除各自的 Herdr 綁定；需接手時用同任務的 `watch.mjs --takeover`，只核對同範圍鎖與程序身分，不清理其他任務。移除後保留的設定與 registry 可供重新安裝沿用；任務及證據應先備份，不把清設定當成刪任務。
+- 正本看板不可覆寫任何已登錄本機證據（含冒號檔名與歷史報告）；證據父層已變成普通檔案時，不阻擋無關看板補建。看板目標本身仍須通過任務內路徑檢查。
 
 ---
 

@@ -38,7 +38,8 @@ export function renderTaskGraph(state, { timeline = true, graph = true, glyphs =
 function resolvedPath(file) {
   try { return fs.realpathSync(file); }
   catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    // Neither missing entries nor children of a regular file can exist; resolve the parent to preserve aliases.
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
     return path.join(resolvedPath(path.dirname(file)), path.basename(file));
   }
 }
@@ -52,7 +53,8 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
     if (boardPath !== null) {
       const target = taskPath(root, boardPath).toLowerCase();
       const key = boardPath.toLowerCase();
-      const evidence = state.reports.flatMap((report) => report.evidence).filter((ref) => !/^[a-z][a-z0-9+.-]*:/i.test(ref));
+      // Evidence submission and file verification do not classify URI schemes; a colon can belong to a local filename.
+      const evidence = state.reports.flatMap((report) => report.evidence);
       const collision = evidence.some((ref) => resolvedPath(path.resolve(fs.realpathSync(root), ref)).toLowerCase() === target);
       if (collision || reserved.has(key) || [".console", "runs", "lines", "history"].some((dir) => key === dir || key.startsWith(`${dir}/`))) throw new Error("看板路徑不可覆寫正本、證據或其他生成文件");
     }
