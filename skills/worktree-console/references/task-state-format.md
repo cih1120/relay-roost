@@ -12,8 +12,8 @@ Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 
 三步：`task-mode enable --todo-graph` → `task-new <名稱>` 並由 agent 執行 `task item add` → `task-todos`。
 任務模式的 `task-todos --dir <資料夾>` 與 `--dir=<資料夾>` 都覆蓋目前綁定；重複指定取最後值，依該目錄的正本選核心或 fork 執行器。Fork 保留執行異常並補收 durable 結果；生成或收集失敗將原因輸出 stderr，退出碼為 2。
 新任務只有 README、task-state、`.console/config.json` 與生成 board；不預建工作線或待答／決策台帳。
-全域 `task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。
-位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、tasksDir、`${CLAUDE_HOME:-~/.claude}/worktree-console/tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。
+Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
+位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
 `task report accept --id <report-id> --by <role>` 由指定驗收者完成；ack 不代替 accept。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
 `task-bind` 只接受已驗證的 state folder；失效綁定拒絕並提示重新綁定，不退回全機。Markdown-only 預覽匯入與 Focus 接線留 M3b／後續 PR。

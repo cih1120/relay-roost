@@ -18,9 +18,9 @@ description: 在單一 Claude Code session 透過 orca CLI 或 herdr 當中控�
 1. `command -v orca` 與 `orca status --json | jq -c 'if .ok then {ok, reachable: .result.runtime.reachable} else {ok, error: .error.code} end'`（成功只印 `ok` 與 `reachable`，`ok:false` 時另帶 `error.code`）：找不到指令、`ok:false` 或 `reachable` 不是 true → 停，回報原因。
 2. 取啟動 repo：`REPO=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`（主 checkout 絕對路徑）。`console.mjs` 一律帶 `--repo "$REPO"`；它只決定開票的預設 repo，看板、指揮、關閉涵蓋 Orca 所有 repo（`orca repo list --json` 有每個 repo 的 `path` 與 `displayName`）。
 3. 腳本一律用本 skill 載入時給的 base directory 組絕對路徑：`node <base>/scripts/console.mjs …`、`node <base>/scripts/watch.mjs …`，不要依賴 cwd。orca 執行檔可用 `ORCA_BIN` 覆寫。接著跑 `console.mjs prompt`，用 Read 完整讀它印的 `檔案：` 那份中控台 prompt，照其中〈中控台〉一段做；**每次啟動都要讀，不可略過**（使用者的自訂版本放在中控台設定目錄的 `prompt.md`，有就取代內建版本）。
-4. 清殘留：`pgrep -f "worktree-console/scripts/watch.mjs"` 找到的程序中，`ps -o ppid= -p <pid>` 為 1 的（孤兒）直接 `kill`。
+4. watcher 由 `watch.mjs` 核對本任務範圍的鎖與程序身分；殘留鎖由腳本處理，需要接手存活 watcher 時只用 `--takeover`（見第 6 步），不以程序清單清理其他任務。
 5. 跑 `console.mjs board --repo "$REPO"`，再跑 `console.mjs archived --repo "$REPO"`，兩段輸出依序原樣貼給使用者（`archived` 沒輸出就不貼）。
-6. 掛 watcher（見〈主動回報〉），第一次掛不帶 `--baseline`，watcher 會以第一輪輪詢為基準。印 `[watch] already-running` 表示另一個中控台（或舊版帶 `--repo` 的 watcher）正在監看：問「已有另一個中控台在監看，要不要由這裡接手？」，回要就加 `--takeover` 重掛（會先停掉舊的），回不要就不掛，之後只在使用者開口時看板。中控台是被自動交棒開起來的（接手指令會寫明）時直接加 `--takeover`，不問。
+6. 掛 watcher（見〈主動回報〉），第一次掛不帶 `--baseline`，watcher 會以第一輪輪詢為基準。印 `[watch] already-running` 表示本範圍已有 watcher：問「本任務已有中控台在監看，要不要由這裡接手？」，回要就加 `--takeover` 重掛（只停同範圍且程序身分吻合的 watcher），回不要就不掛，之後只在使用者開口時看板。中控台是被自動交棒開起來的（接手指令會寫明）時直接加 `--takeover`，不問。
 7. 跑 `console.mjs todo --repo "$REPO"`（見〈待開工的票〉）。
 
 orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（例如 `timeout`、`terminal_handle_stale`、`linear_issue_required`）。branch 顯示前剝掉 `refs/heads/`。
@@ -36,7 +36,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 | `console.mjs answer --repo R <票號>[#n] <答案>` | 代按子 session 開著的選單，或回 🔐 授權請求 `允許`／`拒絕`（見〈指揮〉），送完等它離開等待狀態；輸出 `[票號] 已選擇：…`／`[票號] 已允許`／`[票號] 已拒絕`，失敗 exit 1 且不送任何按鍵 |
 | `console.mjs send --terminal H --tag T -- <文字>` | 把文字送進子 session 並讀畫面確認（見〈指揮〉第 1 步）：`[T] 已送出`、`[T] 已送出（排隊中）`、`[T] 已送出（已按 Esc 退回對話後重送）`；子 session 執行中卻還沒在畫面上看到那句時印未確認狀態 `[T] 已送出（子 session 執行中，畫面上還沒看到這句，等它停下再確認）` 並 exit 0；未送達印 `[T] 未送達：<原因>` 加畫面最後幾行並 exit 1 |
 | `console.mjs nickname --repo R <branch 或代號> <暱稱>` | 存中控台替 worktree 取的暱稱（3～5 個英文小寫字母）：`[<暱稱>] 已存暱稱：<branch>（<repo>）`；格式不對印 `[<暱稱>] 暱稱要 3～5 個英文小寫字母`、跟任何 repo 已有的暱稱或代號撞名印 `[<暱稱>] 暱稱已被使用，請換一個`，都 exit 1 |
-| `watch.mjs [--baseline <快照>] [--takeover]` | 全機唯一的常駐監看，涵蓋 Orca 所有 repo；有 session 進入待你處理的狀態就輸出回報＋完整看板並結束；暫存 worktree 的最後一個分頁關掉後，乾淨的自動移除（見 `references/ask.md`） |
+| `watch.mjs [--baseline <快照>] [--takeover]` | 每個任務範圍一支常駐監看，未綁任務使用 global 範圍；有 session 進入待你處理的狀態就輸出回報＋完整看板並結束；暫存 worktree 的最後一個分頁關掉後，乾淨的自動移除（見 `references/ask.md`） |
 
 狀態只有五種（herdr 模式多一種 ⚠️ session 異常，需手動排程，見 `references/herdr.md`）：🔄 執行中（子 session 正在做事）、🔐 等待授權（等你允許它執行工具）、💬 等待回應（問了問題或開了選單在等你答）、⏸ 回覆完畢（這一輪回完，等你下一步指令）、💤 閒置（沒有在跑）；「待你處理」包含等待授權、等待回應、回覆完畢三種。
 
@@ -58,7 +58,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後面的內容>"] [--takeover]
 ```
 
-- 整台機器只掛一支（所有 repo 共用）；腳本自己會用 `pgrep` 檢查，印 `[watch] already-running` 時照〈硬需求與啟動〉第 6 步問要不要接手。
+- 每個任務範圍只掛一支，其他任務可同時監看；未綁任務共用 global 範圍。腳本以 scope lock 核對程序身分，印 `[watch] already-running` 時照〈硬需求與啟動〉第 6 步處理；`--takeover` 只接手本範圍。
 - 被 watcher 叫醒時，讀它的輸出：
   - 回報：每則以 `### <emoji> <票號[#n]> <等你回應／等你選擇／等你授權／回覆完畢>` 開頭，空一行後是子 session 原文（引用框內、不截斷）或選單表格；同一輪有幾個 session 變動就有幾則。接著是先前回報過、還停在 💬／🔐 的 session，各自完整重貼一次，標題結尾加「（先前已回報，尚未回覆）」，免得使用者往上捲找。全部之後是 `---` 與一張完整看板；待回覆清單不是空的時，最後再附上。除了最後一行 `baseline:`，其餘**整段原樣貼出**，不改寫、不摘要、不合併、不摺疊。然後立刻帶 `baseline:` 後面的內容重掛。
   - 待回覆清單：標題 `### 📋 待回覆`（不含題數），下接表格 `狀態｜代號｜問題｜選項｜建議｜你通常會回`，收 💬、🔐，以及階段還沒到已 push 的 ⏸ 回覆完畢（子 session 回完一輪、在等你下一步指令；問題欄放最後一句）；已 push 的 ⏸ 不收。代號就是看板的 tag，選單多題時每題一列並加圈號（`6923①`）；選項一律以 a、b、c 標示（數字留給專注橫條切題）：文字題的選項欄由腳本截取（只看最後一個「第 N 題」之後；子 session 問「選哪個／哪一種」、建議點名清單裡的代號、或選項標「（建議）」才算選項，是非題與理由清單一律「—」；大小寫字母與數字都認，照子 session 原寫法送出）成 `a 專注模式當預設／b 預設維持現在的全…`（行首粗體段，否則到第一個「，：。—（」為止，每項最多 8 個中文字；`**A（建議）：…**` 這種寫法也認），選單題是「字母 標籤」；回報的選單表格同樣用 a、b、c，文字題回報在引用框後附一份 `- a. …` 對照。建議只轉述子 session 自己給的（選單標 Recommended、文字寫「建議是：」「我建議」「推薦」或選項行標「（建議）」「（我的建議）」「（Recommended）」、⏸ 最後一段的「下一步建議…」），沒有就是「—」，**中控台不自己補建議**。「你通常會回」是腳本照搬使用者過去回覆的另一個來源（見 `references/memory.md`），表格下方可能空一行接「要記住這個習慣嗎？」四行，一併原樣貼。
@@ -155,6 +155,6 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 
 - 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已 push」。過程紀錄的 commit 由 watcher 在 `~/.worktree-console` 自己做，中控台不碰。
 - Linear 只讀。herdr 模式的 Linear API key 只放在 macOS 鑰匙圈，由使用者自己在終端機設定；key 不進對話、指令參數或任何輸出。
-- 同一時間只留一個中控台。
+- 同一任務範圍只留一個監看中的中控台；其他任務的中控台與 watcher 保持獨立。
 - 不走 Orca orchestration 的一次性任務模式（Run／Dispatch／worker_done）。
 - 除了開工時的 `--comment interview` 標記，不把階段寫進 worktree comment（子 session 的 orca-cli skill 會覆寫它）。

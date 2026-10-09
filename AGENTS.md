@@ -79,7 +79,7 @@ are English.
 
 ## Task home (fork)
 
-- 任務模式明確啟用：`task-new` 預設放在 `${WORKTREE_CONSOLE_TASKS_DIR:-$CLAUDE_HOME/worktree-console/tasks}`（CLAUDE_HOME 未設為 ~/.claude）；`task-bind` 接受含 board.md 的既有資料夾。失效綁定首屏只列原因與重新綁定，不回退全機清單。
+- 任務模式明確啟用：fork 設定用 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-task-mode.json`；任務位置依序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`。缺少 fork 設定時只原文複製一次含 boolean `enabled` 的舊 `task-mode.json`，共用檔不修改或刪除，PR #6 格式略過。`task-bind` 接受含 board.md 的既有資料夾。失效綁定首屏只列原因與重新綁定，不回退全機清單。
 - herdr 綁定只原子替換本 pane 的 registry 檔案；檔名為 Python `json.dumps([socket_path, session, handle])` 的 UTF-8 SHA-256（ensure_ascii、逗號加空白），沿用 Commander schema。解除綁定只移除自己的登記。
 - `task-archive` 先預覽 sessions、工作線、未核對報告與 dirty worktrees；有其他存活 session 或工作樹不乾淨／無法確認時拒絕。`--yes` 才將預設位置內任務搬至 archive；外部資料夾只解除綁定。確認前重新讀 sessions 與 worktrees 再判一次。只核對本任務的 receipts。封存時其他分頁指向本任務的登記移至 registry/history，刪除本任務 scope 下可重建的 keepalive、handoff sessions／events 與 live-state；保留交棒 notes、核對、筆記、報告與 worktrees。
 - `task-gc` 預設預覽；`--yes` 將不存在任務、同 herdr scope 已離線且 session 檔逾七天、或舊格式登記移至 registry/history。無法確認的資料保留；永不刪除使用者文件。

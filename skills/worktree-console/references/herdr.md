@@ -28,6 +28,8 @@
 
 其餘指令（`board`、`detail`、`resolve`、`answer`、`send`、`reply`、`after-send`、`close`、`await-start`、`handoff`、`archive`、`watch.mjs`）用法與 Orca 模式相同，腳本自己依環境選 herdr。〈指揮〉裡寫 `orca terminal …` 的步驟在 herdr 模式改成：讀畫面 `herdr pane read <pane id> --source visible`、送按鍵 `herdr pane send-keys <pane id> <鍵>`、開 claude 分頁 `console.mjs open`。
 
+watcher 啟動與接手沿用 skill 的同範圍鎖：每個任務一支，未綁任務共用 global。`watch.mjs --takeover` 只停止本範圍且程序身分吻合的 watcher；殘留鎖由腳本核對，不清理其他任務的程序。
+
 ## 開工（取代 kickoff.md 的 orca 步驟）
 
 1. 讀票：`node <base>/scripts/linear.mjs issue <KEY-n>`。回傳已含母票（`母票：…`）與母票的 branch，不必另外反查；其餘對齊步驟照 `kickoff.md`。

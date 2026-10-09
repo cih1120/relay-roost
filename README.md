@@ -103,8 +103,8 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 
 不需要 Herdr pane、commander registry 或手改 JSON。README 只放目的、範圍、spec；`task-state.json` 是正本，`board.md` 是生成離線快照。
 `task report submit --item <id> --evidence <path> --reviewer <role>` 可直接回報；`task report accept --id <report-id> --by <role>` 同交易完成小項與父項。讀過（ack）不等於驗收。
-設定放在 `$WORKTREE_CONSOLE_HOME/task-mode.json`，未設定預設關閉、不改原 session 操作；`task-new`／`task-bind` 明確啟用。
-任務位置優先序為 `WORKTREE_CONSOLE_TASKS_DIR`、設定的 `tasksDir`、`${CLAUDE_HOME:-~/.claude}/worktree-console/tasks`。
+Fork 設定放在 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-task-mode.json`，未設定預設關閉、不改原 session 操作；`task-new`／`task-bind` 明確啟用。缺少 fork 設定時只原文複製一次含 boolean `enabled` 的舊 `task-mode.json`，不修改共用檔，PR #6 格式略過；安裝／移除殘留見 [FORK.md](FORK.md#設定隔離與安裝移除)。
+任務位置優先序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`；不沿用 PR #6 的預設任務目錄。
 每任務 `.console/config.json` 有 `todoGraph:false`／`boardPath:"board.md"` 預設；啟用線圖時，新任務繼承全域設定。關線圖不停止驗收傳播。
 `task-bind <資料夾>` 選取已有 `task-state.json` 的資料夾；Markdown-only 匯入屬後續階段，不會直接覆寫舊文件。
 共用核心檔案為 `task-core-{schema,commands,generated,home,cli}.mjs`、`task-store.mjs`、`task-completion.mjs` 和 `display-width.mjs`。
