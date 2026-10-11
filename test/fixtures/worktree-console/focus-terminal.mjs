@@ -23,6 +23,12 @@ export function focusFixture(counts, summaries = []) {
 // `appearance: null` leaves the console without a config.json, which is what shows the fork look on the session tabs.
 export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", source = process.env.WTC_FOCUS_SOURCE } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-focus-"));
+  fs.mkdirSync(path.join(home, ".claude"));
+  fs.writeFileSync(path.join(home, ".claude/.claude.json"), JSON.stringify({
+    hasCompletedOnboarding: true, lastOnboardingVersion: "2.1.294",
+    customApiKeyResponses: { approved: ["fixture-no-network"], rejected: [] },
+    projects: { [fs.realpathSync(home)]: { hasTrustDialogAccepted: true } },
+  }));
   const consoleHome = path.join(home, "console");
   fs.mkdirSync(consoleHome);
   const plugin = path.join(home, "plugin");
@@ -51,13 +57,12 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout;
   };
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME,
-    ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
+  const env = { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
     WORKTREE_CONSOLE_HOME: consoleHome,
-    ANTHROPIC_AUTH_TOKEN: "fixture-no-network", ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-    CLAUDE_CODE_NO_FLICKER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FORCE_COLOR: "3", COLORTERM: "truecolor", TERM: "xterm-256color", LANG: "en_US.UTF-8" };
+    ANTHROPIC_API_KEY: "fixture-no-network", ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FORCE_COLOR: "3", COLORTERM: "truecolor", TERM: "xterm-256color", LANG: "en_US.UTF-8" };
   const launch = spawnSync("tmux", ["-L", socket, "-f", "/dev/null", "new-session", "-d", "-s", "fixture", "-x", String(columns), "-y", "48", "-c", home,
-    "env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), "claude", "--plugin-dir", plugin, "--plugin-dir", input, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"enabledPlugins":{"worktree-console@worktree-console":false,"focus-show@worktree-console":false},"skipDangerousModePermissionPrompt":true}', "--dangerously-skip-permissions"], { encoding: "utf8" });
+    "env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), "claude", "--plugin-dir", plugin, "--plugin-dir", input, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"skipDangerousModePermissionPrompt":true}', "--dangerously-skip-permissions"], { encoding: "utf8" });
   assert.equal(launch.status, 0, launch.stderr);
   const capture = () => tmux("capture-pane", "-p", "-t", "fixture:0.0");
   const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
@@ -86,13 +91,6 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   return {
     home, tmux, capture, waitFor,
     async open() {
-      const startup = await waitFor(frame => frame.includes("0: 面板") || frame.includes("Yes, I trust this folder"), "等待專注列或本次臨時資料夾確認");
-      if (startup.includes("Yes, I trust this folder")) {
-        await delay(600);
-        tmux("send-keys", "-t", "fixture:0.0", "Down");
-        await waitFor(frame => frame.includes("❯ Yes, I trust this folder"), "僅確認本次測試建立的臨時資料夾");
-        tmux("send-keys", "-t", "fixture:0.0", "Enter");
-      }
       await waitFor(frame => frame.includes("0: 面板"), "等待假資料專注列");
       // The band's digits arm only once the engine has laid out its window, some 500ms after it first paints; a `0`
       // before that stays typed in the prompt (an armed one shows there briefly too, then opens the panel and is wiped).

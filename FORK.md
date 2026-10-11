@@ -40,7 +40,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - 合併後的 Focus 補修：魔改版外觀的 session 分頁沿用上游延後到繪製完成的焦點機制；選中卡的操作按鈕緊接在卡名之後，切分頁或上下移動都會讓按鈕順序改變，因此每次移動後重新把焦點釘回選中的卡名（引擎只記按鈕位置，不記是哪顆按鈕）。授權動畫讀取目前可見項目，不保留開面板前的可見清單。
 - prune 移除工作樹前沿用任務 ownership 的新鮮檢查，來源無法確認時保留工作樹與分支。
 - 上游主題與經典外觀在 hooks 內自帶色碼，「hooks 的 hex 色碼只放在 board-theme.ts」的檢查不再成立，已移除。
-- 真實終端測試沿用上游缺 tmux 的略過／CI 失敗規則，補上工作線與待辦返回後第一個 ↓、開啟面板後縮至 13 列的可見選取，以及魔改版外觀 session 分頁的選取與焦點。目前使用本機原 HOME／CLAUDE_CONFIG_DIR、臨時 WORKTREE_CONSOLE_HOME 與 session-only plugin，明確啟用全螢幕，不修改安裝中的 plugin 或使用者中控台設定；因此面板欄寬跟著本機 Claude Code 已保存的側欄寬度，上游四個指定 39／46 欄的測試只在側欄寬度未被保存的環境通過。
+- 真實終端測試沿用上游缺 tmux 的略過／CI 失敗規則，補上工作線與待辦返回後第一個 ↓、開啟面板後縮至 13 列的可見選取，以及魔改版外觀 session 分頁的選取與焦點。沿用上游的臨時 HOME／CLAUDE_CONFIG_DIR 與預先寫好的設定，另加臨時 WORKTREE_CONSOLE_HOME，不讀寫本機的 Claude Code 設定、安裝中的 plugin 或使用者中控台設定。
 
 ---
 
