@@ -1092,20 +1092,20 @@ export const register: Register = on => {
       </Box>
     }
     const denseHeight = Math.min(8, Math.max(4, Math.floor(e.props.scroll.bodyRows / 3)))
-    // A selection a poll took away hands over to the first row: legend reading ends, and focus follows if it sat on
-    // the old row, so ↓ moves rows again from the new one.
-    const replaceSelection = (gone: string | null, next: string | null) => {
-      if (gone === null) return
-      leaveLegend()
-      if (heldKey() !== gone) return
-      held = next ? ring.indexOf(next) : null
-      if (next) void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: next })).catch(() => {})
+    // The engine keeps its place by index. When the focus sat on the selected row and a poll takes that row away or
+    // moves it, the pin puts the focus back on the selection once this drawing has landed, so ↓ moves from there.
+    const selectionKey = () => tab === 'todo' ? todoSel : tab === 'task' ? taskSel && `name:${taskSel}` : sel && `name:${sel}`
+    const focusOnSelection = held !== null && heldKey() === selectionKey()
+    const pinMovedSelection = () => {
+      const key = selectionKey()
+      if (focusOnSelection && key && ring.indexOf(key) !== held) startRepin()
     }
+    // A selection a poll took away hands over to the first row, and legend reading ends.
     // On 待辦 the 工作線 selection only changes in the background; the open tab's reading and focus stay put.
     if (focus.taskBoard && !taskCards().some(card => card.key === taskSel)) {
       const gone = taskSel
       taskSel = taskCards()[0]?.key ?? null
-      if (tab === 'task') replaceSelection(gone && `name:${gone}`, taskSel && `name:${taskSel}`)
+      if (tab === 'task' && gone !== null) leaveLegend()
     }
     // v 操作 is offered only while the selection has something to act on: a session to show or unarchive, or dense
     // detail pages to turn. When a poll or a new selection takes the last one away, the mode ends by itself.
@@ -1187,6 +1187,7 @@ export const register: Register = on => {
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
     ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+    if (sessionTab) pinMovedSelection()
     const tabLabels = TABS.map(x => `${x.label} ${rowsOf(x.id).length}`)
     const tabs = (
       <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1} flexShrink={0}>
@@ -1460,7 +1461,7 @@ export const register: Register = on => {
         if (!layout.keys.includes(todoSel ?? '')) {
           const gone = todoSel
           todoSel = layout.keys[0] ?? null
-          replaceSelection(gone, todoSel)
+          if (gone !== null) leaveLegend()
         }
         const add = (element: unknown, glyphs: [string, string][] = [], pick?: { key: string; press: () => void }) => blocks.push({
           rows: 1,
@@ -1636,6 +1637,7 @@ export const register: Register = on => {
           }
         }
         ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, ...commanderKeys, 'density', 'legend']
+        pinMovedSelection()
         return shell(todoSel)
       }
       const age = Math.max(0, Math.floor((model.freshness?.observedAgoMs ?? 0) / 60000))
@@ -1810,6 +1812,7 @@ export const register: Register = on => {
           `name:${card.key}`, ...(!dense && card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)?.archived ? [`unarchive:${card.key}`] : [])] : []),
         ])),
       ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+      pinMovedSelection()
       return shell(detailNavigation && /^(show|unarchive):/.test(heldKey() ?? '') ? heldKey() : taskSel, selectedSpan)
     }
     const inner = Math.max(1, cols - 3)

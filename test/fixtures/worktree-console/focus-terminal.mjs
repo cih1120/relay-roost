@@ -46,10 +46,14 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   fs.mkdirSync(path.join(input, "hooks"));
   fs.writeFileSync(path.join(input, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fixture-input", version: "1.0.0" }));
   fs.writeFileSync(path.join(input, "hooks/hooks.json"), JSON.stringify({ modules: ["./fixture.tsx"] }));
+  // Every poll reads what the console answers from this file, so a test can change it while the panel is open.
+  const answer = path.join(fs.realpathSync(home), "focus.json");
+  const serve = focus => fs.writeFileSync(answer, JSON.stringify(focus));
+  serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}) });
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
-  on('fs.read', async () => ({ value: ${JSON.stringify(JSON.stringify(config))} }))
+  on('fs.read', async (_$, e, next) => e.path === ${JSON.stringify(answer)} ? next(e) : ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
-  on('process.run', async () => ({ value: { exitCode: 0, stdout: ${JSON.stringify(JSON.stringify({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}) }))}, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', async $ => ({ value: { exitCode: 0, stdout: await $.fs.read(${JSON.stringify(answer)}), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
 }
 `);
   const tmux = (...args) => {
@@ -89,7 +93,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
     throw new Error(`${description}\n${capture()}`);
   };
   return {
-    home, tmux, capture, waitFor,
+    home, tmux, capture, waitFor, serve,
     async open() {
       await waitFor(frame => frame.includes("0: 面板"), "等待假資料專注列");
       // The band's digits arm only once the engine has laid out its window, some 500ms after it first paints; a `0`

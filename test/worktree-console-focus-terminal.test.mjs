@@ -2,7 +2,7 @@ import "./fixtures/isolate-env.mjs";
 import base from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { terminalFixture } from "./fixtures/worktree-console/focus-terminal.mjs";
+import { focusFixture, terminalFixture } from "./fixtures/worktree-console/focus-terminal.mjs";
 
 // Locally a missing tmux skips these with the reason; on CI it fails, so they are never skipped unnoticed.
 const noTmux = spawnSync("tmux", ["-V"]).status !== 0;
@@ -185,38 +185,64 @@ test("真實終端：精緻版與經典版切分頁、重按同一分頁與上�
   }
 });
 
+// The fork look's selected card (the barred row) and every inverse run in the panel.
+function sessionSelection(terminal) {
+  const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
+  const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").map(line => line.indexOf("│", 40) < 0 ? "" : line.slice(line.indexOf("│", 40) + 1));
+  const selected = parts.map(plain).filter(line => line.startsWith("▌")).map(line => line.match(/\b(reply|work)\d\b/)?.[0]);
+  const inverse = parts.flatMap(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].map(match => plain(match[1]).trim())).filter(Boolean);
+  return { selected, inverse };
+}
+
+// Sends the key, if any, then waits until only `card` is selected and the focus sits on its name, and stays there.
+async function sessionStep(terminal, key, card) {
+  const settled = state => state.selected.length === 1 && state.selected[0] === card && state.inverse.length > 0 && state.inverse.every(label => label === card);
+  if (key) terminal.tmux("send-keys", "-t", "fixture:0.0", key);
+  const deadline = Date.now() + 5_000;
+  let state = sessionSelection(terminal);
+  while (Date.now() < deadline && !settled(state)) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    state = sessionSelection(terminal);
+  }
+  assert.ok(settled(state), `${key ?? "輪詢"} 後應選中 ${card}，焦點反白在它的名字上：${JSON.stringify(state)}`);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  state = sessionSelection(terminal);
+  assert.ok(settled(state), `${key ?? "輪詢"} 之後焦點漂移：${JSON.stringify(state)}`);
+}
+
 // In the fork look the selected card carries its 查看問題 button right after its name: every move reshapes the ring
 // under the index the engine keeps.
 test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移動後選中卡逐步正確，焦點反白只在選中的卡名上", { timeout: 60_000 }, async () => {
   const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
-  const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
-  const read = () => {
-    const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").map(line => line.indexOf("│", 40) < 0 ? "" : line.slice(line.indexOf("│", 40) + 1));
-    const selected = parts.map(plain).filter(line => line.startsWith("▌")).map(line => line.match(/\b(reply|work)\d\b/)?.[0]);
-    const inverse = parts.flatMap(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].map(match => plain(match[1]).trim())).filter(Boolean);
-    return { selected, inverse };
-  };
-  const settled = (state, card) => state.selected.length === 1 && state.selected[0] === card && state.inverse.length > 0 && state.inverse.every(label => label === card);
   try {
     await terminal.open();
-    const steps = [["w", "reply0"], ["Down", "reply1"], ["Down", "reply2"], ["Up", "reply1"], ["Up", "reply0"], ["q", "reply0"], ["Down", "reply1"], ["Up", "reply0"]];
-    for (const [i, [key, card]] of steps.entries()) {
-      terminal.tmux("send-keys", "-t", "fixture:0.0", key);
-      const deadline = Date.now() + 5_000;
-      let state = read();
-      while (Date.now() < deadline && !settled(state, card)) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-        state = read();
-      }
-      assert.ok(settled(state, card), `第 ${i + 1} 步 ${key} 後應選中 ${card}，焦點反白在它的名字上：${JSON.stringify(state)}`);
-      await new Promise(resolve => setTimeout(resolve, 600));
-      state = read();
-      assert.ok(settled(state, card), `第 ${i + 1} 步 ${key} 之後焦點漂移：${JSON.stringify(state)}`);
-    }
+    for (const [key, card] of [["w", "reply0"], ["Down", "reply1"], ["Down", "reply2"], ["Up", "reply1"], ["Up", "reply0"], ["q", "reply0"], ["Down", "reply1"], ["Up", "reply0"]])
+      await sessionStep(terminal, key, card);
   } finally {
     await terminal.close();
   }
 });
+
+// A poll that takes a row away shifts every button after it, while the engine keeps the place it had.
+for (const dense of [false, true]) {
+  test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡後焦點留在選中的卡名，下一個 ↓ 只移一張`, { timeout: 60_000 }, async () => {
+    const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
+    try {
+      await terminal.open();
+      await sessionStep(terminal, "w", "reply0");
+      if (dense) await sessionStep(terminal, "d", "reply0");
+      await sessionStep(terminal, "Down", "reply1");
+      await sessionStep(terminal, "Down", "reply2");
+      const focus = focusFixture([4, 6, 0, 0]);
+      terminal.serve({ ...focus, queue: focus.queue.filter(item => item.key !== "reply1@1"), sessions: focus.sessions.filter(session => session.tag !== "reply1") });
+      await terminal.waitFor(frame => !frame.includes("reply1"), "等待輪詢拿掉 reply1");
+      await sessionStep(terminal, null, "reply2");
+      await sessionStep(terminal, "Down", "reply3");
+    } finally {
+      await terminal.close();
+    }
+  });
+}
 
 test("真實終端：config.json 只設主題時仍是魔改版外觀", { timeout: 30_000 }, async () => {
   const terminal = await terminalFixture({ counts: [2, 2, 0, 0], columns: 151, config: { theme: "dracula" } });
@@ -232,9 +258,9 @@ test("真實終端：config.json 只設主題時仍是魔改版外觀", { timeou
   }
 });
 
-function taskFixture() {
+function taskFixture(ids = [0, 1, 2]) {
   const leaf = i => ({ id: `leaf${i}`, title: `待辦${i}`, status: "queued", tone: "queued", stars: 0, progress: null, at: null, blockers: [], children: [] });
-  const groups = Array.from({ length: 3 }, (_, i) => ({
+  const groups = ids.map(i => ({
     ...leaf(i), id: `group${i}`, title: `group${i}`, progress: { done: 0, total: 1 }, children: [leaf(i)],
   }));
   return {
@@ -264,7 +290,7 @@ function taskSelection(terminal) {
 }
 
 async function taskStep(terminal, key, tab, selected) {
-  terminal.tmux("send-keys", "-t", "fixture:0.0", key);
+  if (key) terminal.tmux("send-keys", "-t", "fixture:0.0", key);
   try {
     await terminal.waitFor(() => {
       const state = taskSelection(terminal);
@@ -318,3 +344,22 @@ test("真實終端 4c：約 13 列終端切 t／g 後選取列仍在實際可見
     await taskStep(terminal, "g", "todo", "group1");
   } finally { await terminal.close(); }
 });
+
+for (const [tab, key] of [["task", null], ["todo", "g"]]) {
+  test(`真實終端：輪詢拿掉前一列或選中列後，${tab === "task" ? "工作線" : "待辦"}的焦點留在選中列，下一個 ↓ 只移一列`, { timeout: 60_000 }, async () => {
+    const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+    try {
+      await terminal.open();
+      await taskStep(terminal, key, tab, "group0");
+      await taskStep(terminal, "Down", tab, "group1");
+      terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([1, 2]) });
+      await terminal.waitFor(frame => !frame.includes("group0"), "等待輪詢拿掉 group0");
+      await taskStep(terminal, null, tab, "group1");
+      await taskStep(terminal, "Down", tab, "group2");
+      // Taking the selected row itself away hands the selection, and the focus with it, to the first row.
+      terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([1]) });
+      await terminal.waitFor(frame => !frame.includes("group2"), "等待輪詢拿掉 group2");
+      await taskStep(terminal, null, tab, "group1");
+    } finally { await terminal.close(); }
+  });
+}
