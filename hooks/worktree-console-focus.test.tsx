@@ -3,7 +3,9 @@ import type { Mounted, Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { BOARD_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
-import { inViewport } from './worktree-console-focus.tsx'
+import { inViewport, focusBandRows } from './worktree-console-focus.tsx'
+import { THEMES } from './console-theme.ts'
+import { statusCell, columns } from './status-view.ts'
 import { scenarios, cases, unknown, doneStars } from '../test/fixtures/generated/task-m3b-focus.mjs'
 
 const PLUGIN = 'worktree-console'
@@ -45,8 +47,8 @@ const SESSIONS = [
   card('tune', { repo: 'proj-agents-configuration', status: '執行中', pending: false, question: '/goal 本次任務…' }),
   card('PROJ-6668', { repo: 'proj-v2-frontend', question: '你要 A、A＋另開後端票做 B，還是其他做法？', options: ['這張票只在卡片…', '卡片直接顯示狀…', '前端自己去撈分…'], summary: '[FE] 專案檢視介面調整建議' }),
   card('upgrade#2', { repo: 'proj-v2-frontend', status: '回覆完畢', question: '頁面目前是私人的。' }),
-  card('PROJ-6650', { repo: 'proj-v2-frontend', status: '回覆完畢', stage: '已 push', pending: false, archived: true }),
-  card('chart', { repo: 'hours-dashboard', status: '閒置', stage: '已 push', pending: false, question: '（閒置）' }),
+  card('PROJ-6650', { repo: 'proj-v2-frontend', status: '回覆完畢', stage: '已推送', pending: false, archived: true }),
+  card('chart', { repo: 'hours-dashboard', status: '閒置', stage: '已推送', pending: false, question: '（閒置）' }),
   card('perm', { repo: 'hours-dashboard', status: '等待授權', question: 'Bash rm -rf build' }),
 ]
 
@@ -55,6 +57,8 @@ const keyOf = (tag: string) => `${tag}@1`
 const stopId = (key: string) => [...key].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36)
 
 type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; sticky?: boolean; showFails?: boolean; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
+type AppearanceConfig = { appearance?: string; theme?: string; motion?: boolean | string }
+const appearanceConfig = new WeakMap<World, AppearanceConfig | string>()
 
 const focusOf = (current: string, queue: string[], extra: object = {}) => ({
   active: true,
@@ -122,6 +126,11 @@ async function start($: any, on: On, world: World, env: Record<string, string> =
     return { value: undefined }
   })
   const clock = mock.clock(on, { now: 1_000 })
+  on('fs.read', async () => {
+    const config = appearanceConfig.get(world)
+    if (config === undefined) throw new Error('沒有外觀設定')
+    return { value: typeof config === 'string' ? config : JSON.stringify(config) }
+  })
   fakeConsole(on, world)
   on('session.start', async (_$, e) => ({ cwd: e.cwd }))
   on('ui.toast', async (_$, e) => {
@@ -559,46 +568,17 @@ test('the pane follows the band while it is open: a switch, a defer or a new que
 
 
 
-test('「狀態」 typed with mods opens the pane on 全部, never reaches the conversation or reply; 「待回覆」 and looser text pass through', async ($, on) => {
+test('「狀態」 typed with mods goes on to the conversation as typed and opens nothing; the pane opens only from 0', async ($, on) => {
   const w = world(pending())
   await start($, on, w)
-  const narrow = await $.ui.mount({ ...band(100), surface: 'terminal' })
-  await narrow.unmount()
-  const opened = await $.prompt.submit({ text: '  狀態 ', wait: false, origin: { kind: 'user' } } as any)
-  expect(opened.drop).toBe('狀態已開在側邊面板')
-  expect(w.opened.at(-1)).toMatchObject({ id: PANE, focus: true })
-  expect(w.calls.some(c => c[0] === 'reply')).toBe(false)
-  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
-  expect((await ui.find({ key: 'tab:all' }))?.props.dimColor).toBe(false)
-  expect((await ui.find({ key: 'tab:pending' }))?.props.dimColor).toBe(true)
-  expect(await cardTags(ui)).toEqual(['focusui', 'logging', 'tune', 'PROJ-6668', 'upgrade#2', 'perm'])
-  await ui.unmount()
-  const count = w.opened.length
-  for (const text of ['待回覆', '看一下狀態', '狀態？']) {
+  for (const text of ['狀態', '  狀態 ', '待回覆']) {
     const res = await $.prompt.submit({ text, wait: false, origin: { kind: 'user' } } as any)
     expect(res.drop).toBeUndefined()
     expect(res.text).toBe(text)
   }
-  expect(w.opened).toHaveLength(count)
-})
-
-test('「狀態」 opening the pane toasts 「memory.md 有 N 條看不懂」 only when memory.md has such entries; nothing in the pane', async ($, on) => {
-  const BAD = 'memory.md 有 1 條看不懂（沒有情境字母或認得的關鍵字），腳本不改不刪'
-  const w = world(pending())
-  const clock = await start($, on, w)
-  await $.prompt.submit({ text: '狀態', wait: false, origin: { kind: 'user' } } as any)
-  expect(w.toasts).toEqual([])
-  w.focus = { ...pending(), unreadable: BAD }
-  await clock.advance(5_000)
-  expect(w.toasts).toEqual([])
-  const res = await $.prompt.submit({ text: '狀態', wait: false, origin: { kind: 'user' } } as any)
-  expect(res.drop).toBe('狀態已開在側邊面板')
-  expect(w.toasts).toEqual([BAD])
-  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
-  expect((await texts(ui)).filter((t: string) => t.includes('看不懂'))).toEqual([])
-  await ui.unmount()
-  await $.prompt.submit({ text: '待回覆', wait: false, origin: { kind: 'user' } } as any)
-  expect(w.toasts).toEqual([BAD])
+  expect(w.opened).toEqual([])
+  await openPane($)
+  expect(w.opened.at(-1)).toMatchObject({ id: PANE, focus: true })
 })
 
 test('「狀態」 without mods goes on to the conversation untouched', async ($, on) => {
@@ -689,8 +669,8 @@ test('band 8 with text in the prompt: the text goes on as typed and nothing is d
   await ui.unmount()
 })
 
-test('band: 8 only ever defers, even for a card that still carries old habit or prefill data; nothing goes into the prompt box', async ($, on) => {
-  const w = world({ ...pending(), sessions: SESSIONS.map(s => (s.tag === 'perm' ? { ...s, habit: { text: 'squash、關閉', basis: '你最近 30 天回過 3 次' }, prefill: 'perm squash merge，關閉' } : s)) })
+test('band: 8 only ever defers; nothing goes into the prompt box', async ($, on) => {
+  const w = world(pending())
   const fills: unknown[] = []
   on('prompt.fill', async (_$, e) => {
     fills.push(e)
@@ -703,20 +683,6 @@ test('band: 8 only ever defers, even for a card that still carries old habit or 
   await ui.press({ key: 'later' })
   expect(fills).toEqual([])
   expect(w.calls.at(-1)).toEqual(['focus-later'])
-  await ui.unmount()
-})
-
-test('cards: no 你通常會回 line on any tab, even for a card that carries habit data; no 要記住 or 看不懂 line anywhere in the pane', async ($, on) => {
-  const notes = ['要記住這個習慣嗎？', 'memory.md 有 1 條看不懂（沒有情境字母或認得的關鍵字），腳本不改不刪']
-  const w = world({ ...pending(), notes, sessions: SESSIONS.map(s => (s.tag === 'upgrade#2' ? { ...s, habit: { text: 'squash、關閉', basis: '你最近 30 天回過 3 次' } } : s)) })
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(100), surface: 'terminal' })
-  for (const key of ['tab:pending', 'tab:all', 'tab:hidden', 'tab:idle']) {
-    await ui.press({ key })
-    const all = await texts(ui)
-    expect(all.filter((t: string) => /你通常會回|要記住|看不懂/.test(t))).toEqual([])
-  }
   await ui.unmount()
 })
 
@@ -778,6 +744,7 @@ test('寬版第六與第七佇列都有數字鍵並選取正確項目', async ($
   }
   await ui.unmount()
 })
+
 
 
 test('↑↓ in the pane move the chosen frame one card on every tab, and stop on the first and last card', async ($, on) => {
@@ -2040,9 +2007,9 @@ test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失�
   await ui.unmount()
 })
 
-// Nothing is queued, so there is no band: 「狀態」 opens the pane and the 任務 tab shows the task graph.
-async function openTaskPane($: any, columns: number, rows: number) {
-  await $.prompt.submit({ text: '狀態', wait: false, origin: { kind: 'user' } } as any)
+// A task without queued questions still exposes the panel through the band's 0.
+async function openTaskPane($: Engine, columns: number, rows: number) {
+  await openPane($)
   const ui = await $.ui.mount({ ...pane(columns, rows), surface: 'terminal' })
   await ui.press({ key: 'tab:task' })
   return ui
@@ -2997,5 +2964,745 @@ test('待辦讀圖例時背景工作線選取消失，不打斷閱讀；工作�
   await ringMove($, ui, w)
   expect(w.focused.at(-1)).toBe('name:line:waiting')
   expect(await legendShown()).toBe(true)
+  await ui.unmount()
+})
+
+test('refined：46 欄以上階段是標頭右側灰色小標，更窄移到底列最前；未開工與無階段不顯示', async ($, on) => {
+  const name = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const cards = [card('短名', { repo: 'acme-storefront' }), card(name), card('無進度', { stage: '—' }), card('沒開工', { stage: '未開工' })]
+  const w = world({ ...focusOf('短名', [name, '無進度', '沒開工']), sessions: cards })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  for (const cols of [80, 60, 59, 46, 45, 39, 36]) {
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    const header = cols >= 46
+    const stage = await ui.find({ key: `stage:${cards[0]!.key}` })
+    expect(stage?.text).toBe(header ? '實作中' : undefined)
+    if (header) expect((await ui.find({ type: 'Text', text: '實作中' }))?.props.color).toBe('gray')
+    expect(await ui.find({ key: `stage:${cards[2]!.key}` })).toBeUndefined()
+    expect(await ui.find({ key: `stage:${cards[3]!.key}` })).toBeUndefined()
+    expect((await ui.find({ key: `card:${cards[3]!.key}` }))!.text).not.toContain('未開工')
+    for (const c of cards) {
+      expect((await ui.find({ key: `card:${c.key}` }))!.text).not.toContain('階段')
+      expect((await ui.find({ key: `summary:${c.key}` }))!.text).not.toContain('實作中')
+    }
+    const corner = (await ui.find({ key: `corner:${cards[0]!.key}` }))!.text
+    if (header) expect(corner).toBe('acme-storefront')
+    else if (cols === 36) expect(corner).toBe('實作中')
+    else expect(corner).toMatch(/^實作中 · claude/)
+    expect((await ui.find({ key: `corner:${cards[2]!.key}` }))!.text).not.toContain('·')
+    await ui.unmount()
+  }
+})
+
+// The mount kit exposes the drawn tree, not terminal cells. Lay out the card's
+// text/box subset so a vertically stacked corner or wrapped hotkey is observable.
+type CardDrawn = { type: string; props?: { key?: string; hotkey?: string; label?: string; width?: number; height?: number; overflow?: string; borderStyle?: string; paddingX?: number; flexDirection?: string; marginTop?: number }; children?: (CardDrawn | string)[] }
+const drawnText = (node: CardDrawn | string): string => typeof node === 'string' ? node : node.type === 'Button'
+  ? `${node.props?.hotkey ? `${node.props.hotkey}: ` : ''}${node.props?.label ?? ''}`
+  : (node.children ?? []).map(drawnText).join('')
+const cardLines = (node: CardDrawn | string, width: number): string[] => {
+  if (typeof node === 'string' || node.type !== 'Box') {
+    const text = drawnText(node)
+    const lines = ['']
+    for (const char of text) {
+      if (char === '\n') lines.push('')
+      else {
+        if (cardWidth(lines[lines.length - 1]!) + cardWidth(char) > width) lines.push('')
+        lines[lines.length - 1] += char
+      }
+    }
+    return lines
+  }
+  const props = node.props ?? {}
+  const children = node.children ?? []
+  const border = props.borderStyle ? 1 : 0
+  const room = (props.width ?? width) - 2 * (border + (props.paddingX ?? 0))
+  let lines: string[]
+  if (props.flexDirection === 'row') {
+    const parts = children.map(child => {
+      const natural = Math.max(1, ...cardLines(child, room).map(cardWidth))
+      return cardLines(child, typeof child === 'string' ? natural : child.props?.width ?? natural)
+    })
+    lines = Array.from({ length: Math.max(1, ...parts.map(part => part.length)) }, (_, row) => parts.map(part => {
+      const size = Math.max(...part.map(cardWidth))
+      return (part[row] ?? '') + ' '.repeat(Math.max(0, size - cardWidth(part[row] ?? '')))
+    }).join(''))
+  } else lines = children.flatMap(child => cardLines(child, room))
+  return [...Array(props.marginTop ?? 0).fill(''), ...Array(border).fill(''), ...lines, ...Array(border).fill('')]
+}
+const mountedCards = async (ui: { drawn(): Promise<CardDrawn> }): Promise<CardDrawn[]> => {
+  const root = await ui.drawn()
+  const cards = root.children!.find((node): node is CardDrawn => typeof node !== 'string' && node.props?.key === 'cards')!
+  return cards.children!.filter((node): node is CardDrawn => typeof node !== 'string' && !!node.props?.key?.startsWith('card:'))
+}
+
+// The colour a terminal paints a run with: the innermost Text holding exactly that text, coloured by itself or its nearest coloured ancestor.
+type Painted = { type: string; props?: { color?: string; bold?: boolean }; children?: (Painted | string)[] }
+const plain = (node: Painted | string): string => typeof node === 'string' ? node : (node.children ?? []).map(plain).join('')
+function paintOf(root: Painted, text: string): { color?: string; bold?: boolean } | undefined {
+  let found: { color?: string; bold?: boolean } | undefined
+  const walk = (node: Painted | string, color: string | undefined, bold: boolean | undefined) => {
+    if (typeof node === 'string') return
+    const c = node.type === 'Text' ? (node.props?.color ?? color) : color
+    const b = node.type === 'Text' ? (node.props?.bold ?? bold) : bold
+    if (node.type === 'Text' && plain(node) === text) found = { color: c, bold: b }
+    for (const child of node.children ?? []) walk(child, c, b)
+  }
+  walk(root, undefined, undefined)
+  return found
+}
+
+test('refined neutral：底列摘要與 repo、問題同為 dim 灰，階段小標也是 dim 且不加粗', async ($, on) => {
+  const c = card('甲', { repo: 'frontend', summary: '現場結帳端埋' })
+  const w = world({ ...focusOf('甲', []), sessions: [c] })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect(paintOf(await ui.drawn(), '現場結帳端埋')?.color).toBe('gray')
+  const stage = await ui.find({ type: 'Text', text: '實作中' })
+  expect(stage?.props.color).toBe('gray')
+  expect(stage?.props.bold).toBeFalsy()
+  await ui.unmount()
+})
+
+for (const cols of [36, 46, 70, 80]) {
+  test(`refined：${cols} 欄 repo／階段／長摘要底列只佔一行`, async ($, on) => {
+    const c = card('甲', { repo: 'frontend', summary: '現場結帳端埋-metrics-完整摘要' })
+    const w = world({ ...focusOf('甲', []), sessions: [c] })
+    appearanceConfig.set(w, { appearance: 'refined', motion: false })
+    await start($, on, w)
+    await openPane($)
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    const [drawn] = await mountedCards(ui)
+    const lines = cardLines(drawn!.children!.at(-1)!, cols - 6).filter(line => line.trim())
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(cols === 36 ? '實作中' : cols < 46 ? '實作中 · frontend' : 'frontend')
+    if (cols >= 46) expect(lines[0]).not.toContain('實作中')
+    expect(lines[0]).toContain('現場結帳端埋')
+    expect(lines[0]).toContain('…')
+    expect(cardWidth(lines[0]!)).toBeLessThanOrEqual(cols - 6)
+    if (cols === 36) expect(lines[0]).not.toContain('frontend')
+    await ui.unmount()
+  })
+
+  for (const options of [[], ['繼續', '停止']]) {
+    test(`refined：${cols} 欄${options.length ? '有選項' : '無選項'}未選卡與選中卡等高、問題緊接標頭只佔一行、不顯示選項、編號後留一格`, async ($, on) => {
+      const cards = ['甲', '乙'].map(tag => card(tag, { repo: 'frontend', status: '回覆完畢', question: '要繼續嗎？', options }))
+      const w = world({ ...focusOf('甲', ['乙']), sessions: cards })
+      appearanceConfig.set(w, { appearance: 'refined', motion: false })
+      await start($, on, w)
+      await openPane($)
+      const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+      const [selected, other] = await mountedCards(ui)
+      const a = cardLines(selected!, cols)
+      const b = cardLines(other!, cols)
+      expect(b).toHaveLength(a.length)
+      expect(a).toHaveLength(5)
+      expect(a[2]).toBe('要繼續嗎？')
+      expect(b[2]).toBe('要繼續嗎？')
+      expect(a.join('\n')).not.toContain('繼續 ·')
+      expect(b[1]).toContain('1: ↩ 已回覆')
+      expect(a[1]!.indexOf('↩')).toBe(b[1]!.indexOf('↩'))
+      await arrowTo($, '乙')
+      const swapped = await mountedCards(ui)
+      expect(cardLines(swapped[0]!, cols)).toHaveLength(a.length)
+      expect(cardLines(swapped[1]!, cols)).toHaveLength(b.length)
+      await ui.unmount()
+    })
+  }
+}
+
+test('refined：只有焦點框的名稱加粗；摘要只有開頭的數字提亮，字中數字與狀態字都不加粗', async ($, on) => {
+  const cards = [card('甲', { repo: 'frontend', summary: '1 未核對', status: '等待授權' }), card('乙', { repo: 'frontend', summary: '面板 v2 改版', status: '回覆完畢' }), card('丙', { summary: '123456789012345678901234 項', archived: true, pending: false })]
+  const w = world({ ...focusOf('甲', ['乙']), sessions: cards })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  const all = await ui.findAll({ type: 'Text' })
+  const root = await ui.drawn()
+  expect(all.some((x: any) => x.text === '1')).toBe(true)
+  const lead = paintOf(root, '1')
+  expect(lead).toBeDefined()
+  expect(lead!.color).toBeUndefined()
+  expect(lead!.bold).toBeFalsy()
+  expect(paintOf(root, ' 未核對')?.color).toBe('gray')
+  expect(all.some((x: any) => x.text === '2')).toBe(false)
+  expect(paintOf(await ui.drawn(), '面板 v2 改版')?.color).toBe('gray')
+  expect(all.filter((x: any) => x.props.bold)).toEqual([])
+  await ui.press({ key: 'tab:all' })
+  expect((await ui.findAll({ type: 'Text' })).filter((x: any) => x.props.bold)).toEqual([])
+  expect(paintOf(await ui.drawn(), 'frontend')?.color).toBeUndefined()
+  await ui.press({ key: 'tab:hidden' })
+  expect((await ui.findAll({ type: 'Text' })).map((x: any) => x.text)).toContain('丙  ')
+  expect((await ui.findAll({ type: 'Text' })).filter((x: any) => x.props.bold)).toEqual([])
+  await ui.unmount()
+  const narrow = await $.ui.mount({ ...pane(36), surface: 'terminal' })
+  const cut = (await narrow.find({ key: `summary:${cards[2]!.key}` }))!.text
+  expect(cut).toMatch(/^\d+…$/)
+  expect(paintOf(await narrow.drawn(), cut)?.color).toBe('gray')
+  await narrow.unmount()
+  const focusBand = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  const bandTexts = await focusBand.findAll({ type: 'Text' })
+  expect(bandTexts.filter((x: any) => x.props.bold).map((x: any) => x.text)).toEqual(['甲'])
+  expect(await focusBand.find({ key: 'show-tag' })).toBeUndefined()
+  await focusBand.press({ key: 'show' })
+  expect(w.shown.at(-1)).toMatch(/^甲/)
+  await focusBand.unmount()
+})
+
+test('refined：六種狀態與未知值保留正確圖標、文字及狀態色', async ($, on) => {
+  const cases = [
+    ['執行中', '✳ 工作中', 'green'], ['等待回應', '◆ 待回答', 'yellow'],
+    ['等待授權', '◆ 待授權', 'magentaBright'], ['回覆完畢', '↩ 已回覆', 'cyanBright'],
+    ['閒置', '- 閒置', 'gray'], ['session 異常，需手動排程', '! 異常', 'redBright'],
+    ['未知狀態內容', '? 未知…', 'gray'],
+  ] as const
+  expect(new Set(cases.slice(0, 4).map(c => c[2])).size).toBe(4)
+  expect(new Set(cases.slice(0, 6).filter(c => c[0] !== '閒置').map(c => c[2])).size).toBe(5)
+  const cards = cases.map(([status], i) => card(`狀態${i}`, { status }))
+  const w = world({ ...focusOf('狀態0', cards.slice(1).map(c => c.tag)), sessions: cards })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  for (const [status, text, color] of cases) {
+    const row = await ui.find({ key: `status:${cards[cases.findIndex(c => c[0] === status)]!.key}` })
+    expect(row?.text).toContain(text)
+    expect((await ui.find({ type: 'Text', text: ` ${statusCell(status, 0).label}` }))?.props.color).toBe(color)
+  }
+  await ui.unmount()
+})
+
+test('refined：主題只換顏色，無效設定只提示一次且每次開面板重讀', async ($, on) => {
+  const w = world(pending())
+  const config: AppearanceConfig = { appearance: 'refined', theme: 'dracula', motion: false }
+  appearanceConfig.set(w, config)
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect((await ui.find({ key: `card:${keyOf('perm')}` }))?.props.borderColor).toBe('#8be9fd')
+  expect((await ui.find({ key: `card:${keyOf('focusui')}` }))?.props.borderColor).toBe('#9aa1c2')
+  const original = await cardTags(ui)
+  for (const [name, accent, border] of [
+    ['neutral', 'cyan', 'gray'], ['neutral-light', '#0f7c8c', '#868a92'],
+    ['dracula', '#8be9fd', '#9aa1c2'], ['gruvbox', '#fbf1c7', '#928374'], ['light', '#1f7a73', '#7f8f90'],
+  ]) {
+    config.theme = name
+    await openPane($)
+    expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe(accent)
+    expect((await ui.find({ key: 'card:focusui@1' }))?.props.borderColor).toBe(border)
+    expect(await cardTags(ui)).toEqual(original)
+  }
+  config.theme = '不存在'
+  await openPane($)
+  expect((await ui.find({ key: `card:${keyOf('perm')}` }))?.props.borderColor).toBe('cyan')
+  expect(await cardTags(ui)).toEqual(original)
+  await openPane($)
+  expect(w.toasts).toEqual(['config.json 的 theme 不認得：不存在，改用 neutral'])
+  config.theme = '另一個不存在'
+  await openPane($)
+  expect(w.toasts).toEqual([
+    'config.json 的 theme 不認得：不存在，改用 neutral',
+    'config.json 的 theme 不認得：另一個不存在，改用 neutral',
+  ])
+  await ui.unmount()
+})
+
+for (const name of ['light', 'dracula'] as const) {
+  test(`refined：${name} 空分頁提示用主題 dim 色`, async ($, on) => {
+    const w = world(nothing())
+    appearanceConfig.set(w, { appearance: 'refined', theme: name, motion: false })
+    await start($, on, w)
+    await openPane($)
+    const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+    await ui.press({ key: 'tab:hidden' })
+    const hint = (await ui.findAll({ type: 'Text' })).find((x: any) => x.text.trim() === EMPTY)
+    expect(hint?.props.color).toBe(THEMES[name].dim)
+    expect(hint?.props.dimColor).toBe(false)
+    await ui.unmount()
+  })
+}
+
+test('主題：每個主題的工作中、待回答、待授權、已回覆、異常各用不同顏色', () => {
+  for (const [name, t] of Object.entries(THEMES)) {
+    const roles = [t.busy, t.waiting, t.blocked, t.answered, t.error]
+    expect(roles.every(Boolean), name).toBe(true)
+    expect(new Set(roles).size, name).toBe(5)
+  }
+})
+
+for (const [name, blocked, dim, border] of [
+  ['neutral', 'magentaBright', 'gray', 'gray'],
+  ['neutral-light', '#a3267a', '#5f646d', '#868a92'],
+  ['dracula', '#ffb86c', '#9aa1c2', '#9aa1c2'],
+  ['gruvbox', '#fe8019', '#bdae93', '#928374'],
+  ['light', '#a34f00', '#586e75', '#7f8f90'],
+]) {
+  test(`refined：${name} 授權圖標呼吸但文字維持授權色，待回覆文字與線條分色`, async ($, on) => {
+    const w = world(focusOf('perm', ['focusui']))
+    appearanceConfig.set(w, { appearance: 'refined', theme: name })
+    const clock = await start($, on, w)
+    await openPane($)
+    const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+    const focusBand = await $.ui.mount({ ...band(80), surface: 'terminal' })
+    for (const [elapsed, glyphColor] of [[0, blocked], [1_200, dim]] as const) {
+      await clock.advance(elapsed)
+      expect((await ui.find({ type: 'Text', text: '◆' }))?.props.color).toBe(glyphColor)
+      expect((await ui.find({ type: 'Text', text: ' 待授權' }))?.props.color).toBe(blocked)
+      expect((await focusBand.find({ type: 'Text', text: '◆' }))?.props.color).toBe(glyphColor)
+      expect((await focusBand.find({ type: 'Text', text: ' 待授權' }))?.props.color).toBe(blocked)
+    }
+    expect((await focusBand.find({ type: 'Text', text: '── 待回覆 1/2 ' }))?.props.color).toBe(dim)
+    expect((await focusBand.find({ type: 'Text', text: '─'.repeat(66) }))?.props.color).toBe(border)
+    if (name === 'neutral') {
+      expect((await texts(focusBand)).join('')).toContain(`── 待回覆 1/2 ${'─'.repeat(66)}`)
+    }
+    await focusBand.unmount()
+    await ui.unmount()
+  })
+}
+
+test('refined：只有工作中可見時不開動畫計時器', async ($, on) => {
+  const cards = [card('a', { status: '執行中', pending: false }), card('b', { status: '執行中', pending: false })]
+  const w = world({ ...focusOf('a', []), sessions: cards })
+  appearanceConfig.set(w, { appearance: 'refined' })
+  let invalidations = 0
+  on('ui.invalidate', async (_$, e, next) => { invalidations += 1; return next(e) })
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  await ui.press({ key: 'tab:all' })
+  const before = invalidations
+  await clock.advance(1_800)
+  expect(invalidations).toBe(before)
+  for (const c of cards) expect((await ui.find({ key: `card:${c.key}` }))?.text).toContain('✳ 工作中')
+  await ui.unmount()
+})
+
+test('refined：所有可見待授權同拍呼吸，文字不變暗，關閉 motion 停止', async ($, on) => {
+  const w = world({ ...focusOf('perm', ['另一授權', 'focusui']), sessions: [...SESSIONS, card('另一授權', { status: '等待授權' })] })
+  const config: AppearanceConfig = { appearance: 'refined' }
+  appearanceConfig.set(w, config)
+  let invalidations = 0
+  on('ui.invalidate', async (_$, e, next) => { invalidations += 1; return next(e) })
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  const focusBand = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  const before = invalidations
+  await clock.advance(1_050)
+  expect(invalidations).toBe(before)
+  await clock.advance(150)
+  expect(invalidations).toBe(before + 1)
+  for (const tag of ['perm', '另一授權']) expect((await ui.find({ key: `status:${keyOf(tag)}` }))?.text).toContain('◆ 待授權')
+  expect((await ui.findAll({ type: 'Text', text: '◆' })).map(t => t.props.color)).toEqual(['gray', 'gray', 'yellow'])
+  expect((await focusBand.find({ type: 'Text', text: '◆' }))?.props.color).toBe('gray')
+  expect((await focusBand.find({ type: 'Text', text: ' 待授權' }))?.props.color).toBe('magentaBright')
+  expect((await focusBand.find({ type: 'Text', text: '│ ' }))?.props.color).toBe('magentaBright')
+  expect((await ui.find({ type: 'Text', text: ' 待授權' }))?.props.color).toBe('magentaBright')
+  await clock.advance(600)
+  expect(invalidations).toBe(before + 2)
+  expect((await focusBand.find({ type: 'Text', text: '◆' }))?.props.color).toBe('magentaBright')
+  config.motion = false
+  await openPane($)
+  const stopped = invalidations
+  await clock.advance(900)
+  expect(invalidations).toBe(stopped)
+  expect((await ui.find({ key: 'status:perm@1' }))?.text).toContain('◆ 待授權')
+  expect((await focusBand.find({ type: 'Text', text: '◆' }))?.props.color).toBe('magentaBright')
+  await focusBand.unmount()
+  await ui.unmount()
+})
+
+test('狀態圖標：所有待授權只改圖標亮度，待回答只有主要那題換實心空心', () => {
+  for (let tick = 0; tick < 12; tick += 1) {
+    for (const primary of [false, true]) {
+      for (const animated of [false, true]) {
+        expect(statusCell('執行中', tick, { primary, animated }).glyph).toBe('✳')
+        expect(statusCell('session 異常，需手動排程', tick, { primary, animated }).glyph).toBe('!')
+        const authorization = statusCell('等待授權', tick, { primary, animated })
+        expect(authorization.glyph).toBe('◆')
+        expect(authorization.glyphColor).toBe(animated && tick >= 8 ? 'dim' : 'blocked')
+        expect(authorization.color).toBe('blocked')
+        const question = statusCell('等待回應', tick, { primary, animated })
+        expect(question.glyph).toBe(primary && animated && tick >= 6 ? '◇' : '◆')
+        expect(question.glyphColor).toBe('waiting')
+      }
+    }
+  }
+})
+
+test('refined：主要待回答和非主要待授權共用時鐘，只在可見影格改變時更新', async ($, on) => {
+  const w = world(focusOf('focusui', ['perm']))
+  appearanceConfig.set(w, { appearance: 'refined' })
+  let invalidations = 0
+  on('ui.invalidate', async (_$, e, next) => { invalidations += 1; return next(e) })
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
+  const before = invalidations
+  await clock.advance(900)
+  expect(invalidations).toBe(before + 1)
+  expect((await ui.find({ key: 'status:focusui@1' }))?.text).toContain('◇ 待回答')
+  await clock.advance(300)
+  expect(invalidations).toBe(before + 2)
+  expect((await ui.find({ type: 'Text', text: '◆' }))?.props.color).toBe('gray')
+  await clock.advance(600)
+  expect(invalidations).toBe(before + 3)
+  expect((await ui.find({ key: 'status:focusui@1' }))?.text).toContain('◆ 待回答')
+  await ui.unmount()
+})
+
+test('refined：主要題目不可見時，可見待授權仍呼吸；classic 不動', async ($, on) => {
+  const cards = [card('工作中', { status: '執行中', pending: false }), card('perm', { status: '等待授權', pending: false })]
+  const w = world({ ...focusOf('工作中', []), sessions: cards })
+  const config: AppearanceConfig = { appearance: 'refined' }
+  appearanceConfig.set(w, config)
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(36), surface: 'terminal' })
+  await ui.press({ key: 'tab:all' })
+  await clock.advance(1_200)
+  expect((await ui.find({ type: 'Text', text: '◆' }))?.props.color).toBe('gray')
+  expect((await ui.find({ type: 'Text', text: ' 待授權' }))?.props.color).toBe('magentaBright')
+  config.appearance = 'classic'
+  config.theme = 'dracula'
+  await openPane($)
+  await ui.press({ key: 'tab:all' })
+  await clock.advance(1_800)
+  expect((await ui.find({ type: 'Text', text: ' 等待授權 ' }))?.props.backgroundColor).toBe('#3e2a2a')
+  expect((await ui.find({ key: 'card:工作中@1' }))?.props.borderColor).toBe('cyanBright')
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('#7a7a7a')
+  expect((await ui.find({ type: 'Text', text: ' 等待授權 ' }))?.props.color).toBe('#c8c8c8')
+  expect(await ui.find({ type: 'Text', text: '◆' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('refined：焦點框待回覆分隔線、授權色左線、不重複階段，單題沒有延後', async ($, on) => {
+  const w = world(focusOf('perm', ['focusui']))
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...band(46), surface: 'terminal' })
+  expect((await texts(ui)).some((t: string) => t.includes('待回覆 1/2'))).toBe(true)
+  expect((await ui.find({ type: 'Text', text: '│ ' }))?.props.color).toBe('magentaBright')
+  expect((await texts(ui)).some((t: string) => t.includes('實作中'))).toBe(false)
+  expect((await labels(ui)).some((t: string) => t.includes('1: focusui'))).toBe(true)
+  w.focus = focusOf('perm', [])
+  await clock.advance(5_000)
+  expect(await ui.find({ key: 'later' })).toBeUndefined()
+  expect(await ui.find({ key: 'pane' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('refined：計數改用工作中與已回覆，選中問題不加粗', async ($, on) => {
+  const w = world(pending())
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  const h = await $.ui.mount({ ...hint, surface: 'terminal' })
+  expect(w.hints.at(-1)).toBe('工作中 1 · 已回覆 1')
+  await h.unmount()
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: 'Bash rm -rf build' }))?.props.bold).toBeFalsy()
+  await ui.unmount()
+})
+
+test('refined：編號與焦點框一致，選排隊卡後目前題不編號', async ($, on) => {
+  const w = world(pending())
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect(await ui.find({ key: 'num:perm@1' })).toBeUndefined()
+  expect((await ui.find({ key: 'num:focusui@1' }))?.props.hotkey).toBe('1')
+  await ui.press({ key: 'num:focusui@1' })
+  expect(w.calls.some(c => c[0] === 'focus-pick' && c[1] === keyOf('focusui'))).toBe(true)
+  expect(await ui.find({ key: 'num:focusui@1' })).toBeUndefined()
+  expect((await ui.find({ key: 'num:perm@1' }))?.props.hotkey).toBe('1')
+  await ui.unmount()
+})
+
+test('refined：上下選卡不切換問題，Enter 才顯示選中的題目', async ($, on) => {
+  const w = world(pending())
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  const arrow = arrows($, ui, w)
+  await arrow(1)
+  expect(await chosenTag(ui)).toBe('focusui')
+  expect(w.calls.filter(c => c[0] === 'focus-pick')).toEqual([])
+  await ui.press({ key: 'name:focusui@1' })
+  expect(w.shown.at(-1)).toBe('focusui')
+  await ui.unmount()
+})
+
+test('refined：四個分頁維持上游篩選與選中第一張卡', async ($, on) => {
+  const w = world(pending())
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  for (const [key, tags] of [
+    ['tab:all', ['focusui', 'logging', 'tune', 'PROJ-6668', 'upgrade#2', 'perm']],
+    ['tab:hidden', ['PROJ-6650']], ['tab:idle', ['chart']],
+    ['tab:pending', ['perm', 'focusui', 'logging', 'PROJ-6668', 'upgrade#2']],
+  ] as const) {
+    await ui.press({ key })
+    expect(await drawnTags(ui)).toEqual([...tags])
+    expect(await chosenTag(ui)).toBe(tags[0])
+  }
+  await ui.unmount()
+})
+
+test('refined：捲動移動卡片窗口，畫面外編號仍可選到整張卡', async ($, on) => {
+  const many = queued(10)
+  const w = world({ ...focusOf('perm', many.map(c => c.tag)), sessions: [...SESSIONS, ...many] })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80, 26), surface: 'terminal' })
+  expect(await drawnTags(ui)).toEqual(['perm', 'q0', 'q1', 'q2'])
+  await $.ui.scroll({ component: 'Pane', requestId: PANE, offset: 0, by: 1, bodyRows: 26, contentRows: 26, origin: { kind: 'person' } })
+  expect(await drawnTags(ui)).toEqual(['q0', 'q1', 'q2', 'q3'])
+  await ui.press({ key: 'num:q8@1' })
+  expect(await chosenTag(ui)).toBe('q8')
+  expect(await drawnTags(ui)).toContain('q8')
+  await ui.unmount()
+})
+
+test('refined：主要待回答每 900ms 閃爍，其餘問題維持實心圖標', async ($, on) => {
+  const w = world(focusOf('focusui', ['logging']))
+  appearanceConfig.set(w, { appearance: 'refined' })
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect((await ui.find({ key: 'status:focusui@1' }))?.text).toContain('◆ 待回答')
+  expect((await ui.find({ key: 'status:logging@1' }))?.text).toContain('◆ 待回答')
+  await clock.advance(900)
+  expect((await ui.find({ key: 'status:focusui@1' }))?.text).toContain('◇ 待回答')
+  await clock.advance(900)
+  expect((await ui.find({ key: 'status:focusui@1' }))?.text).toContain('◆ 待回答')
+  await ui.unmount()
+})
+
+test('設定檔：不是中控台的分頁不讀 config.json，設定錯了也不跳提示；成為中控台後才提示一次', async ($, on) => {
+  const w = world({ active: false })
+  appearanceConfig.set(w, { theme: '不存在' })
+  const clock = await start($, on, w)
+  await clock.advance(30_000)
+  expect(w.toasts).toEqual([])
+  w.focus = pending()
+  await clock.advance(15_000)
+  expect(w.toasts).toEqual(['config.json 的 theme 不認得：不存在，改用 neutral'])
+})
+
+test('設定檔：config.json 不是有效的 JSON 時跳一次提示並用預設外觀，重開面板不再重複', async ($, on) => {
+  const w = world(pending())
+  appearanceConfig.set(w, '{ "theme": "dracula", ')
+  await start($, on, w)
+  await openPane($)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect(w.toasts).toEqual(['config.json 不是有效的 JSON，外觀改用預設'])
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('cyan')
+  await ui.unmount()
+})
+
+test('refined：未設定欄位使用預設外觀，無效 appearance 與 motion 各提示一次', async ($, on) => {
+  const w = world(pending())
+  const config: AppearanceConfig = {}
+  appearanceConfig.set(w, config)
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect((await ui.find({ key: 'card:perm@1' }))?.text).toContain('◆ 待授權')
+  expect(w.toasts).toEqual([])
+  config.appearance = '錯誤外觀'
+  config.motion = '否'
+  await openPane($)
+  await openPane($)
+  expect(w.toasts).toEqual([
+    'config.json 的 appearance 不認得：錯誤外觀，改用 refined',
+    'config.json 的 motion 不認得：否，改用 true',
+  ])
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('cyan')
+  await ui.unmount()
+})
+
+test('refined：超過五筆排隊仍顯示完整隱藏數', async ($, on) => {
+  const many = queued(10)
+  const w = world({ ...focusOf('perm', many.map(c => c.tag)), sessions: [...SESSIONS, ...many] })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  for (const cols of [80, 46]) {
+    const ui = await $.ui.mount({ ...band(cols), surface: 'terminal' })
+    expect((await texts(ui)).some((t: string) => t.includes(`＋${cols === 80 ? 5 : 9} · `))).toBe(true)
+    expect((await labels(ui)).filter((t: string) => /^[1-5]:/.test(t))).toHaveLength(5)
+    await ui.unmount()
+  }
+})
+
+test('refined：窄版一般與封存卡完整標頭文字包含預算內名稱且不超寬', async ($, on) => {
+  const cards = [card('abcdefghijklmnopqrst'), card('abcdefghijklmnopq'), card('ABCDEFGHIJ', { archived: true, pending: false }), card('ABCDEFG', { archived: true, pending: false })]
+  const w = world({ ...focusOf(cards[0]!.tag, [cards[1]!.tag]), sessions: cards })
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  await openPane($)
+  for (const cols of [46, 36]) {
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    for (const tab of ['tab:pending', 'tab:hidden']) {
+      await ui.press({ key: tab })
+      const target = cards[(tab === 'tab:hidden' ? 2 : 0) + (cols === 36 ? 1 : 0)]!
+      await arrowTo($, target.tag)
+      const root = await ui.drawn()
+      type Drawn = { type: string; key?: string; props?: { key?: string; width?: number; hotkey?: string; label?: string }; children?: (Drawn | string)[] }
+      const findCard = (node: Drawn | string): Drawn | undefined => {
+        if (typeof node === 'string') return undefined
+        if ((node.key ?? node.props?.key) === `card:${target.key}`) return node
+        for (const child of node.children ?? []) {
+          const found = findCard(child)
+          if (found) return found
+        }
+      }
+      const drawn = findCard(root)
+      expect(drawn).toBeDefined()
+      const row = drawn!.children![0]!
+      const rowText = (node: Drawn | string): string => {
+        if (typeof node === 'string') return node
+        const text = node.type === 'Button' ? `${node.props?.hotkey ?? ''}${node.props?.label ?? ''}` : (node.children ?? []).map(rowText).join('')
+        const cells = [...text].reduce((n, c) => n + (/[\u3000-\u9fff\uff00-\uffef]/u.test(c) ? 2 : 1), 0)
+        return text + ' '.repeat(Math.max(0, (node.props?.width ?? cells) - cells))
+      }
+      const rendered = rowText(row)
+      const name = target.tag
+      expect(rendered.includes(name)).toBe(true)
+      const cells = [...rendered].reduce((n, c) => n + (/[\u3000-\u9fff\uff00-\uffef]/u.test(c) ? 2 : 1), 0)
+      expect(cells).toBeLessThanOrEqual(cols - 6)
+    }
+    await ui.unmount()
+  }
+})
+
+const longBandQuestion = `第一行\n\n${'問'.repeat(500)}\n最後一行`
+const longBandQueue = Array.from({ length: 5 }, (_, i) => ({ tag: `排隊名稱${i}abcdefghijk`, isNew: true }))
+
+test('寬度：✨ 算 2 欄，排隊名稱後的 ✨ 照 2 欄預留', () => {
+  expect(columns('✨')).toBe(2)
+  expect(columns('a ✨')).toBe(4)
+  const rows = focusBandRows({ cols: 80, maxRows: 20, question: '問題', queue: [{ tag: 'abc', isNew: true }], hiddenCount: 0 })
+  expect(rows.queueLabels).toEqual(['abc ✨'])
+  expect(rows.keyLines.flat().find(item => item.index === 2)?.width).toBe(columns('abc') + 3 + 7)
+})
+
+test('refined：80 與 46 欄先保留換行操作列，長多行問題只取得剩餘行數', () => {
+  for (const cols of [80, 46]) {
+    const rows = focusBandRows({ cols, maxRows: 10, question: longBandQuestion, queue: longBandQueue, hiddenCount: 2 })
+    expect(rows.actions).toBe(1)
+    expect(rows.keys).toBe(cols === 80 ? 3 : 2)
+    expect(rows.question).toBe(cols === 80 ? 3 : 4)
+    expect(rows.margin + rows.separator + rows.header + rows.actions + rows.keys + rows.question).toBeLessThanOrEqual(10)
+    expect(rows.questionText.startsWith('第一行\n\n')).toBe(true)
+    expect(rows.questionText.endsWith('…')).toBe(true)
+    expect(rows.questionText.includes('最後一行')).toBe(false)
+    const short = focusBandRows({ cols, maxRows: 10, question: '第一行\n\n最後一行', queue: longBandQueue, hiddenCount: 2 })
+    expect(short.question).toBe(3)
+    expect(short.questionText).toBe('第一行\n\n最後一行')
+    const wrapped = focusBandRows({ cols, maxRows: 10, question: '問'.repeat(40), queue: longBandQueue, hiddenCount: 2 })
+    expect(wrapped.question).toBe(2)
+    expect(wrapped.questionText).toBe('問'.repeat(40))
+  }
+})
+
+test('refined：長多行問題與五個長排隊名稱仍畫出操作與 0 面板', async ($, on) => {
+  const many = [...longBandQueue.map(q => card(q.tag)), card('隱藏一'), card('隱藏二')]
+  const w = world({ ...focusOf('perm', many.map(c => c.tag)), sessions: [card('perm', { question: longBandQuestion }), ...many] })
+  w.focus.queue = many.map(c => ({ key: c.key, isNew: true }))
+  appearanceConfig.set(w, { appearance: 'refined', motion: false })
+  await start($, on, w)
+  for (const cols of [80, 46]) {
+    const ui = await $.ui.mount({ ...band(cols, 10), surface: 'terminal' })
+    const drawn = await ui.drawn()
+    const buttons: string[] = []
+    type Drawn = { type: string; props: { hotkey?: string; label?: string }; children?: (Drawn | string)[] }
+    const visit = (node: Drawn | string) => {
+      if (typeof node === 'string') return
+      if (node.type === 'Button') buttons.push(`${node.props.hotkey ?? ''}: ${node.props.label}`)
+      for (const child of node.children ?? []) visit(child)
+    }
+    visit(drawn)
+    expect(buttons).toContain('9: 顯示問題')
+    expect(buttons).toContain('8: 延後處理')
+    expect(buttons).toContain('0: 面板')
+    expect(buttons).toContain(`1: ${longBandQueue[0]!.tag} ✨`)
+    expect((await texts(ui)).includes(`＋${cols === 80 ? 2 : 6} · `)).toBe(true)
+    expect((await texts(ui)).find((text: string) => text.startsWith('第一行'))?.endsWith('…')).toBe(true)
+    await ui.unmount()
+  }
+})
+
+const contrast = (a: string, b: string): number => {
+  const luminance = (hex: string) => {
+    const channels = [1, 3, 5].map(i => {
+      const value = parseInt(hex.slice(i, i + 2), 16) / 255
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+    })
+    return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
+  }
+  const x = luminance(a), y = luminance(b)
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+
+test('主題：命名配色有底色，中性不覆蓋，淺色次要文字與 Dracula 框線可辨識', () => {
+  expect(Object.hasOwn(THEMES.neutral, 'bg')).toBe(false)
+  for (const name of ['dracula', 'gruvbox', 'light', 'neutral-light'] as const) {
+    expect(THEMES[name].bg).toMatch(/^#[0-9a-f]{6}$/)
+  }
+  for (const name of ['light', 'neutral-light'] as const) {
+    const theme = THEMES[name]
+    expect(contrast(theme.dim!, theme.bg!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(theme.fg!, theme.bg!)).toBeGreaterThanOrEqual(4.5)
+  }
+  expect(contrast(THEMES.dracula.border!, THEMES.dracula.bg!)).toBeGreaterThanOrEqual(3)
+})
+
+test('主題：neutral-light、gruvbox、light 的邊框對底色至少 3:1', () => {
+  for (const name of ['neutral-light', 'gruvbox', 'light'] as const) {
+    const theme = THEMES[name]
+    expect(contrast(theme.border!, theme.bg!), name).toBeGreaterThanOrEqual(3)
+  }
+})
+
+test('主題：每個主題的選取框強調色不等於任何狀態色，gruvbox 的強調色也不等於次要文字色', () => {
+  for (const [name, t] of Object.entries(THEMES)) {
+    for (const role of ['busy', 'waiting', 'blocked', 'answered', 'error'] as const) expect(t.accent, `${name} ${role}`).not.toBe(t[role])
+  }
+  expect(THEMES.gruvbox.accent).not.toBe(THEMES.gruvbox.muted)
+})
+
+test('面板：命名主題最外層帶底色，中性與 classic 不增加底色', async ($, on) => {
+  const w = world(pending())
+  const config: AppearanceConfig = { theme: 'dracula', motion: false }
+  appearanceConfig.set(w, config)
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  type Drawn = { type: string; props: { backgroundColor?: string }; children?: (Drawn | string)[] }
+  const outer = (node: Drawn): Drawn => node.type === 'Box' ? node : outer(node.children!.find(child => typeof child !== 'string') as Drawn)
+  for (const name of ['dracula', 'gruvbox', 'light', 'neutral-light', 'neutral'] as const) {
+    config.theme = name
+    await openPane($)
+    const box = outer(await ui.drawn())
+    expect(box.props.backgroundColor).toBe('bg' in THEMES[name] ? THEMES[name].bg : undefined)
+    expect(Object.hasOwn(box.props, 'backgroundColor')).toBe(name !== 'neutral')
+  }
+  config.appearance = 'classic'
+  config.theme = 'dracula'
+  await openPane($)
+  expect(Object.hasOwn(outer(await ui.drawn()).props, 'backgroundColor')).toBe(false)
   await ui.unmount()
 })

@@ -25,11 +25,11 @@ description: 在單一 Claude Code session 透過 orca CLI 或 herdr 當中控�
 
 orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（例如 `timeout`、`terminal_handle_stale`、`linear_issue_required`）。branch 顯示前剝掉 `refs/heads/`。
 
-## 腳本一覽（除 `answer`、`send`、`close`、`handoff`、`ask`、`ask-tab` 外不動 Orca 與 git；封存、專注模式與問問題的子指令見各自段落）
+## 腳本一覽（除 `answer`、`send`、`close`、`prune`、`handoff`、`ask`、`ask-tab` 外不動 Orca 與 git；封存、專注模式與問問題的子指令見各自段落）
 
 | 指令 | 用途 |
 | --- | --- |
-| `console.mjs board --repo R [--aligning "[<repo>/]<票號>=<票名>"]…` | 看板：依 repo 分成多張 markdown 表格，每張上方一行 `**<repo 名稱>**`（只有一個 repo 也照樣有），表頭 `狀態｜票號｜摘要｜階段｜最後動態`，一個 session 一列（多 session 的 worktree 標 `<票號>#n`）；💤 閒置與封存的 session 移出表格，整張看板最下面空一行列跨 repo 合計 `封存 N 個、閒置 M 個`（只有數量、同一 worktree 的多個 session 各算一個；為 0 的項目不寫，全 0 不印），某 repo 全部閒置／封存時只有 `**<repo 名稱>**` 與一行 `全部閒置／封存`；只列有 claude session 的 worktree；待回覆清單不是空的時，空一行後附上；memory.md 有看不懂的條目時，最後空一行接「memory.md 有 N 條看不懂」。順便把自己登記成中控台 |
+| `console.mjs board --repo R [--aligning "[<repo>/]<票號>=<票名>"]…` | 看板：依 repo 分成多張 markdown 表格，每張上方一行 `**<repo 名稱>**`（只有一個 repo 也照樣有），表頭 `狀態｜票號｜摘要｜階段｜最後動態`，一個 session 一列（多 session 的 worktree 標 `<票號>#n`）；💤 閒置與封存的 session 移出表格，整張看板最下面空一行列跨 repo 合計 `封存 N 個、閒置 M 個`（只有數量、同一 worktree 的多個 session 各算一個；為 0 的項目不寫，全 0 不印），某 repo 全部閒置／封存時只有 `**<repo 名稱>**` 與一行 `全部閒置／封存`；只列有 claude session 的 worktree；待回覆清單不是空的時，空一行後附上。順便把自己登記成中控台 |
 | `console.mjs after-send --repo R <票號>[#n]… [--aligning …]` | 送出後接著跑，可一次帶多個 tag；印出什麼見〈指揮〉第 6 步。有 mods 時改印一行 `等 <代號> 回應中…　還有 N 題排隊`（見〈專注模式〉） |
 | `console.mjs detail --repo R <票號或數字>[#n]` | `摘要：<完整票名>`、repo、branch、worktree 路徑；單一 session 列 terminal 與狀態，多 session 時逐一列出 `#n <狀態>｜<handle>｜最後指令：…`，帶 `#n` 只看該 session；其下每個待你處理的 session 各空一行接一段回報，與 watcher 回報同一格式（標題＋完整引用框或選單表格），🔄 執行中、💤 閒置不出 |
 | `console.mjs resolve --repo R <票號或數字>[#n]` | `{match:"none"\|"one"\|"many", rows:[{repo,main,ticket,branch,path,handle,session,tag,status,prompt}]}`，一筆＝一個 session；沒有 session 的 worktree 也找得到（handle 為 null）|
@@ -40,7 +40,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 
 狀態只有五種（herdr 模式多一種 ⚠️ session 異常，需手動排程，見 `references/herdr.md`）：🔄 執行中（子 session 正在做事）、🔐 等待授權（等你允許它執行工具）、💬 等待回應（問了問題或開了選單在等你答）、⏸ 回覆完畢（這一輪回完，等你下一步指令）、💤 閒置（沒有在跑）；「待你處理」包含等待授權、等待回應、回覆完畢三種。
 
-階段只有四種：未開工、規劃中、實作中、已 push。
+階段只有四種：未開工、規劃中、實作中、已推送。
 
 要知道是哪個 💤 閒置 session，看專注面板的「閒置」分頁，或用代號跑 `detail`（`resolve`、指揮照樣找得到閒置 session）。watcher 回報後的看板與 `after-send` 貼的看板同一規則。為了讓整列壓在 100 欄內（中文與 emoji 算 2 格），狀態、票號、階段三欄保持原字，剩下的寬度分給摘要與最後動態，放不下就截短並以「…」結尾；完整票名看「詳情」。
 
@@ -61,7 +61,7 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 - 每個任務範圍只掛一支，其他任務可同時監看；未綁任務共用 global 範圍。腳本以 scope lock 核對程序身分，印 `[watch] already-running` 時照〈硬需求與啟動〉第 6 步處理；`--takeover` 只接手本範圍。
 - 被 watcher 叫醒時，讀它的輸出：
   - 回報：每則以 `### <emoji> <票號[#n]> <等你回應／等你選擇／等你授權／回覆完畢>` 開頭，空一行後是子 session 原文（引用框內、不截斷）或選單表格；同一輪有幾個 session 變動就有幾則。接著是先前回報過、還停在 💬／🔐 的 session，各自完整重貼一次，標題結尾加「（先前已回報，尚未回覆）」，免得使用者往上捲找。全部之後是 `---` 與一張完整看板；待回覆清單不是空的時，最後再附上。除了最後一行 `baseline:`，其餘**整段原樣貼出**，不改寫、不摘要、不合併、不摺疊。然後立刻帶 `baseline:` 後面的內容重掛。
-  - 待回覆清單：標題 `### 📋 待回覆`（不含題數），下接表格 `狀態｜代號｜問題｜選項｜建議｜你通常會回`，收 💬、🔐，以及階段還沒到已 push 的 ⏸ 回覆完畢（子 session 回完一輪、在等你下一步指令；問題欄放最後一句）；已 push 的 ⏸ 不收。代號就是看板的 tag，選單多題時每題一列並加圈號（`6923①`）；選項一律以 a、b、c 標示（數字留給專注橫條切題）：文字題的選項欄由腳本截取（只看最後一個「第 N 題」之後；子 session 問「選哪個／哪一種」、建議點名清單裡的代號、或選項標「（建議）」才算選項，是非題與理由清單一律「—」；大小寫字母與數字都認，照子 session 原寫法送出）成 `a 專注模式當預設／b 預設維持現在的全…`（行首粗體段，否則到第一個「，：。—（」為止，每項最多 8 個中文字；`**A（建議）：…**` 這種寫法也認），選單題是「字母 標籤」；回報的選單表格同樣用 a、b、c，文字題回報在引用框後附一份 `- a. …` 對照。建議只轉述子 session 自己給的（選單標 Recommended、文字寫「建議是：」「我建議」「推薦」或選項行標「（建議）」「（我的建議）」「（Recommended）」、⏸ 最後一段的「下一步建議…」），沒有就是「—」，**中控台不自己補建議**。「你通常會回」是腳本照搬使用者過去回覆的另一個來源（見 `references/memory.md`），表格下方可能空一行接「要記住這個習慣嗎？」四行，一併原樣貼。
+  - 待回覆清單：標題 `### 📋 待回覆`（不含題數），下接表格 `狀態｜代號｜問題｜選項｜建議`，收 💬、🔐，以及 ⏸ 回覆完畢（子 session 回完一輪、在等你下一步指令；問題欄放最後一句；已推送 的也收）。代號就是看板的 tag，選單多題時每題一列並加圈號（`6923①`）；選項一律以 a、b、c 標示（數字留給專注橫條切題）：文字題的選項欄由腳本截取（只看最後一個「第 N 題」之後；子 session 問「選哪個／哪一種」、建議點名清單裡的代號、或選項標「（建議）」才算選項，是非題與理由清單一律「—」；大小寫字母與數字都認，照子 session 原寫法送出）成 `a 專注模式當預設／b 預設維持現在的全…`（行首粗體段，否則到第一個「，：。—（」為止，每項最多 8 個中文字；`**A（建議）：…**` 這種寫法也認），選單題是「字母 標籤」；回報的選單表格同樣用 a、b、c，文字題回報在引用框後附一份 `- a. …` 對照。建議只轉述子 session 自己給的（選單標 Recommended、文字寫「建議是：」「我建議」「推薦」或選項行標「（建議）」「（我的建議）」「（Recommended）」、⏸ 最後一段的「下一步建議…」），沒有就是「—」，**中控台不自己補建議**。
   - `[watch] orca-unreachable`：跑一次 `orca status --json` 回報使用者，**不重掛**，等使用者下次開口時先檢查 orca 再重掛。
   - `[watch] timeout`：直接帶 baseline 重掛，不必告訴使用者。
   - `[<暱稱>] 未移除：…`：使用者關掉暫存 worktree 最後一個分頁，但它有未 commit 改動或有 commit 所以沒自動移除（見 `references/ask.md`），只原樣貼這一行，不當待處理、不貼看板，帶 baseline 重掛。
@@ -98,6 +98,7 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 | 丟票、選了待開工的票、同意開 session（〈開票（對齊）〉、〈沒有票〉、〈開工〉） | `kickoff.md` |
 | 需求訪談的子 session 回報「定稿完成」（交棒） | `handoff.md` |
 | 「關掉 <票號>」（〈關閉〉） | `close.md` |
+| 「清理 branch」「prune」（列出並清掉已合併的本地 branch 與 worktree） | `prune.md` |
 | 「報表」「最近卡在哪」等要看紀錄、打「已蒸餾」（〈過程紀錄〉） | `process-log.md` |
 | `todo` 印 `skip:no-config`（待開工提醒的設定與篩選規則） | `todo-config.md` |
 | 使用者問為什麼是這個狀態或階段，或寫詳情建議需要判斷階段時 | `status-stage.md` |
@@ -105,7 +106,6 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 | 中控台在 herdr 分頁裡（`HERDR_ENV=1`）：啟動前；使用者說「<票號> 狀態錯了，其實是 X」；「把 <票號> 搬到 <工作區>」；要看 herdr 試跑評估 | `herdr.md` |
 | 「問 <repo>：<問題>」、「<代號> 問：<問題>」，或開頭那個字像 repo 名稱（3 個字元以上）且不是中控台指令（〈問問題〉） | `ask.md` |
 | 對話出現 `/focus-show` 的輸出，或 `after-send` 印出 `等 <代號> 回應中…`（〈專注模式〉） | `focus.md` |
-| 使用者回「記住 <字母>」「不記 <字母>」、問「你通常會回」怎麼來的、要重播回覆習慣 | `memory.md` |
 
 ## 指揮（把話送進某張票）
 
@@ -153,7 +153,7 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 
 ## 界線
 
-- 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已 push」。過程紀錄的 commit 由 watcher 在 `~/.worktree-console` 自己做，中控台不碰。
+- 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已推送」。過程紀錄的 commit 由 watcher 在 `~/.worktree-console` 自己做，中控台不碰。
 - Linear 只讀。herdr 模式的 Linear API key 只放在 macOS 鑰匙圈，由使用者自己在終端機設定；key 不進對話、指令參數或任何輸出。
 - 同一任務範圍只留一個監看中的中控台；其他任務的中控台與 watcher 保持獨立。
 - 不走 Orca orchestration 的一次性任務模式（Run／Dispatch／worker_done）。

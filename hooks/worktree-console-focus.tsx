@@ -3,6 +3,8 @@ import { BOARD_THEME, RAIL_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
+import { loadAppearance, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
+import { statusCell, columns, truncateColumns } from './status-view.ts'
 
 type Session = {
   key: string
@@ -66,7 +68,6 @@ type Focus = {
   announceKey?: string | null
   waiting?: { tag: string | null; seconds: number } | null
   queue?: { key: string; isNew: boolean }[]
-  unreadable?: string | null
   sessions?: Session[]
   taskBoard?: TaskBoard
   commander?: Commander
@@ -88,6 +89,15 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 const FOOTER = 'qwer 分頁　↑↓ 選取'
 const CHROME = 2
 const FOOT = 2
+const CARD_ROWS = 5
+const SUMMARY_MAX = 20
+const CORNER_GAP = 2
+const REPO_MIN = 4
+const STATUS_BG: Record<string, string> = { 等待回應: '#3b3624', 等待授權: '#3e2a2a', 回覆完畢: '#26323f', 執行中: '#263a2d', 閒置: '#303030' }
+const STAGE_BG: Record<string, string> = { 未開工: '#303030', 規劃中: '#352c40', 實作中: '#24363a', 已推送: '#28382c' }
+const TAG_FG = '#c8c8c8'
+const CORNER_FG = '#6a6a6a'
+const EMPTY_BORDER = '#4a4a4a'
 
 const TABS: { id: Tab; key: string; label: string; pick: (s: Session) => boolean }[] = [
   { id: 'pending', key: 'q', label: '待回覆', pick: s => s.pending },
@@ -163,6 +173,60 @@ const lineCount = (text: string, w: number) => wrapCells(text, w).length
 
 export const inViewport = (row: number, height: number, offset = 0) => row >= offset && row < offset + height
 
+export function focusBandRows({ cols, maxRows, question, queue, hiddenCount, hasCurrent = true }: {
+  cols: number
+  maxRows: number
+  question: string
+  queue: { tag: string; isNew: boolean }[]
+  hiddenCount: number
+  hasCurrent?: boolean
+}) {
+  const inner = Math.max(1, cols - 6)
+  const nameLimit = Math.max(1, cols < 60 ? cols - 26 : 20)
+  const visible = queue.slice(0, cols < 60 ? 1 : 5)
+  const hidden = hiddenCount + queue.length - visible.length
+  const queueLabels = visible.map(q => `${truncateColumns(q.tag, nameLimit)}${q.isNew ? ' ✨' : ''}`)
+  // Reserve four cells for the hotkey decoration, independent of its terminal style.
+  const keyWidths = [2, ...(visible.length ? [5] : []), ...queueLabels.map(label => columns(label) + 7), ...(hidden ? [columns(`＋${hidden} · `)] : []), 8]
+  const keyLines: { index: number; width: number }[][] = [[]]
+  let used = 0
+  for (const [index, size] of keyWidths.entries()) {
+    if (used > 0 && used + size > cols - 2) {
+      keyLines.push([])
+      used = 0
+    }
+    keyLines[keyLines.length - 1]!.push({ index, width: size })
+    used += size
+  }
+  const keys = keyLines.length
+  const actions = hasCurrent ? Math.ceil((2 + 12 + (queue.length || hiddenCount ? 15 : 0)) / Math.max(1, cols - 2)) : 0
+  const margin = 1
+  const separator = 1
+  const header = 1
+  const available = Math.max(0, maxRows - margin - separator - header - actions - keys)
+  const questionRows = hasCurrent ? Math.min(lineCount(question, inner), available) : 0
+  let questionText = questionRows ? question : ''
+  if (questionRows && lineCount(question, inner) > questionRows) {
+    const chars = [...question]
+    let low = 0
+    let high = chars.length
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (lineCount(chars.slice(0, mid).join('') + '…', inner) <= questionRows) low = mid
+      else high = mid - 1
+    }
+    questionText = chars.slice(0, low).join('') + '…'
+  }
+  return { margin, separator, header, actions, keys, question: questionRows, questionText, queueLabels, keyLines }
+}
+
+// Only a leading count lifts to the foreground; digits inside words (面板 v2 改版) stay dim.
+const leadNumbers = (Text: (props: any) => any, text: string, theme: ConsoleTheme) => {
+  const lead = /^\d+(?=\s)/.exec(text)?.[0]
+  // The quiet part is its own run: a parent colour would leak into neutral's colourless fg.
+  return lead ? [<Text key="lead" color={theme.fg}>{lead}</Text>, <Text key="rest" color={theme.dim}>{text.slice(lead.length)}</Text>] : <Text color={theme.dim}>{text}</Text>
+}
+
 let focus: Focus = { active: false }
 let tab: Tab = 'pending'
 let sel: string | null = null
@@ -184,7 +248,8 @@ function trailingStep(dir: number, atLast: boolean): boolean {
   return true
 }
 let ring: string[] = []
-let held: string | null = null
+let held: number | null = null
+const heldKey = () => held === null ? null : ring[held] ?? null
 let known: Set<string> | null = null
 let tick = 0
 let sessionId = ''
@@ -223,6 +288,11 @@ function legendStep(dir: number): boolean {
   return true
 }
 let preferencesLoaded = false
+let appearance: Appearance = { appearance: 'refined', theme: 'neutral', motion: true }
+let forkAppearance = true
+const refined = () => appearance.appearance === 'refined'
+const forkView = () => !!focus.taskBoard || forkAppearance
+const warned = new Set<string>()
 let doneOpen = false
 let timelineOpen = false
 let taskSel: string | null = null
@@ -241,6 +311,16 @@ let previousCards: Map<string, TaskCard> | null = null
 let previousSessions: Set<string> | null = null
 
 async function loadPreferences($: EngineInterface) {
+  const home = await $.env.get('WORKTREE_CONSOLE_HOME') || `${await $.env.get('HOME')}/.config/worktree-console`
+  const warnings: string[] = []
+  let text = '{}'
+  forkAppearance = false
+  try { text = await $.fs.read(`${home}/config.json`) } catch { forkAppearance = true }
+  appearance = loadAppearance(text, warnings)
+  for (const message of warnings) if (!warned.has(message)) {
+    warned.add(message)
+    $.ui.toast(message)
+  }
   if (preferencesLoaded) return
   preferencesLoaded = true
   const value = await $.store.get('panel-v2')
@@ -335,13 +415,17 @@ function syncAnimation($: EngineInterface, consume = false) {
     animationTick = 0
   }
   primaryVisible = !!primary && visible.includes(primary)
-  const working = focus.active && focus.motion !== false && (writing || eventVisible || permissionVisible || primaryVisible)
+  const working = focus.active && (forkView() ? focus.motion !== false && (writing || eventVisible || permissionVisible || primaryVisible) : refined() && appearance.motion && visible.some(key => ['等待授權', '等待回應'].includes(byKey(key)?.status ?? '')))
   if (!working) {
     animation?.cancel()
     animation = null
     animationTick = 0
   } else if (!animation) {
     const signature = () => {
+      if (!forkView()) return visible.map(key => {
+        const cell = statusCell(byKey(key)?.status ?? '', animationTick, { primary: key === primaryKey(), animated: appearance.motion })
+        return `${cell.glyph}:${cell.glyphColor}`
+      }).join(',')
       const primary = primaryKey()
       const session = byKey(primary)
       const card = session ? null : focus.taskBoard?.sections.flatMap(section => section.cards).find(card => card.key === primary)
@@ -424,7 +508,6 @@ function rowsOf(t: Tab): Session[] {
   return [byKey(focus.current), ...queueOf()].filter((s): s is Session => !!s)
 }
 
-const optionsText = (s: Session) => s.options.map((o, j) => `${LETTERS[j]}. ${o}`).join('　')
 const chosenOf = (rows: Session[]) => (rows.some(r => r.key === sel) ? sel : (rows[0]?.key ?? null))
 
 // 待回覆 numbers the queue as the band does (the question on screen gets none); the other tabs number by place.
@@ -437,14 +520,15 @@ function numberOf(t: Tab, i: number): string | undefined {
 // Compact rows have no borders or gaps; only the chosen card contributes expanded detail.
 function blockRows(rows: Session[], i: number, first: number, cols: number): number {
   const r = rows[i]!
+  const rule = tab !== 'pending' && (i === first || r.repo !== rows[i - 1]!.repo) ? (i === first ? 1 : 2) : 0
+  if (!forkView()) return CARD_ROWS + rule
   const inner = Math.max(1, cols - 2)
   const detail = !dense && r.key === chosenOf(rows) ? detailRows(r).reduce((n, text) => n + lineCount(text, inner), 0) + (r.archived ? 2 : 1) : 0
   const card = (dense || !r.question ? 1 : 2) + detail
-  const rule = tab !== 'pending' && (i === first || r.repo !== rows[i - 1]!.repo) ? (i === first ? 1 : 2) : 0
   return card + rule
 }
 const detailRows = (s: Session | null, card?: TaskCard) => (s ? [
-  s.question || s.summary, card?.detail && card.detail !== s.question && card.detail !== s.summary ? card.detail : '', s.options.length ? optionsText(s) : '', `階段：${s.stage}`,
+  s.question || s.summary, card?.detail && card.detail !== s.question && card.detail !== s.summary ? card.detail : '', s.options.map((option, i) => `${LETTERS[i]}. ${option}`).join('　'), `階段：${s.stage}`,
   `repo：${s.repo}`, `worktree：${card?.worktree || s.worktree || '—'}`,
   `session：${card?.sessionId || s.sessionId || s.key}`,
   card?.reportPath ? `報告：${card.reportPath}` : '',
@@ -552,11 +636,13 @@ async function announce($: EngineInterface, next: Focus, pressed: boolean) {
 }
 
 async function apply($: EngineInterface, next: Focus, pressed = false) {
+  // Only the console reads config.json, so another tab never toasts about it.
+  if (next.active && !focus.active) await loadPreferences($)
   if (next.active) {
     const live = [next.current, ...(next.queue ?? []).map(q => q.key)].filter((k): k is string => !!k)
     for (const q of next.queue ?? []) {
       const s = next.sessions?.find(x => x.key === q.key)
-      if (known && s && !known.has(q.key)) $.ui.toast(`${s.tag} 進排隊：${cut(s.question.replace(/\s+/g, ' '), TOAST_MAX)}`)
+      if (known && s && !known.has(q.key)) $.ui.toast(`${s.tag} 進排隊：${truncateColumns(s.question.replace(/\s+/g, ' '), TOAST_MAX)}`)
     }
     known = new Set(live)
     // A stop that left the band before /focus-show ran was not printed; the console announces it again once it is back.
@@ -601,7 +687,6 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
   if (!next.taskBoard && (tab === 'task' || tab === 'todo')) showTab('pending')
   // A bound task has only 工作線 and 待辦; a session tab left open from before the binding gives way.
   if (next.taskBoard && tab !== 'task' && tab !== 'todo') showTab('task')
-  await loadPreferences($)
   syncAnimation($, false)
   if (next.active) await announce($, next, pressed)
   $.ui.invalidate('ui.render')
@@ -624,23 +709,52 @@ async function act($: EngineInterface, args: string[]) {
 function showTab(t: Tab) {
   tab = t
   detailNavigation = false
-  sel = t === 'pending' ? (focus.current ?? null) : (rowsOf(t)[0]?.key ?? null)
+  sel = t === 'task' || t === 'todo' ? null : t === 'pending' ? (focus.current ?? null) : (rowsOf(t)[0]?.key ?? null)
   if (t === 'task' && !taskCards().some(card => card.key === taskSel)) taskSel = taskCards()[0]?.key ?? null
   if (t === 'todo' && !todoLayout().keys.includes(todoSel ?? '')) todoSel = todoLayout().keys[0] ?? null
-  const chosen = t === 'task' ? taskSel : t === 'todo' ? todoSel : sel
-  held = chosen ? t === 'todo' ? chosen : `name:${chosen}` : null
+  held = null
   top = 0
   leaveLegend(false)
-  // A task tab opens on its first screen (questions, run alerts); only a selection move scrolls it.
-  follow = t !== 'task' && t !== 'todo'
+  follow = true
 }
 
-const focusSel = ($: EngineInterface) => sel && void $.ui.focus({ requestId: PANE, key: `name:${sel}` }).catch(() => {})
+// The ring resolves a key against the drawing on screen and keeps only the index, so a focus asked before a tab's
+// new drawing lands on whatever takes that index there (an unselected card's number). A tab reset or a reopen stays
+// pending until a focus asked a frame after a drawing lands with no newer drawing in between; the engine refusing it
+// REPIN_TRIES times in a row, or a pane without the keys, ends it. Our own `$.ui.focus` does not come back through our
+// `ui.focus` hook, so the held index is written where it is asked.
+let repin = false
+let repinTries = 0
+let repinGen = 0
+let drawing = 0
+const FRAME_MS = 50
+const REPIN_TRIES = 10
+const startRepin = () => ((repin = true), (repinTries = 0), (repinGen += 1))
 
-async function openPane($: EngineInterface, t: Tab = focus.taskBoard ? 'task' : 'pending') {
-  showTab(t)
-  await $.store.set('panel-v2', { dense, legendOpen, used: true })
-  return $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true })
+async function focusSel($: EngineInterface, at: number, gen: number) {
+  if (at !== drawing) return
+  const endRepin = () => void (gen === repinGen && (repin = false))
+  const pane = (await $.ui.panes().catch(() => [])).find(p => p.id === PANE)
+  const chosen = tab === 'task' ? taskSel : tab === 'todo' ? todoSel : sel
+  if (!chosen || !pane?.isFocused) return endRepin()
+  const want = tab === 'todo' ? chosen : `name:${chosen}`
+  const res = await $.ui.focus({ requestId: PANE, key: want }).catch(() => ({ deny: 'failed' }))
+  if (!res.deny && at === drawing) return void ((held = ring.indexOf(want)), endRepin())
+  if (res.deny && ++repinTries >= REPIN_TRIES) return endRepin()
+  $.ui.invalidate('ui.render')
+}
+
+async function openPane($: EngineInterface) {
+  showTab(focus.taskBoard ? 'task' : 'pending')
+  startRepin()
+  // Asked within the press itself, so the engine seats the pane at any width; an open after an await counts as unasked.
+  const opened = $.ui.open({ id: PANE, title: PANE_TITLE, focus: true })
+  await loadPreferences($)
+  $.ui.invalidate('ui.render')
+  await opened
+  // The pane takes the keys back only now (the band's `0` held them), its ring still on the old tab's index.
+  startRepin()
+  $.ui.invalidate('ui.render')
 }
 
 // Selecting a card only opens detail. Sending or showing is an explicit detail action.
@@ -648,8 +762,10 @@ async function pickCard($: EngineInterface, s: Session) {
   sel = s.key
   detailNavigation = false
   follow = true
+  if (!forkView() && s.pending && s.key !== focus.current) await act($, ['focus-pick', s.key])
   $.ui.invalidate('ui.render')
-  void $.ui.focus({ requestId: PANE, key: `name:${s.key}` }).catch(() => {})
+  const res = await $.ui.focus({ requestId: PANE, key: `name:${s.key}` }).catch(() => ({ deny: 'failed' }))
+  if (!res.deny) held = ring.indexOf(`name:${s.key}`)
 }
 
 // Explicit detail action prints the question; a pending item switches the band first.
@@ -670,7 +786,7 @@ async function unarchiveCard($: EngineInterface, s: Session) {
 
 const countsText = () => {
   const count = (s: Status) => sessions().filter(x => !x.archived && x.status === s).length
-  return `執行中 ${count('執行中')}  回覆完畢 ${count('回覆完畢')}`
+  return !forkView() && refined() ? `工作中 ${count('執行中')} · 已回覆 ${count('回覆完畢')}` : `執行中 ${count('執行中')}  回覆完畢 ${count('回覆完畢')}`
 }
 
 // The worktree-console focus band: polls `console.mjs focus`, draws the question on screen, the queue, the side pane and the counts.
@@ -711,30 +827,22 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('prompt.submit', async ($, e, next) => {
-    if (!focus.active || e.text.trim() !== '狀態') return next(e)
-    const opened = await openPane($, focus.taskBoard ? 'task' : 'all')
-    if (!opened.isPlaced) return next(e)
-    if (focus.unreadable) $.ui.toast(focus.unreadable)
-    return { drop: '狀態已開在側邊面板' }
-  })
-
-  // Keep focus by stable element identity while selecting expands or moves detail buttons.
+  // The engine walks ↑↓ one Button back or forth through the pane, keeping its place by index: a step from where it held is one card up or down.
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (detailNavigation) {
       const key = tab === 'task' ? taskSel : sel
       const actions = ring.filter(item => item === 'detail-prev' || item === 'detail-next' || item === `show:${key}` || item === `unarchive:${key}`)
       const to = ring.indexOf(e.element ?? '')
-      const from = ring.indexOf(held ?? '')
+      const from = held ?? -1
       const direction = to === (from - 1 + ring.length) % ring.length ? -1 : 1
-      const index = actions.indexOf(held ?? '')
+      const index = actions.indexOf(heldKey() ?? '')
       const target = e.origin.kind === 'person'
         ? actions[(index + direction + actions.length) % actions.length]
         : e.element
       if (!target) return { deny: true }
       const res = await next({ ...e, element: target })
       if (!res.deny) {
-        held = target
+        held = ring.indexOf(target)
         // The task window brings the focused action into view, however far below the card it sits.
         if (tab === 'task') {
           follow = true
@@ -748,27 +856,27 @@ export const register: Register = on => {
       const keys = todoLayout().keys
       const n = ring.length
       const to = ring.indexOf(e.element ?? '')
-      const from = held ? ring.indexOf(held) : -1
+      const from = held ?? -1
       const dir = e.origin.kind !== 'person' || to < 0 || from < 0 ? 0 : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
       const i = keys.indexOf(todoSel ?? '')
-      if (i >= 0 && keys.includes(held ?? '') && (legendStep(dir) || trailingStep(dir, i === keys.length - 1))) {
+      if (i >= 0 && keys.includes(heldKey() ?? '') && (legendStep(dir) || trailingStep(dir, i === keys.length - 1))) {
         $.ui.invalidate('ui.render')
         const stay = keys[i]!
         const res = await next({ ...e, element: stay })
-        if (!res.deny) held = stay
+        if (!res.deny) held = ring.indexOf(stay)
         return res
       }
-      const target = dir !== 0 && i >= 0 && keys.includes(held ?? '') && !(focus.commander && !keys.includes(e.element ?? '')) ? keys[Math.max(0, Math.min(keys.length - 1, i + dir))] : keys.find(key => key === e.element)
+      const target = dir !== 0 && i >= 0 && keys.includes(heldKey() ?? '') && !(focus.commander && !keys.includes(e.element ?? '')) ? keys[Math.max(0, Math.min(keys.length - 1, i + dir))] : keys.find(key => key === e.element)
       if (!target) {
         const res = await next(e)
-        if (!res.deny) held = to < 0 ? null : e.element ?? null
+        if (!res.deny) held = to < 0 ? null : to
         return res
       }
       todoSel = target
       follow = true
       $.ui.invalidate('ui.render')
       const res = await next({ ...e, element: target })
-      if (!res.deny) held = target
+      if (!res.deny) held = ring.indexOf(target)
       return res
     }
     const m = /^(num|name):(.+)$/.exec(e.element ?? '')
@@ -776,8 +884,7 @@ export const register: Register = on => {
     const chosen = tab === 'task' ? taskSel : chosenOf(rowsOf(tab))
     const n = ring.length
     const to = ring.indexOf(e.element ?? '')
-    const previous = held ? ring.indexOf(held) : -1
-    const from = previous >= 0 ? previous : null
+    const from = held !== null && held >= 0 && held < n ? held : null
     const dir =
       e.origin.kind !== 'person' || to < 0 ? 0 : from === null ? (to === 0 ? 1 : to === n - 1 ? -1 : 0) : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
     const i = rows.findIndex(r => r.key === chosen)
@@ -786,7 +893,7 @@ export const register: Register = on => {
     const cardAction = tab === 'task' && /^(show|unarchive):/.test(e.element ?? '')
     const inList = !!m || cardAction
     // Focus still on the selected card (its name or its actions), wherever the ring would send it next.
-    const onCard = tab === 'task' && dir !== 0 && (held === `name:${chosen}` || /^(show|unarchive):/.test(held ?? ''))
+    const onCard = tab === 'task' && dir !== 0 && (heldKey() === `name:${chosen}` || /^(show|unarchive):/.test(heldKey() ?? ''))
     // A selected card taller than the window is read row by row before ↑↓ leave it, and the last card also reads
     // what trails it, before any move on to the commander buttons.
     const span = onCard && taskWindow?.span ? taskWindow.span : null
@@ -797,20 +904,21 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
       const stay = `name:${chosen}`
       const res = await next({ ...e, element: stay })
-      if (!res.deny) held = stay
+      if (!res.deny) held = ring.indexOf(stay)
       return res
     }
     if (cardAction && focus.commander && dir === 1 && i === rows.length - 1) {
       // Read through: the card's own actions are not the way out of the list.
       const onward = ring.slice(to).find(item => !/^(show|unarchive):/.test(item))
       const res = await next({ ...e, element: onward })
-      if (!res.deny) held = onward ?? null
+      if (!res.deny) held = onward ? ring.indexOf(onward) : null
       return res
     }
-    const target = dir !== 0 && i >= 0 && !(focus.commander && !inList) && !held?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
+    const repinning = !!m && e.origin.kind !== 'person' && repin && i >= 0
+    const target = repinning ? rows[i] : dir !== 0 && i >= 0 && !(focus.commander && !inList) && !heldKey()?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
     if (!target) {
       const res = await next(e)
-      if (!res.deny) held = to < 0 ? null : e.element ?? null
+      if (!res.deny) held = to < 0 ? null : to
       return res
     }
     if (tab === 'task') taskSel = target.key
@@ -819,7 +927,7 @@ export const register: Register = on => {
     $.ui.invalidate('ui.render')
     const want = `name:${target.key}`
     const res = await next({ ...e, element: want })
-    if (!res.deny) held = want
+    if (!res.deny) held = ring.indexOf(want)
     return res
   })
 
@@ -872,20 +980,123 @@ export const register: Register = on => {
       return <Text color={BOARD_THEME.text3}>中控台沒有在專注模式</Text>
     }
     const cols = e.props.bodyColumns
+    const modern = refined()
+    const theme = THEMES[appearance.theme]
     const dock = e.props.placement === 'dock'
     paneOpen = true
     visibleTasks = []
     commanderVisible = !!focus.commander
-    const rows = rowsOf(tab)
+    const rows = tab === 'task' || tab === 'todo' ? [] : rowsOf(tab)
     const chosen = chosenOf(rows)
+    if (!forkView()) {
+      frame = dock ? { cols, avail: Math.max(1, e.props.scroll.bodyRows - CHROME) } : null
+      if (chosen !== sel) (sel = chosen), (follow = true)
+      if (follow) reveal(rows, rows.findIndex(r => r.key === chosen))
+      follow = false
+      clampTop(rows)
+      const end = endOf(rows, top)
+      paneKeys = rows.slice(top, end).map(r => r.key)
+      syncAnimation($)
+      ring = [...TABS.map(x => `tab:${x.id}`), ...rows.flatMap((r, i) => [...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`])]
+      const at = (drawing += 1)
+      if (repin) {
+        const gen = repinGen
+        $.clock.after(FRAME_MS, () => void focusSel($, at, gen))
+      }
+      const tabLabels = TABS.map(x => `${modern && cols < 46 && x.id !== tab ? '' : `${x.label} `}${rowsOf(x.id).length}`)
+      const tabIndex = TABS.findIndex(x => x.id === tab)
+      const tabStart = TABS.slice(0, tabIndex).reduce((n, x, i) => n + columns(`${x.key}: ${tabLabels[i]}`) + 2, 0)
+      const tabWidth = Math.min(Math.max(0, cols - tabStart), columns(`${TABS[tabIndex]!.key}: ${tabLabels[tabIndex]}`))
+      const tabs = <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={modern ? 0 : 1} height={modern ? 1 : undefined} flexShrink={modern ? 0 : undefined} overflow={modern ? 'hidden' : undefined}>
+        {TABS.map((x, i) => <Button key={`tab:${x.id}`} hotkey={x.key} label={tabLabels[i]!} plain dimColor={x.id !== tab} onPress={() => {
+          showTab(x.id)
+          startRepin()
+          $.ui.invalidate('ui.render')
+        }} />)}
+      </Box>
+      const hidden = tab === 'hidden'
+      const press = (r: Session) => hidden ? unarchiveCard($, r) : printCard($, r)
+      const inner = Math.max(1, cols - 6)
+      const card = (r: Session, i: number) => {
+        const isSel = r.key === chosen
+        const num = numberOf(tab, i)
+        const cell = statusCell(r.status, animationTick, { primary: r.key === primaryKey(), animated: appearance.motion })
+        const stageWord = modern && r.stage !== '—' && r.stage !== '未開工' ? r.stage : ''
+        const stageInHeader = !!stageWord && cols >= 46
+        const tagRoom = modern ? inner - 13 - (hidden ? 10 : 0) - (stageInHeader ? 7 : 0) : inner - columns(` ${r.status} `) - columns(` ${r.stage} `) - 3 - (hidden ? columns('取消封存') + 2 : 0)
+        const tag = truncateColumns(r.tag, Math.max(1, tagRoom))
+        const summary = truncateColumns(r.summary, modern ? cols <= 36 ? 15 : SUMMARY_MAX : Math.min(SUMMARY_MAX, inner))
+        const room = inner - columns(summary) - CORNER_GAP - (stageWord && !stageInHeader ? columns(stageWord) + 3 : 0)
+        const repo = tab === 'pending' && room >= REPO_MIN && !(modern && cols <= 36) ? truncateColumns(r.repo, room) : ''
+        const stage = <Text backgroundColor={STAGE_BG[r.stage] ?? '#303030'} color={TAG_FG} wrap="truncate-end">{` ${r.stage} `}</Text>
+        return <Box key={`card:${r.key}`} flexDirection="column" flexShrink={0} borderStyle={isSel ? 'double' : 'round'} borderColor={modern ? isSel ? theme.accent : theme.border : isSel ? 'cyanBright' : '#7a7a7a'} paddingX={2}>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Box flexDirection="row">
+              {modern ? <Box key={`number:${r.key}`} width={3} flexShrink={0} overflow="hidden">{num ? <Button key={`num:${r.key}`} hotkey={num} label="" plain onPress={() => pickCard($, r)} /> : <Text>   </Text>}</Box> : num && <Button key={`num:${r.key}`} hotkey={num} label="" plain onPress={() => pickCard($, r)} />}
+              {modern && <Box flexDirection="row"><Box key={`status:${r.key}`} flexDirection="row" width={8} flexShrink={0}><Text color={theme[cell.glyphColor]}>{cell.glyph}</Text><Text color={theme[cell.color]}>{` ${cell.label}${' '.repeat(Math.max(0, 6 - columns(cell.label)))}`}</Text></Box><Text>  </Text></Box>}
+              {hidden && <Text color={modern ? theme.fg : undefined}>{`${tag}  `}</Text>}
+              <Button key={`name:${r.key}`} label={hidden ? '取消封存' : tag} plain autoFocus={isSel ? true : undefined} onPress={() => press(r)} />
+              {!modern && <Text>  </Text>}
+              {!modern && <Text backgroundColor={STATUS_BG[r.status]} color={TAG_FG} wrap="truncate-end">{` ${r.status} `}</Text>}
+            </Box>
+            {!modern && stage}
+            {stageInHeader && <Box key={`stage:${r.key}`} width={columns(stageWord)} flexShrink={0} marginLeft={1}><Text color={theme.dim}>{stageWord}</Text></Box>}
+          </Box>
+          <Text dimColor={!modern} color={modern ? theme.dim : undefined} wrap="truncate-end">{truncateColumns(r.question.replace(/\s+/g, ' ').trim(), inner)}</Text>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Box key={`corner:${r.key}`} flexDirection={modern ? 'row' : undefined} flexShrink={modern ? 0 : undefined}>
+              {modern ? <Text wrap="truncate-end" color={theme.dim}>{stageInHeader || !stageWord ? repo : `${stageWord}${repo ? ` · ${repo}` : ''}`}</Text> : <Text color={CORNER_FG} wrap="truncate-end">{repo || ' '}</Text>}
+            </Box>
+            <Box key={`summary:${r.key}`} flexDirection={modern ? 'row' : undefined} flexShrink={modern ? 0 : undefined}>
+              <Text color={modern ? undefined : CORNER_FG} wrap="truncate-end">{modern ? leadNumbers(Text, summary, theme) : summary}</Text>
+            </Box>
+          </Box>
+        </Box>
+      }
+      const empty = <Box key="empty" width={cols} borderStyle="round" borderColor={modern ? theme.border : EMPTY_BORDER} paddingY={1}>
+        <Text dimColor={!modern} color={focus.scopeReason ? theme.error : modern ? theme.dim : undefined}>{focus.scopeReason ?? `${' '.repeat(Math.max(0, Math.floor((cols - 2 - columns(EMPTY)) / 2)))}${EMPTY}`}</Text>
+      </Box>
+      const body = rows.slice(top, end).flatMap((r, j) => {
+        const i = top + j
+        const out = []
+        if (tab !== 'pending' && (j === 0 || r.repo !== rows[i - 1]!.repo)) {
+          const tail = ` 共 ${sessions().filter(x => x.repo === r.repo).length} 個`
+          out.push(<Box key={`repo:${r.repo}`} flexShrink={0} marginTop={j === 0 ? 0 : 1}>
+            {modern
+              ? <Text wrap="truncate-end"><Text color={theme.dim}>{'── '}</Text><Text color={theme.fg}>{r.repo}</Text><Text color={theme.dim}>{` ${'─'.repeat(Math.max(2, cols - columns(r.repo) - columns(tail) - 4))}${tail}`}</Text></Text>
+              : <Text dimColor wrap="truncate-end">{`── ${r.repo} ${'─'.repeat(Math.max(2, cols - columns(r.repo) - columns(tail) - 4))}${tail}`}</Text>}
+          </Box>)
+        }
+        out.push(card(r, i))
+        return out
+      })
+      const offscreen = (key: string, part: Session[], from: number) => <Box key={key} height={0} flexShrink={0} overflow="hidden">
+        {part.flatMap((r, j) => [
+          ...(numberOf(tab, from + j) ? [<Button key={`num:${r.key}`} hotkey={numberOf(tab, from + j)} label="" plain onPress={() => pickCard($, r)} />] : []),
+          <Button key={`name:${r.key}`} label="" plain onPress={() => press(r)} />,
+        ])}
+      </Box>
+      return <Box flexDirection="column" height={dock ? e.props.scroll.bodyRows : undefined} {...(modern && 'bg' in theme ? { backgroundColor: theme.bg } : {})}>
+        {tabs}
+        {modern && <Text color={theme.border}>{'─'.repeat(Math.min(cols, tabStart))}<Text color={theme.accent}>{'━'.repeat(tabWidth)}</Text>{'─'.repeat(Math.max(0, cols - tabStart - tabWidth))}</Text>}
+        <Box key="cards" flexDirection="column" flexShrink={1} overflow="hidden">
+          {offscreen('above', rows.slice(0, top), 0)}
+          {rows.length === 0 ? empty : body}
+          {offscreen('below', rows.slice(end), end)}
+        </Box>
+        {top >= lastTop(rows) && <Box key="footer" flexShrink={0} marginTop={1} paddingLeft={1}>
+          <Text dimColor={!modern} color={modern ? theme.dim : undefined}>{modern ? 'qwer 切分頁 · 1-9,0/↑↓ 選卡片' : 'qwer 切分頁　1-9,0/↑↓ 選卡片'}</Text>
+        </Box>}
+      </Box>
+    }
     const denseHeight = Math.min(8, Math.max(4, Math.floor(e.props.scroll.bodyRows / 3)))
     // A selection a poll took away hands over to the first row: legend reading ends, and focus follows if it sat on
     // the old row, so ↓ moves rows again from the new one.
     const replaceSelection = (gone: string | null, next: string | null) => {
       if (gone === null) return
       leaveLegend()
-      if (held !== gone) return
-      held = next
+      if (heldKey() !== gone) return
+      held = next ? ring.indexOf(next) : null
       if (next) void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: next })).catch(() => {})
     }
     // On 待辦 the 工作線 selection only changes in the background; the open tab's reading and focus stay put.
@@ -904,7 +1115,7 @@ export const register: Register = on => {
       detailNavigation = false
       const back = tab === 'task' ? taskSel : chosen
       if (back) {
-        held = `name:${back}`
+        held = ring.indexOf(`name:${back}`)
         void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: `name:${back}` })).catch(() => {})
       }
     }
@@ -974,19 +1185,20 @@ export const register: Register = on => {
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
     ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+    const tabLabels = TABS.map(x => `${x.label} ${rowsOf(x.id).length}`)
     const tabs = (
-      <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1}>
-        {TABS.map(x => (
+      <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1} flexShrink={0}>
+        {TABS.map((x, i) => (
           <Button
             key={`tab:${x.id}`}
             hotkey={x.key}
-            label={`${x.label} ${rowsOf(x.id).length}`}
+            label={tabLabels[i]!}
             plain
             dimColor={x.id !== tab}
             onPress={() => {
               showTab(x.id)
+              startRepin()
               $.ui.invalidate('ui.render')
-              focusSel($)
             }}
           />
         ))}
@@ -994,6 +1206,7 @@ export const register: Register = on => {
     )
     const pickTaskTab = (id: 'task' | 'todo') => {
       showTab(id)
+      startRepin()
       $.ui.invalidate('ui.render')
     }
     // Every tab reserves its walls and ⋄ marks, so the selected one is framed without shifting any label.
@@ -1216,6 +1429,11 @@ export const register: Register = on => {
         }
         follow = false
         syncAnimation($, true)
+        const at = (drawing += 1)
+        if (repin) {
+          const gen = repinGen
+          $.clock.after(FRAME_MS, () => void focusSel($, at, gen))
+        }
         const offWindow = (key: string, part: Block[]) => <Box key={key} height={0} flexShrink={0} overflow="hidden">
           {part.flatMap(block => block.buttons ?? []).map(button => <Button key={button.key} label="" plain onPress={button.press} />)}
         </Box>
@@ -1590,7 +1808,7 @@ export const register: Register = on => {
           `name:${card.key}`, ...(!dense && card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)?.archived ? [`unarchive:${card.key}`] : [])] : []),
         ])),
       ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
-      return shell(detailNavigation && /^(show|unarchive):/.test(held ?? '') ? held : taskSel, selectedSpan)
+      return shell(detailNavigation && /^(show|unarchive):/.test(heldKey() ?? '') ? heldKey() : taskSel, selectedSpan)
     }
     const inner = Math.max(1, cols - 3)
     const card = (r: Session, i: number) => {
@@ -1700,9 +1918,61 @@ export const register: Register = on => {
     bandKey = cur?.key ?? null
     syncAnimation($)
     const queue = queueOf().slice(0, QUEUE_MAX)
-    if (!cur && queue.length === 0 && !focus.waiting) return next(e)
+    if (!cur && queue.length === 0 && !focus.waiting && !focus.taskBoard) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const cols = e.props.bodyColumns
+    if (!forkView()) {
+      const fullQueue = queueOf()
+      const queue = fullQueue.slice(0, 5)
+      const modern = refined()
+      const theme = THEMES[appearance.theme]
+      if (modern) {
+        const cell = cur && statusCell(cur.status, animationTick, { primary: cur.key === primaryKey(), animated: appearance.motion })
+        const others = queue.slice(0, cols < 60 ? 1 : 5)
+        const budget = focusBandRows({ cols, maxRows: e.props.maxRows, question: cur?.question ?? '', queue, hiddenCount: fullQueue.length - queue.length, hasCurrent: !!cur })
+        const rail = <Text color={cell ? theme[cell.color] : theme.dim}>│ </Text>
+        const label = `── 待回覆 ${cur ? 1 : 0}/${fullQueue.length + (cur ? 1 : 0)} `
+        const keyItems = [
+          rail,
+          ...(others.length ? [<Text color={theme.dim}>其他 </Text>] : []),
+          ...others.map((q, i) => <Box key={`other:${i}`} flexDirection="row"><Button key={`queue:${i}`} hotkey={String(i + 1)} label={budget.queueLabels[i]!} plain dimColor onPress={() => act($, ['focus-pick', q.key])} /><Text color={theme.dim}> · </Text></Box>),
+          ...(fullQueue.length > others.length ? [<Text color={theme.dim}>{`＋${fullQueue.length - others.length} · `}</Text>] : []),
+          <Button key="pane" hotkey="0" label="面板" plain onPress={() => void openPane($)} />,
+        ]
+        return <Box flexDirection="column" marginTop={1}>
+          <Box flexDirection="row"><Text color={theme.dim}>{label}</Text><Text color={theme.border}>{'─'.repeat(Math.max(0, cols - columns(label)))}</Text></Box>
+          <Box flexDirection="row" paddingLeft={2}>
+            {rail}
+            {cur && cell ? <Box flexDirection="row"><Text color={theme[cell.glyphColor]}>{cell.glyph}</Text><Text color={theme[cell.color]}>{` ${cell.label}  `}</Text><Text key="band-name" bold color={theme.fg}>{truncateColumns(cur.tag, Math.max(1, cols - 14))}</Text></Box> : <Text color={theme.dim}>{`等 ${focus.waiting?.tag ?? '—'} 回應中…`}</Text>}
+          </Box>
+          {cur && budget.question > 0 && <Box flexDirection="row" paddingLeft={2} height={budget.question} flexShrink={0} overflow="hidden">{rail}<Box width={Math.max(1, cols - 6)} flexShrink={0}><Text key="question" color={theme.fg} wrap="wrap">{budget.questionText}</Text></Box></Box>}
+          {cur && <Box flexDirection="row" paddingLeft={2} height={budget.actions} flexShrink={0}>{rail}<Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag, cur.key)} />{queue.length > 0 && <Box flexDirection="row"><Text color={theme.dim}> · </Text><Button key="later" hotkey="8" label="延後處理" plain onPress={() => act($, ['focus-later'])} /></Box>}</Box>}
+          <Box key="keys" flexDirection="column" height={budget.keys} flexShrink={0}>
+            {budget.keyLines.map((items, row) => <Box key={`keys:${row}`} flexDirection="row" paddingLeft={2} height={1} flexShrink={0}>
+              {items.map(item => <Box key={`key:${item.index}`} width={item.width} flexShrink={0}>{keyItems[item.index]}</Box>)}
+            </Box>)}
+          </Box>
+          <Box height={0} overflow="hidden">{queue.slice(others.length).map((q, j) => <Button key={`queue:${others.length + j}`} hotkey={String(others.length + j + 1)} label="" plain onPress={() => act($, ['focus-pick', q.key])} />)}</Box>
+        </Box>
+      }
+      const room = Math.max(1, cols - 2) * Math.max(1, e.props.maxRows - 3)
+      return <Box flexDirection="column" paddingLeft={2} marginTop={1}>
+        {cur ? <Box key="head" flexDirection="row">
+          <Text backgroundColor={STATUS_BG[cur.status]} color={TAG_FG}>{` ${cur.status} `}</Text>
+          <Text> </Text>
+          <Button key="show-tag" label={cur.tag} plain onPress={() => void show($, cur.tag, cur.key)} />
+          <Text> </Text>
+          <Text backgroundColor={STAGE_BG[cur.stage] ?? '#303030'} color={TAG_FG}>{` ${cur.stage} `}</Text>
+        </Box> : <Text key="head" dimColor>{`等 ${focus.waiting?.tag ?? '—'} 回應中…`}</Text>}
+        {cur && <Text key="question" wrap="wrap">{truncateColumns(cur.question, room)}</Text>}
+        <Box key="keys" flexDirection="row" flexWrap="wrap" columnGap={2}>
+          <Button key="pane" hotkey="0" label="面板" plain onPress={() => void openPane($)} />
+          {queue.map((q, i) => <Button key={`queue:${i}`} hotkey={String(i + 1)} label={`${q.tag}${q.isNew ? ' ✨' : ''}`} plain dimColor onPress={() => act($, ['focus-pick', q.key])} />)}
+          {cur && queue.length > 0 && <Button key="later" hotkey="8" label="延後處理" plain onPress={() => act($, ['focus-later'])} />}
+          {cur && <Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag, cur.key)} />}
+        </Box>
+      </Box>
+    }
     const rows = e.props.maxRows
     const baseRows = cur ? 3 : 2
     const queued = queueOf()

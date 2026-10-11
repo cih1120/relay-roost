@@ -147,7 +147,8 @@ function runEnv(dir) {
     WORKTREE_CONSOLE_LOG_DIR: path.join(tmp, "log"),
     AUTO_HANDOFF_HOME: path.join(tmp, "handoff"),
     CLAUDE_CONFIG_DIR: path.join(tmp, "claude-config"),
-    WATCH_PGREP_PATTERN: `${scripts}/watch\\.mjs|${tmp}/old/watch\\.mjs`,
+    // Only this file's own stand-in old watchers: other test files run watchers from the same scripts at the same time.
+    WATCH_PGREP_PATTERN: `${tmp}/old/watch\\.mjs`,
   };
 }
 
@@ -322,17 +323,18 @@ test("UX1 看板：依 repo 分表，表頭 狀態｜票號｜摘要｜階段｜
   for (const gone of ["PROJ-104", "external-spike", "main"]) assert.ok(!t.by[gone], `${gone} 沒有 session，不該上看板`);
 });
 
-test("狀態看板最後才提示 memory.md 看不懂的條目；沒有就不提", () => {
+test("看板不讀也不改既有的 memory.md：檔案在時輸出與沒有時相同，檔案原封不動", () => {
   const file = path.join(tmp, "log", "memory.md");
+  const without = run("console.mjs", ["board", "--repo", app()]).out;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, ["# 回覆習慣", "", "## 其他", "- 看心情（記住 2026-09-01）", ""].join("\n"));
+  const text = ["# 回覆習慣", "", "## 其他", "- 看心情（記住 2026-09-01）", ""].join("\n");
+  fs.writeFileSync(file, text);
   try {
-    const { lines } = run("console.mjs", ["board", "--repo", app()]);
-    assert.deepEqual(lines.slice(-2), ["", "memory.md 有 1 條看不懂（沒有情境字母或認得的關鍵字），腳本不改不刪"]);
+    assert.equal(run("console.mjs", ["board", "--repo", app()]).out, without);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
   } finally {
     fs.rmSync(file);
   }
-  assert.ok(!run("console.mjs", ["board", "--repo", app()]).out.includes("看不懂"));
 });
 
 test("UX2 看板：一個 session 一列，同 worktree 多 session 各一列標 <票號>#n，不再有縮排子列", () => {
@@ -599,10 +601,10 @@ test("board：主 checkout 在扣掉中控台後仍有 agent 時才列出", () =
   assert.ok(!table(run("console.mjs", ["board", "--repo", app()]).out).by.main, "只有中控台自己時不列");
 });
 
-test("階段：看板依 git、目標檔與 run folder 顯示未開工／規劃中／實作中／已 push", () => {
+test("階段：看板依 git、目標檔與 run folder 顯示未開工／規劃中／實作中／已推送", () => {
   const t = table(run("console.mjs", ["board", "--repo", app()]).out);
   assert.equal(t.by["PROJ-101"][3], "實作中");
-  assert.equal(t.by["PROJ-102(question)"][3], "已 push");
+  assert.equal(t.by["PROJ-102(question)"][3], "已推送");
   assert.equal(table(run("console.mjs", ["board", "--repo", app()], { dir: withMenuSession() }).out).by["PROJ-103"][3], "規劃中");
   assert.equal(t.by["PROJ-6923"][3], "未開工");
   assert.equal(t.by["release…#1"][3], "未開工");
@@ -782,13 +784,13 @@ test("階段：docs/dev-flow 以外有未 commit 改動或 commit → 實作中�
   const file = path.join(wt("chris-proj-102-question"), "wip.js");
   fs.writeFileSync(file, "wip\n");
   try {
-    assert.equal(table(run("console.mjs", ["board", "--repo", app()]).out).by["PROJ-102(question)"][3], "實作中", "已 push 後又有未 commit 改動");
+    assert.equal(table(run("console.mjs", ["board", "--repo", app()]).out).by["PROJ-102(question)"][3], "實作中", "已推送 後又有未 commit 改動");
   } finally {
     fs.rmSync(file);
   }
 });
 
-test("階段：只 push 了規劃檔不算已 push；push 了動到 code 的 commit 才是已 push", () => {
+test("階段：只 push 了規劃檔不算已推送；push 了動到 code 的 commit 才是已推送", () => {
   const branch = "chris/proj-7205-push";
   withWorktree(branch, (dir) => {
     writeFile(dir, "docs/dev-flow/chris-proj-7205-push/plan.md", plan("draft"));
@@ -801,11 +803,11 @@ test("階段：只 push 了規劃檔不算已 push；push 了動到 code 的 com
     sh(dir, "commit", "-qm", "code");
     assert.equal(stageAt(dir, branch), "實作中", "code commit 還沒 push");
     sh(dir, "push", "-q");
-    assert.equal(stageAt(dir, branch), "已 push");
+    assert.equal(stageAt(dir, branch), "已推送");
     writeFile(dir, "docs/dev-flow/chris-proj-7205-push/implement-report.md", "# report\n");
     sh(dir, "add", ".");
     sh(dir, "commit", "-qm", "report");
-    assert.equal(stageAt(dir, branch), "已 push", "之後只多了沒 push 的規劃檔 commit");
+    assert.equal(stageAt(dir, branch), "已推送", "之後只多了沒 push 的規劃檔 commit");
     sh(dir, "push", "-q", "origin", "--delete", branch);
   });
 });
@@ -832,7 +834,7 @@ test("階段：worktree comment 含舊的 define-goal 標記且沒有改動 → 
   assert.equal(table(run("console.mjs", ["board", "--repo", app()], { dir }).out).by["release…#1"][3], "規劃中");
 });
 
-test("階段：找不到 base 時，有 upstream、沒有未 push 的 code commit、不 dirty → 已 push", () => {
+test("階段：找不到 base 時，有 upstream、沒有未 push 的 code commit、不 dirty → 已推送", () => {
   const repo = path.join(tmp, "nobase");
   sh(tmp, "clone", "-q", "remote.git", "nobase");
   sh(repo, "remote", "set-head", "origin", "-d");
@@ -843,7 +845,7 @@ test("階段：找不到 base 時，有 upstream、沒有未 push 的 code commi
   sh(repo, "push", "-q", "-u", "origin", "feat-pushed");
   const pushed = stageFacts(repo, null, "feat-pushed");
   assert.deepEqual([pushed.hasBase, pushed.upstream, pushed.unpushed, pushed.dirty], [false, true, 0, false]);
-  assert.equal(deriveStage({ facts: pushed }), "已 push");
+  assert.equal(deriveStage({ facts: pushed }), "已推送");
   fs.writeFileSync(path.join(repo, "q.js"), "x\n");
   assert.equal(deriveStage({ facts: stageFacts(repo, null, "feat-pushed") }), "實作中");
   sh(repo, "checkout", "-q", "-b", "feat-local");
@@ -1020,7 +1022,7 @@ const screenshotRows = () => [
     repo: "proj-v2-frontend",
     label: "PROJ-6700",
     title: "資料管理頁依產業別情境時間選擇匯入-demo-資料",
-    stage: "已 push",
+    stage: "已推送",
     sessions: [{ n: null, status: { kind: "waiting", text: "已推上遠端。\n\n要我接著補 demo 資料匯入流程的端對端測試，還是先等 review？" } }],
   },
   {
@@ -1043,7 +1045,7 @@ test("看板每列顯示寬度不超過 100 欄（中文與 emoji 算 2 格）�
   const t = table(shot.join("\n"));
   assert.deepEqual(t.rows.map((r) => [r[0], r[1], r[3]]), [
     ["⏸ 回覆完畢", "dev", "實作中"],
-    ["💬 等待回應", "PROJ-6700", "已 push"],
+    ["💬 等待回應", "PROJ-6700", "已推送"],
     ["⏸ 回覆完畢", "PROJ-6923", "實作中"],
   ]);
   for (const dir of [fake(), withMenuSession(), fake(addSecondLoginSession)]) {
@@ -1289,7 +1291,7 @@ test("只剩背景工作：關閉前檢查照舊看 Orca，mainAgent 是 done �
   assert.match(run("console.mjs", ["close-check", "--path", wt("proj-101-login")], { dir }).lines[0], /^blocked:.*session 執行中/);
 });
 
-const LIST_HEAD = "| 狀態 | 代號 | 問題 | 選項 | 建議 | 你通常會回 |";
+const LIST_HEAD = "| 狀態 | 代號 | 問題 | 選項 | 建議 |";
 
 // The reply list printed after the board: header line, then table rows keyed by code.
 function replyList(out) {
@@ -1309,7 +1311,7 @@ const listRow = (label, ...sessions) => ({ repo: "app", label, ticket: label, br
 const asking = (text) => agentStatus({ state: "done", lastAssistantMessage: text });
 const releaseBusy = (ps) => agentIn(ps, "release-2026-10").forEach((a) => Object.assign(a, { state: "working", toolName: null }));
 
-test("待回覆清單：watcher 回報時有 1 題以上在等就在看板後附清單，沒有就不附", () => {
+test("待回覆清單：watcher 回報時在看板後附清單（回報的那題一定在等你，所以必附）", () => {
   const two = run("watch.mjs", ["--baseline", allPanes("busy")]).out;
   const list = replyList(two);
   assert.ok(list, two);
@@ -1318,19 +1320,9 @@ test("待回覆清單：watcher 回報時有 1 題以上在等就在看板後附
   const permDone = (ps) => Object.assign(agentIn(ps, "proj-102-perm")[0], { state: "working", toolName: null });
   const one = run("watch.mjs", ["--baseline", allPanes("busy")], { dir: fake({ mutatePs: permDone }) }).out;
   assert.deepEqual(Object.keys(replyList(one).by), ["PROJ-102(question)", "release…#1", "release…#2"], one);
-  const none = fake({
-    mutatePs: (ps) => {
-      permDone(ps);
-      releaseBusy(ps);
-      Object.assign(agentIn(ps, "chris-proj-102-question")[0], { lastAssistantMessage: "做完了。" });
-    },
-  });
-  const zero = run("watch.mjs", ["--baseline", allPanes("busy")], { dir: none }).out;
-  assert.ok(blocks(zero).reports.length > 0, zero);
-  assert.equal(replyList(zero), null, zero);
 });
 
-test("待回覆清單：收 💬、🔐 與還沒 push 的 ⏸；🔄、💤 不列入", () => {
+test("待回覆清單：收 💬、🔐 與 ⏸（任何階段）；🔄、💤 不列入", () => {
   const rows = [
     listRow("PROJ-1", session(asking("要改嗎？"))),
     listRow("PROJ-2", session({ kind: "done", text: "登入頁改好了。測試也過了。" })),
@@ -1347,16 +1339,15 @@ test("待回覆清單：實作中的 ⏸ 列入，問題欄放最後一句；未
   const done = { kind: "done", text: "登入頁改好了。測試也過了。" };
   const list = replyList(pendingBlock([listRow("PROJ-2", session(done))]).join("\n"));
   assert.equal(list.head, "### 📋 待回覆");
-  assert.deepEqual(list.rows, [["⏸ 回覆完畢", "PROJ-2", "測試也過了。", "—", "—", "—"]]);
+  assert.deepEqual(list.rows, [["⏸ 回覆完畢", "PROJ-2", "測試也過了。", "—", "—"]]);
   for (const stage of ["未開工", "規劃中"]) assert.equal(pendingItems([{ ...listRow("PROJ-2", session(done)), stage }]).length, 1, stage);
   assert.equal(pendingItems([{ ...listRow("PROJ-2", session(done)), stage: undefined }]).length, 0, "不知道階段時不列");
 });
 
-test("待回覆清單：已 push 的 ⏸ 不列入", () => {
-  const pushed = { ...listRow("PROJ-6", session({ kind: "done", text: "已推上遠端。" }, { handle: "h6" })), stage: "已 push" };
-  assert.deepEqual(pendingBlock([pushed]), []);
+test("待回覆清單：已推送 的 ⏸ 照樣列入", () => {
+  const pushed = { ...listRow("PROJ-6", session({ kind: "done", text: "已推上遠端。" }, { handle: "h6" })), stage: "已推送" };
   const rows = [listRow("PROJ-1", session(asking("要改嗎？"), { handle: "h1" })), pushed];
-  assert.deepEqual(Object.keys(replyList(pendingBlock(rows).join("\n")).by), ["PROJ-1"]);
+  assert.deepEqual(Object.keys(replyList(pendingBlock(rows).join("\n")).by), ["PROJ-1", "PROJ-6"]);
 });
 
 test("待回覆清單：代號沿用看板 tag，多 session 帶 #n，不另編流水號", () => {
@@ -1393,7 +1384,7 @@ test("送出後帶多個代號：仍有題目在等就印只含剩下題目的�
   assert.deepEqual(afterSendLines(rows, new Set(["PROJ-1", "PROJ-2"])), boardLines(rows));
 });
 
-test("清單格式：標題列只有「### 📋 待回覆」，表格欄位依序為狀態、代號、問題、選項、建議、你通常會回；選單每題一列帶圈號，授權是允許／拒絕，空格放—", () => {
+test("清單格式：標題列只有「### 📋 待回覆」，表格欄位依序為狀態、代號、問題、選項、建議；選單每題一列帶圈號，授權是允許／拒絕，空格放—", () => {
   const rows = [
     listRow("PROJ-6923", session({ kind: "waiting", menu: MENU }, { agent: { state: "waiting", toolName: "AskUserQuestion" } })),
     listRow("PROJ-7000", session({ kind: "permission", tool: "Bash", input: "ls" })),
@@ -1402,8 +1393,8 @@ test("清單格式：標題列只有「### 📋 待回覆」，表格欄位依�
   const list = replyList(pendingBlock(rows).join("\n"));
   assert.equal(list.head, "### 📋 待回覆");
   assert.equal(list.columns, LIST_HEAD);
-  assert.ok(list.rows.every((r) => r.length === 6));
-  assert.deepEqual(list.rows.map((r) => r.slice(0, 5)), [
+  assert.ok(list.rows.every((r) => r.length === 5));
+  assert.deepEqual(list.rows, [
     ["💬 等待回應", "PROJ-6923①", "要哪個顏色？", "a 紅／b 綠／c 藍／其他", "b 綠"],
     ["💬 等待回應", "PROJ-6923②", "要哪個尺寸？", "a S／b M／其他", "—"],
     ["🔐 等待授權", "PROJ-7000", "Bash ls", "允許／拒絕", "—"],
@@ -1443,7 +1434,7 @@ test("現在狀況：有 1 題以上在等回覆時看板後附同一份清單�
     mutatePs: (ps) => {
       permDone(ps);
       releaseBusy(ps);
-      Object.assign(agentIn(ps, "chris-proj-102-question")[0], { lastAssistantMessage: "做完了。" });
+      Object.assign(agentIn(ps, "chris-proj-102-question")[0], { state: "working", toolName: null });
     },
   });
   assert.equal(replyList(run("console.mjs", ["board", "--repo", app()], { dir: none }).out), null);
@@ -2916,7 +2907,7 @@ test("/goal 中控台各處：進行中時專注排隊列、灰色統計行、�
   assert.deepEqual(fresh(blocks(woke.out).reports).map((r) => r[0]), ["### ⏸ PROJ-101 回覆完畢"]);
 });
 
-test("API 錯誤停下：不用 Orca 給的最後回覆（空的或前一個工具的錯誤輸出），改印對話紀錄裡的錯誤訊息，狀態是回覆完畢", () => {
+test("API 錯誤停下：不用 Orca 給的最後回覆（空的或前一個工具的錯誤輸出），改印對話紀錄裡的錯誤訊息，狀態是回覆完畢", async () => {
   const dir = claudeProjectDir(path.join(tmp, "api-error"));
   fs.mkdirSync(dir, { recursive: true });
   const day = new Date().toISOString().slice(0, 10);
@@ -2937,6 +2928,8 @@ test("API 錯誤停下：不用 Orca 給的最後回覆（空的或前一個工�
   register("term_api_a", [failedTool, refused, tail]);
   register("term_api_b", [refused, tail]);
   register("term_api_c", [refused, assistantText("第 8 題記下了，網址是？")]);
+  // A test just before may have left lib.mjs's 2-second read of the log, from before these registrations.
+  await new Promise((resolve) => setTimeout(resolve, 2_100));
   assert.deepEqual(statusOf("term_api_a", "Exit code 1\n要繼續嗎？"), { kind: "done", text: `⚠️ ${error}` }, "前一個工具的錯誤輸出不當成回覆，也不因問號變成等你回應");
   assert.deepEqual(statusOf("term_api_b", ""), { kind: "done", text: `⚠️ ${error}` });
   assert.equal(statusOf("term_api_c", "第 8 題記下了，網址是？").kind, "waiting", "錯誤之後又正常回覆就照 Orca 的內容");
