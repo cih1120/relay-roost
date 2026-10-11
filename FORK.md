@@ -32,6 +32,14 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - 移除前讓各中控台結束自己的 watcher 執行，並用 `task-unbind` 解除各自的 Herdr 綁定；需接手時用同任務的 `watch.mjs --takeover`，只核對同範圍鎖與程序身分，不清理其他任務。移除後保留的設定與 registry 可供重新安裝沿用；任務及證據應先備份，不把清設定當成刪任務。
 - 正本看板不可覆寫任何已登錄本機證據（含冒號檔名與歷史報告）；證據父層已變成普通檔案時，不阻擋無關看板補建。看板目標本身仍須通過任務內路徑檢查。
 
+## 外觀設定
+
+- `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork` 是本 fork 的外觀，也是預設；`refined` 與 `classic` 是上游的兩種外觀，照上游原樣繪製。
+- 沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`；不認得的值提示一次。只設 `theme`、`motion` 或其他欄位不改變外觀。
+- `theme` 與 `motion` 只作用在 `refined`。`fork` 外觀不讀這兩個欄位：顏色固定來自 `hooks/board-theme.ts`，動態照常播放。
+- 綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀，不受 `appearance` 影響。
+- `fork` 這個值是暫名，定義只在 `hooks/console-theme.ts` 的 `FORK_APPEARANCE`。
+
 ## 本地合併紀錄
 
 - 基底更新至 upstream `4d65a17`（1.2.0）：納入精緻外觀、主題、CI 與分頁焦點保護；移除「狀態」攔截及回覆習慣記憶。既有 memory.md 保留、不讀寫。
@@ -74,3 +82,9 @@ Morgan checks the actual UI first; small upstream PRs are proposed directly only
 Local trials use README's `--plugin-dir` setup. Task mode is opt-in. The fork uses `fork-task-mode.json` in `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}`; task-directory precedence is `WORKTREE_CONSOLE_TASKS_DIR`, the fork's `tasksDir`, then `fork-tasks/` in that home. When the fork file is missing, a legacy `task-mode.json` is copied once only if `enabled` is boolean. PR #6 selections are ignored; the shared file is never changed or deleted. Migration keeps existing fork paths without moving tasks; explicit selections must not point at PR #6 v2 data.
 
 Disabling or uninstalling the plugin leaves configuration, tasks, commander registry entries and running watchers intact. `task-mode disable` disables global fork selection and also unbinds the current Herdr pane. Before removal, end each console's own watcher invocation and use `task-unbind` for its binding. `watch.mjs --takeover` only takes over the same scope after checking process identity; other tasks remain untouched. Keep task evidence backed up; clearing configuration is not task deletion.
+
+## Appearance setting
+
+`appearance` in `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/config.json` chooses the look of the session tabs and the focus band: `fork` is this fork's look and the default; `refined` and `classic` are upstream's two looks, drawn as upstream draws them. With no config.json, no `appearance`, or an unknown value the look is `fork`, and an unknown value is reported once. Setting only `theme`, `motion` or anything else does not change the look.
+
+`theme` and `motion` apply to `refined` only. The `fork` look reads neither: its colours come from `hooks/board-theme.ts` and its motion always plays. With a task bound, the 工作線 and 待辦 tabs are always the fork's, whatever `appearance` says. The value name `fork` is provisional and defined once, as `FORK_APPEARANCE` in `hooks/console-theme.ts`.

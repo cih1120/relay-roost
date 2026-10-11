@@ -185,10 +185,10 @@ test("真實終端：精緻版與經典版切分頁、重按同一分頁與上�
   }
 });
 
-// Without a config.json the session tabs draw the fork look, where the selected card carries its 查看問題 button right
-// after its name: every move reshapes the ring under the index the engine keeps.
+// In the fork look the selected card carries its 查看問題 button right after its name: every move reshapes the ring
+// under the index the engine keeps.
 test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移動後選中卡逐步正確，焦點反白只在選中的卡名上", { timeout: 60_000 }, async () => {
-  const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: null });
+  const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
   const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
   const read = () => {
     const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").map(line => line.indexOf("│", 40) < 0 ? "" : line.slice(line.indexOf("│", 40) + 1));
@@ -213,6 +213,20 @@ test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移�
       state = read();
       assert.ok(settled(state, card), `第 ${i + 1} 步 ${key} 之後焦點漂移：${JSON.stringify(state)}`);
     }
+  } finally {
+    await terminal.close();
+  }
+});
+
+test("真實終端：config.json 只設主題時仍是魔改版外觀", { timeout: 30_000 }, async () => {
+  const terminal = await terminalFixture({ counts: [2, 2, 0, 0], columns: 151, config: { theme: "dracula" } });
+  try {
+    // `open` waits for the fork look's barred selected row holding the focus.
+    await terminal.open();
+    const lines = terminal.capture().split("\n").map(line => line.indexOf("│", 40) < 0 ? "" : line.slice(line.indexOf("│", 40) + 1));
+    assert.ok(lines.some(line => line.startsWith("▌") && line.includes("reply0")), lines.join("\n"));
+    assert.ok(lines.some(line => line.includes("d: 密集  l: 圖例")), lines.join("\n"));
+    assert.ok(!lines.some(line => /^[║╔]/.test(line)), lines.join("\n"));
   } finally {
     await terminal.close();
   }

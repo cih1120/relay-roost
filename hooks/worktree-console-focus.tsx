@@ -3,7 +3,7 @@ import { BOARD_THEME, RAIL_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
-import { loadAppearance, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
+import { loadAppearance, DEFAULT_APPEARANCE, FORK_APPEARANCE, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
 import { statusCell, columns, truncateColumns } from './status-view.ts'
 
 type Session = {
@@ -289,10 +289,9 @@ function legendStep(dir: number): boolean {
   return true
 }
 let preferencesLoaded = false
-let appearance: Appearance = { appearance: 'refined', theme: 'neutral', motion: true }
-let forkAppearance = true
+let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
-const forkView = () => !!focus.taskBoard || forkAppearance
+const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
 const warned = new Set<string>()
 let doneOpen = false
 let timelineOpen = false
@@ -315,8 +314,7 @@ async function loadPreferences($: EngineInterface) {
   const home = await $.env.get('WORKTREE_CONSOLE_HOME') || `${await $.env.get('HOME')}/.config/worktree-console`
   const warnings: string[] = []
   let text = '{}'
-  forkAppearance = false
-  try { text = await $.fs.read(`${home}/config.json`) } catch { forkAppearance = true }
+  try { text = await $.fs.read(`${home}/config.json`) } catch {}
   appearance = loadAppearance(text, warnings)
   for (const message of warnings) if (!warned.has(message)) {
     warned.add(message)

@@ -3482,6 +3482,45 @@ test('refined：主要待回答每 900ms 閃爍，其餘問題維持實心圖標
   await ui.unmount()
 })
 
+test('設定檔：appearance 明確決定外觀；沒有檔案、沒有這個欄位、只設其他欄位或值不認得時都是魔改版外觀', async ($, on) => {
+  const w = world(pending())
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  // The fork look fills the selected card; upstream frames it, and only refined draws the status cell.
+  const look = async () => {
+    const card = await ui.find({ key: 'card:perm@1' })
+    if (card?.props.backgroundColor === BOARD_THEME.SEL && card.props.borderStyle === undefined) return 'fork'
+    if (card?.props.borderStyle !== 'double') return undefined
+    return (await ui.find({ key: 'status:perm@1' })) ? 'refined' : 'classic'
+  }
+  expect(await look()).toBe('fork')
+  for (const [config, expected] of [
+    [{}, 'fork'],
+    [{ theme: 'dracula' }, 'fork'],
+    [{ motion: false }, 'fork'],
+    [{ theme: 'gruvbox', motion: false, other: 1 }, 'fork'],
+    [{ appearance: 'fork' }, 'fork'],
+    [{ appearance: 'refined' }, 'refined'],
+    [{ appearance: 'classic' }, 'classic'],
+    [{ appearance: 'fork', theme: 'dracula' }, 'fork'],
+  ] as const) {
+    appearanceConfig.set(w, config)
+    await openPane($)
+    expect(await look()).toBe(expected)
+  }
+  expect(w.toasts).toEqual([])
+  appearanceConfig.set(w, { appearance: '錯誤外觀' })
+  await openPane($)
+  await openPane($)
+  expect(await look()).toBe('fork')
+  expect(w.toasts).toEqual(['config.json 的 appearance 不認得：錯誤外觀，改用 fork'])
+  appearanceConfig.delete(w)
+  await openPane($)
+  expect(await look()).toBe('fork')
+  await ui.unmount()
+})
+
 test('設定檔：不是中控台的分頁不讀 config.json，設定錯了也不跳提示；成為中控台後才提示一次', async ($, on) => {
   const w = world({ active: false })
   appearanceConfig.set(w, { theme: '不存在' })
@@ -3501,28 +3540,29 @@ test('設定檔：config.json 不是有效的 JSON 時跳一次提示並用預�
   await openPane($)
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   expect(w.toasts).toEqual(['config.json 不是有效的 JSON，外觀改用預設'])
-  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('cyan')
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.backgroundColor).toBe(BOARD_THEME.SEL)
   await ui.unmount()
 })
 
 test('refined：未設定欄位使用預設外觀，無效 appearance 與 motion 各提示一次', async ($, on) => {
   const w = world(pending())
-  const config: AppearanceConfig = {}
+  const config: AppearanceConfig = { appearance: 'refined' }
   appearanceConfig.set(w, config)
   await start($, on, w)
   await openPane($)
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   expect((await ui.find({ key: 'card:perm@1' }))?.text).toContain('◆ 待授權')
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('cyan')
   expect(w.toasts).toEqual([])
   config.appearance = '錯誤外觀'
   config.motion = '否'
   await openPane($)
   await openPane($)
   expect(w.toasts).toEqual([
-    'config.json 的 appearance 不認得：錯誤外觀，改用 refined',
+    'config.json 的 appearance 不認得：錯誤外觀，改用 fork',
     'config.json 的 motion 不認得：否，改用 true',
   ])
-  expect((await ui.find({ key: 'card:perm@1' }))?.props.borderColor).toBe('cyan')
+  expect((await ui.find({ key: 'card:perm@1' }))?.props.backgroundColor).toBe(BOARD_THEME.SEL)
   await ui.unmount()
 })
 
@@ -3678,7 +3718,7 @@ test('主題：每個主題的選取框強調色不等於任何狀態色，gruvb
 
 test('面板：命名主題最外層帶底色，中性與 classic 不增加底色', async ($, on) => {
   const w = world(pending())
-  const config: AppearanceConfig = { theme: 'dracula', motion: false }
+  const config: AppearanceConfig = { appearance: 'refined', theme: 'dracula', motion: false }
   appearanceConfig.set(w, config)
   await start($, on, w)
   await openPane($)

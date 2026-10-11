@@ -36,6 +36,7 @@ for (const name of [
   "outside Orca, or in a session that is not the console, nothing is drawn",
   "「狀態」 typed with mods goes on to the conversation as typed and opens nothing; the pane opens only from 0",
   "「狀態」 without mods goes on to the conversation untouched",
+  "設定檔：appearance 明確決定外觀；沒有檔案、沒有這個欄位、只設其他欄位或值不認得時都是魔改版外觀",
   "設定檔：不是中控台的分頁不讀 config.json，設定錯了也不跳提示；成為中控台後才提示一次",
   "設定檔：config.json 不是有效的 JSON 時跳一次提示並用預設外觀，重開面板不再重複",
   "寬度：✨ 算 2 欄，排隊名稱後的 ✨ 照 2 欄預留",

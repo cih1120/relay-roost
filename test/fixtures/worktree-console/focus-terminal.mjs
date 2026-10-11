@@ -20,8 +20,8 @@ export function focusFixture(counts, summaries = []) {
     sessions: [...queue, ...make("work", all - pending, { status: "執行中" }), ...make("archive", hidden, { archived: true }), ...make("idle", idle, { status: "閒置" })] };
 }
 
-// `appearance: null` leaves the console without a config.json, which is what shows the fork look on the session tabs.
-export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", source = process.env.WTC_FOCUS_SOURCE } = {}) {
+// `config` is the console's config.json as written; without an `appearance` in it the session tabs draw the fork look.
+export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", config = { appearance, motion: false }, source = process.env.WTC_FOCUS_SOURCE } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-focus-"));
   fs.mkdirSync(path.join(home, ".claude"));
   fs.writeFileSync(path.join(home, ".claude/.claude.json"), JSON.stringify({
@@ -47,7 +47,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   fs.writeFileSync(path.join(input, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fixture-input", version: "1.0.0" }));
   fs.writeFileSync(path.join(input, "hooks/hooks.json"), JSON.stringify({ modules: ["./fixture.tsx"] }));
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
-  on('fs.read', async () => ${appearance === null ? "{ throw new Error('no config.json') }" : `({ value: ${JSON.stringify(JSON.stringify({ appearance, motion: false }))} })`})
+  on('fs.read', async () => ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
   on('process.run', async () => ({ value: { exitCode: 0, stdout: ${JSON.stringify(JSON.stringify({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}) }))}, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
 }
@@ -67,7 +67,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   const capture = () => tmux("capture-pane", "-p", "-t", "fixture:0.0");
   const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
   // The prompt row is empty, and inside the panel the selected row (framed upstream, barred in the fork look) holds the inverse focus run.
-  const forkLook = !!taskBoard || appearance === null;
+  const forkLook = !!taskBoard || (config.appearance ?? "fork") === "fork";
   const ready = () => {
     const lines = tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n");
     const text = lines.map(plain);

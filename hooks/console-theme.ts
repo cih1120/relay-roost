@@ -7,9 +7,13 @@ export const THEMES = {
   gruvbox: palette('#ebdbb2', '#d5c4a1', '#bdae93', '#928374', '#fbf1c7', '#b8bb26', '#d3869b', '#fe8019', '#83a598', '#ff5c4d', '#282828'),
   light: palette('#394c52', '#4d6267', '#586e75', '#7f8f90', '#1f7a73', '#397900', '#a82b73', '#a34f00', '#1f5fa8', '#b62e32', '#fdf6e3'),
 } satisfies Record<string, ConsoleTheme>
-export type Appearance = { appearance: 'refined' | 'classic'; theme: keyof typeof THEMES; motion: boolean }
+// This fork's own look, and its default. The name is provisional; rename it here only.
+export const FORK_APPEARANCE = 'fork'
+const APPEARANCES = ['refined', 'classic', FORK_APPEARANCE] as const
+export type Appearance = { appearance: (typeof APPEARANCES)[number]; theme: keyof typeof THEMES; motion: boolean }
+export const DEFAULT_APPEARANCE: Appearance = { appearance: FORK_APPEARANCE, theme: 'neutral', motion: true }
 export function loadAppearance(text: string, warnings: string[]): Appearance {
-  const result: Appearance = { appearance: 'refined', theme: 'neutral', motion: true }
+  const result = { ...DEFAULT_APPEARANCE }
   let config: unknown
   try { config = JSON.parse(text) } catch {
     warnings.push('config.json 不是有效的 JSON，外觀改用預設')
@@ -20,7 +24,7 @@ export function loadAppearance(text: string, warnings: string[]): Appearance {
   for (const key of ['appearance', 'theme', 'motion'] as const) {
     const value = values[key]
     if (value === undefined) continue
-    const valid = key === 'appearance' ? value === 'refined' || value === 'classic' : key === 'theme' ? typeof value === 'string' && Object.hasOwn(THEMES, value) : typeof value === 'boolean'
+    const valid = key === 'appearance' ? APPEARANCES.some(name => name === value) : key === 'theme' ? typeof value === 'string' && Object.hasOwn(THEMES, value) : typeof value === 'boolean'
     if (valid) {
       if (key === 'appearance') result.appearance = value as Appearance['appearance']
       else if (key === 'theme') result.theme = value as Appearance['theme']
