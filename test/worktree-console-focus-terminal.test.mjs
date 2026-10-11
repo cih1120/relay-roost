@@ -184,3 +184,90 @@ test("真實終端：精緻版與經典版切分頁、重按同一分頁與上�
     }
   }
 });
+
+function taskFixture() {
+  const leaf = i => ({ id: `leaf${i}`, title: `待辦${i}`, status: "queued", tone: "queued", stars: 0, progress: null, at: null, blockers: [], children: [] });
+  const groups = Array.from({ length: 3 }, (_, i) => ({
+    ...leaf(i), id: `group${i}`, title: `group${i}`, progress: { done: 0, total: 1 }, children: [leaf(i)],
+  }));
+  return {
+    key: "terminal-task", name: "終端選取驗收", current: "總指揮", now: 1000, workers: 0, unacked: 0, orphanReports: [],
+    pending: ["決定第一項", "決定第二項", "決定第三項"], problems: [], notice: "",
+    sections: [{ key: "idle", symbol: "◦", label: "待辦", stars: 0, cards: groups.map(group => ({
+      key: group.id, name: group.title, line: null, detail: "", star: 0, at: null, state: "idle", status: "queued",
+    })) }],
+    todos: groups, timeline: [],
+  };
+}
+
+// Inspect the actual visible pane, including the host's inverse focus runs.
+function taskSelection(terminal) {
+  const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").flatMap(line => {
+    const at = line.indexOf("│", 40);
+    return at < 0 ? [] : [line.slice(at + 1)];
+  });
+  const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
+  const text = parts.map(plain);
+  const tab = text.find(line => line.includes("│ ⋄ 工作線 ⋄ │")) ? "task"
+    : text.find(line => line.includes("│ ⋄ 待辦")) ? "todo" : null;
+  const selected = tab === "task" ? text.find(line => line.startsWith("▌"))?.match(/group\d/)?.[0]
+    : parts.find(line => /48;2;68;71;90/.test(line) && /group\d/.test(plain(line)))?.match(/group\d/)?.[0];
+  const inverse = parts.filter(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].some(match => plain(match[1]).trim())).map(part => plain(part).trim());
+  return { tab, selected, inverse, screen: text.join("\n") };
+}
+
+async function taskStep(terminal, key, tab, selected) {
+  terminal.tmux("send-keys", "-t", "fixture:0.0", key);
+  try {
+    await terminal.waitFor(() => {
+      const state = taskSelection(terminal);
+      return state.tab === tab && state.selected === selected && state.inverse.some(label => label.includes(selected));
+    }, `${key} 後應在 ${tab} 選中且聚焦 ${selected}`);
+  } catch (error) {
+    throw new Error(`${error.message}\n${JSON.stringify(taskSelection(terminal))}\n${JSON.stringify(terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0"))}`, { cause: error });
+  }
+  // Re-read once the delayed re-focus has had its frames: the ring must not drift off the selected row.
+  await new Promise(resolve => setTimeout(resolve, 600));
+  const state = taskSelection(terminal);
+  assert.equal(state.selected, selected, state.screen);
+  assert.ok(state.inverse.length > 0 && state.inverse.every(label => label.includes(selected)), JSON.stringify(state));
+}
+
+test("真實終端 4a：工作線切走再按 t，第一個 ↓ 只移到下一列", { timeout: 30_000 }, async () => {
+  const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+  try {
+    await terminal.open();
+    await taskStep(terminal, "g", "todo", "group0");
+    await taskStep(terminal, "Down", "todo", "group1");
+    await taskStep(terminal, "Down", "todo", "group2");
+    await taskStep(terminal, "Up", "todo", "group1");
+    await taskStep(terminal, "t", "task", "group0");
+    await taskStep(terminal, "Down", "task", "group1");
+  } finally { await terminal.close(); }
+});
+
+test("真實終端 4b：待辦選第二組後切走再按 g，第一個 ↓ 移到第三組", { timeout: 30_000 }, async () => {
+  const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+  try {
+    await terminal.open();
+    await taskStep(terminal, "g", "todo", "group0");
+    await taskStep(terminal, "Down", "todo", "group1");
+    await taskStep(terminal, "t", "task", "group0");
+    await taskStep(terminal, "g", "todo", "group1");
+    await taskStep(terminal, "Down", "todo", "group2");
+  } finally { await terminal.close(); }
+});
+
+test("真實終端 4c：約 13 列終端切 t／g 後選取列仍在實際可見區", { timeout: 30_000 }, async () => {
+  const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+  try {
+    await terminal.open();
+    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "13");
+    assert.equal(terminal.tmux("display-message", "-p", "-t", "fixture:0", "#{window_height}").trim(), "13");
+    await taskStep(terminal, "g", "todo", "group0");
+    await taskStep(terminal, "Down", "todo", "group1");
+    await taskStep(terminal, "t", "task", "group0");
+    await taskStep(terminal, "Down", "task", "group1");
+    await taskStep(terminal, "g", "todo", "group1");
+  } finally { await terminal.close(); }
+});

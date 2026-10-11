@@ -20,7 +20,8 @@ export function focusFixture(counts, summaries = []) {
     sessions: [...queue, ...make("work", all - pending, { status: "執行中" }), ...make("archive", hidden, { archived: true }), ...make("idle", idle, { status: "閒置" })] };
 }
 
-export async function terminalFixture({ counts, summaries, columns = 120, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", source = process.env.WTC_FOCUS_SOURCE } = {}) {
+// `appearance: null` leaves the console without a config.json, which is what shows the fork look on the session tabs.
+export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", source = process.env.WTC_FOCUS_SOURCE } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-focus-"));
   const consoleHome = path.join(home, "console");
   fs.mkdirSync(consoleHome);
@@ -40,9 +41,9 @@ export async function terminalFixture({ counts, summaries, columns = 120, socket
   fs.writeFileSync(path.join(input, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fixture-input", version: "1.0.0" }));
   fs.writeFileSync(path.join(input, "hooks/hooks.json"), JSON.stringify({ modules: ["./fixture.tsx"] }));
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
-  on('fs.read', async () => ({ value: ${JSON.stringify(JSON.stringify({ appearance, motion: false }))} }))
+  on('fs.read', async () => ${appearance === null ? "{ throw new Error('no config.json') }" : `({ value: ${JSON.stringify(JSON.stringify({ appearance, motion: false }))} })`})
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
-  on('process.run', async () => ({ value: { exitCode: 0, stdout: ${JSON.stringify(JSON.stringify(focusFixture(counts, summaries)))}, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', async () => ({ value: { exitCode: 0, stdout: ${JSON.stringify(JSON.stringify({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}) }))}, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
 }
 `);
   const tmux = (...args) => {
@@ -53,22 +54,23 @@ export async function terminalFixture({ counts, summaries, columns = 120, socket
   const env = { PATH: process.env.PATH, HOME: process.env.HOME,
     ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
     WORKTREE_CONSOLE_HOME: consoleHome,
-    ANTHROPIC_API_KEY: "fixture-no-network", ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", TERM: "xterm-256color", LANG: "en_US.UTF-8" };
+    ANTHROPIC_AUTH_TOKEN: "fixture-no-network", ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+    CLAUDE_CODE_NO_FLICKER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FORCE_COLOR: "3", COLORTERM: "truecolor", TERM: "xterm-256color", LANG: "en_US.UTF-8" };
   const launch = spawnSync("tmux", ["-L", socket, "-f", "/dev/null", "new-session", "-d", "-s", "fixture", "-x", String(columns), "-y", "48", "-c", home,
     "env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), "claude", "--plugin-dir", plugin, "--plugin-dir", input, "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"enabledPlugins":{"worktree-console@worktree-console":false,"focus-show@worktree-console":false},"skipDangerousModePermissionPrompt":true}', "--dangerously-skip-permissions"], { encoding: "utf8" });
   assert.equal(launch.status, 0, launch.stderr);
   const capture = () => tmux("capture-pane", "-p", "-t", "fixture:0.0");
   const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
-  // The prompt row is empty, and inside the panel the framed card's name is the inverse focus run.
+  // The prompt row is empty, and inside the panel the selected row (framed upstream, barred in the fork look) holds the inverse focus run.
+  const forkLook = !!taskBoard || appearance === null;
   const ready = () => {
     const lines = tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n");
     const text = lines.map(plain);
     const prompt = text.find(line => line.startsWith("❯"));
-    if (!prompt || !/^❯\s*(?:│|$)/.test(prompt) || !text.some(line => line.includes("│q:"))) return false;
+    if (!prompt || !/^❯\s*(?:│|$)/.test(prompt) || !text.some(line => line.includes(taskBoard ? "工作線" : "│q:"))) return false;
     return lines.some((line, i) => {
       const at = text[i].indexOf("│", 40);
-      if (at < 0 || !text[i].slice(at + 1).startsWith("║")) return false;
+      if (at < 0 || !text[i].slice(at + 1).startsWith(forkLook ? "▌" : "║")) return false;
       return /\x1b\[7m[^\x1b]*\S/.test(line);
     });
   };
@@ -84,6 +86,13 @@ export async function terminalFixture({ counts, summaries, columns = 120, socket
   return {
     home, tmux, capture, waitFor,
     async open() {
+      const startup = await waitFor(frame => frame.includes("0: 面板") || frame.includes("Yes, I trust this folder"), "等待專注列或本次臨時資料夾確認");
+      if (startup.includes("Yes, I trust this folder")) {
+        await delay(600);
+        tmux("send-keys", "-t", "fixture:0.0", "Down");
+        await waitFor(frame => frame.includes("❯ Yes, I trust this folder"), "僅確認本次測試建立的臨時資料夾");
+        tmux("send-keys", "-t", "fixture:0.0", "Enter");
+      }
       await waitFor(frame => frame.includes("0: 面板"), "等待假資料專注列");
       // The band's digits arm only once the engine has laid out its window, some 500ms after it first paints; a `0`
       // before that stays typed in the prompt (an armed one shows there briefly too, then opens the panel and is wiped).
