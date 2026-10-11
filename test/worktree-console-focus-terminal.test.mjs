@@ -225,7 +225,7 @@ test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移�
 
 // A poll that takes a row away shifts every button after it, while the engine keeps the place it had.
 for (const dense of [false, true]) {
-  test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡後焦點留在選中的卡名，下一個 ↓ 只移一張`, { timeout: 60_000 }, async () => {
+  test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡或選中的卡後焦點在選中的卡名，下一個 ↓ 只移一張`, { timeout: 60_000 }, async () => {
     const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
     try {
       await terminal.open();
@@ -238,6 +238,12 @@ for (const dense of [false, true]) {
       await terminal.waitFor(frame => !frame.includes("reply1"), "等待輪詢拿掉 reply1");
       await sessionStep(terminal, null, "reply2");
       await sessionStep(terminal, "Down", "reply3");
+      // Taking the selected card itself away hands the selection, and the focus with it, to the first card.
+      const gone = ["reply1", "reply3"];
+      terminal.serve({ ...focus, queue: focus.queue.filter(item => !gone.includes(item.key.replace(/@1$/, ""))), sessions: focus.sessions.filter(session => !gone.includes(session.tag)) });
+      await terminal.waitFor(frame => !frame.includes("reply3"), "等待輪詢拿掉 reply3");
+      await sessionStep(terminal, null, "reply0");
+      await sessionStep(terminal, "Down", "reply2");
     } finally {
       await terminal.close();
     }
