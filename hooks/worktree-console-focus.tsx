@@ -926,6 +926,8 @@ export const register: Register = on => {
     if (tab === 'task') taskSel = target.key
     else sel = target.key
     follow = true
+    // The selected card's actions sit right after its name, so a move shifts the ring under the index the engine keeps.
+    if (forkView() && !dense && target.key !== chosen) startRepin()
     $.ui.invalidate('ui.render')
     const want = `name:${target.key}`
     const res = await next({ ...e, element: want })
@@ -1882,6 +1884,11 @@ export const register: Register = on => {
         })}
       </Box>
     )
+    const at = (drawing += 1)
+    if (repin) {
+      const gen = repinGen
+      $.clock.after(FRAME_MS, () => void focusSel($, at, gen))
+    }
     return (
       <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? e.props.scroll.bodyRows : undefined}>
         {tabs}

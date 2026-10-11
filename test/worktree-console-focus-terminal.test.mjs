@@ -185,6 +185,39 @@ test("真實終端：精緻版與經典版切分頁、重按同一分頁與上�
   }
 });
 
+// Without a config.json the session tabs draw the fork look, where the selected card carries its 查看問題 button right
+// after its name: every move reshapes the ring under the index the engine keeps.
+test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移動後選中卡逐步正確，焦點反白只在選中的卡名上", { timeout: 60_000 }, async () => {
+  const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: null });
+  const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
+  const read = () => {
+    const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").map(line => line.indexOf("│", 40) < 0 ? "" : line.slice(line.indexOf("│", 40) + 1));
+    const selected = parts.map(plain).filter(line => line.startsWith("▌")).map(line => line.match(/\b(reply|work)\d\b/)?.[0]);
+    const inverse = parts.flatMap(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].map(match => plain(match[1]).trim())).filter(Boolean);
+    return { selected, inverse };
+  };
+  const settled = (state, card) => state.selected.length === 1 && state.selected[0] === card && state.inverse.length > 0 && state.inverse.every(label => label === card);
+  try {
+    await terminal.open();
+    const steps = [["w", "reply0"], ["Down", "reply1"], ["Down", "reply2"], ["Up", "reply1"], ["Up", "reply0"], ["q", "reply0"], ["Down", "reply1"], ["Up", "reply0"]];
+    for (const [i, [key, card]] of steps.entries()) {
+      terminal.tmux("send-keys", "-t", "fixture:0.0", key);
+      const deadline = Date.now() + 5_000;
+      let state = read();
+      while (Date.now() < deadline && !settled(state, card)) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        state = read();
+      }
+      assert.ok(settled(state, card), `第 ${i + 1} 步 ${key} 後應選中 ${card}，焦點反白在它的名字上：${JSON.stringify(state)}`);
+      await new Promise(resolve => setTimeout(resolve, 600));
+      state = read();
+      assert.ok(settled(state, card), `第 ${i + 1} 步 ${key} 之後焦點漂移：${JSON.stringify(state)}`);
+    }
+  } finally {
+    await terminal.close();
+  }
+});
+
 function taskFixture() {
   const leaf = i => ({ id: `leaf${i}`, title: `待辦${i}`, status: "queued", tone: "queued", stars: 0, progress: null, at: null, blockers: [], children: [] });
   const groups = Array.from({ length: 3 }, (_, i) => ({
