@@ -259,6 +259,7 @@ let animationTick = 0
 let animation: Timer | null = null
 let animatedPrimary: string | null = null
 let paneKeys: string[] = []
+let animatedKeys: string[] = []
 let bandKey: string | null = null
 let visibleTasks: TaskCard[] = []
 let paneOpen = false
@@ -401,6 +402,7 @@ const elapsed = (at: number | null, now: number) => {
 function syncAnimation($: EngineInterface, consume = false) {
   const visible = paneOpen ? [...paneKeys, ...visibleTasks.map(card => card.key)] : []
   if (bandKey) visible.unshift(bandKey)
+  animatedKeys = visible
   const writing = commanderVisible && focus.commander?.handoff?.state === 'writing'
   permissionVisible = visible.some(key => byKey(key)?.status === '等待授權' || focus.taskBoard?.sections.some(section => section.key === 'permission' && section.cards.some(card => card.key === key)))
   eventKey = visible.find(key => {
@@ -422,7 +424,7 @@ function syncAnimation($: EngineInterface, consume = false) {
     animationTick = 0
   } else if (!animation) {
     const signature = () => {
-      if (!forkView()) return visible.map(key => {
+      if (!forkView()) return animatedKeys.map(key => {
         const cell = statusCell(byKey(key)?.status ?? '', animationTick, { primary: key === primaryKey(), animated: appearance.motion })
         return `${cell.glyph}:${cell.glyphColor}`
       }).join(',')

@@ -688,7 +688,7 @@ test('band: 8 only ever defers; nothing goes into the prompt box', async ($, on)
 
 
 const queued = (n: number) => Array.from({ length: n }, (_, i) => card(`q${i}`))
-const chosenTag = async (ui: any) => (await ui.findAll({ type: 'Box' })).find((b: any) => b.key?.startsWith('card:') && b.props.backgroundColor === BOARD_THEME.SEL)?.key.slice(5).replace(/@1$/, '')
+const chosenTag = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).find(box => box.key?.startsWith('card:') && (box.props.backgroundColor === BOARD_THEME.SEL || box.props.borderStyle === 'double'))?.key?.slice(5).replace(/@1$/, '')
 // No terminal layout geometry in the kit: use the renderer's viewport predicate and mounted row heights.
 const drawnTags = async (ui: Mounted) => {
   const boxes = await ui.findAll({ type: 'Box' })
@@ -709,24 +709,16 @@ const drawnTags = async (ui: Mounted) => {
   }
   return tags
 }
-// Follow explicit ui.focus calls too: switching tabs places focus on the new selection.
-// Each simulated arrow then steps one Button in the mounted order.
+// ↑↓ as the engine moves them: one Button back or forth from the place it keeps. The pin the pane asks from a clock
+// callback, a frame after a tab switch or a move, does not land in the kit, so it is stood in for here; the terminal
+// tests cover the pin itself.
 function arrows($: any, ui: any, w: World) {
-  let at: number | null = null
-  const buttons = async () => (await ui.findAll({ type: 'Button' })).map((b: any) => b.key) as string[]
   return async (dir: 1 | -1) => {
-    let keys = await buttons()
-    if (at === null || w.focused.at(-1) !== `name:${keyOf(await chosenTag(ui))}`) {
-      await $.ui.focus({ component: 'Pane', requestId: PANE, plugin: PLUGIN, element: `name:${keyOf(await chosenTag(ui))}`, origin: { kind: 'plugin', name: PLUGIN } } as any)
-      keys = await buttons()
-      at = keys.indexOf(w.focused.at(-1)!)
-    }
-    const focused = keys.indexOf(w.focused.at(-1) ?? '')
-    if (focused >= 0) at = focused
+    const keys = (await ui.findAll({ type: 'Button' })).map((b: any) => b.key) as string[]
+    const pinned = `name:${keyOf(await chosenTag(ui))}`
+    await $.ui.focus({ component: 'Pane', requestId: PANE, plugin: PLUGIN, element: pinned, origin: { kind: 'plugin', name: PLUGIN } } as any)
     const n = keys.length
-    const element = at < n ? keys[(at + dir + n) % n] : keys[dir === 1 ? 0 : n - 1]
-    await $.ui.focus({ component: 'Pane', requestId: PANE, plugin: PLUGIN, element, origin: { kind: 'person' } } as any)
-    at = (await buttons()).indexOf(w.focused.at(-1)!)
+    await $.ui.focus({ component: 'Pane', requestId: PANE, plugin: PLUGIN, element: keys[(keys.indexOf(pinned) + dir + n) % n], origin: { kind: 'person' } } as any)
   }
 }
 
