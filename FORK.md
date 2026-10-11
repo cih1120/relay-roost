@@ -46,7 +46,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - Fork 保留設定隔離、證據路徑保護、task-state 交易與補收、Herdr 本 pane 綁定、scoped watcher／交棒、總指揮操作、雙層專注帶、面板密度／圖例及魔改版符號。工作線與待辦沿用上游延後到繪製完成的焦點機制，並在切頁時揭露選取列。
 - `CHANGELOG.md` 跟隨上游版本；fork-only 改動記在本檔，不另發布或修改安裝中的 plugin。
 - 合併後的 Focus 補修：魔改版外觀的 session 分頁沿用上游延後到繪製完成的焦點機制；選中卡的操作按鈕緊接在卡名之後，切分頁或上下移動都會讓按鈕順序改變，因此每次移動後重新把焦點釘回選中的卡名（引擎只記按鈕位置，不記是哪顆按鈕）。授權動畫讀取目前可見項目，不保留開面板前的可見清單。
-- prune 移除工作樹前沿用任務 ownership 的新鮮檢查，來源無法確認時保留工作樹與分支。
+- prune 移除工作樹前沿用任務 ownership 的新鮮檢查，不在 Orca 或 herdr 裡也一樣；來源無法確認時保留工作樹與分支。
 - 上游主題與經典外觀在 hooks 內自帶色碼，「hooks 的 hex 色碼只放在 board-theme.ts」的檢查不再成立，已移除。
 - 真實終端測試沿用上游缺 tmux 的略過／CI 失敗規則，補上工作線與待辦返回後第一個 ↓、開啟面板後縮至 13 列的可見選取，以及魔改版外觀 session 分頁的選取與焦點。沿用上游的臨時 HOME／CLAUDE_CONFIG_DIR 與預先寫好的設定，另加臨時 WORKTREE_CONSOLE_HOME，不讀寫本機的 Claude Code 設定、安裝中的 plugin 或使用者中控台設定。
 

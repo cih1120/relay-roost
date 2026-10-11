@@ -258,3 +258,17 @@ console.log(JSON.stringify({ok:true,result:{worktrees:[]}}));
   assert.equal(fs.existsSync(wt), true);
   assert.ok(branches(main).includes("feat/owned"));
 });
+
+test("prune --apply：不在 Orca 或 herdr 裡也先確認任務歸屬，無法確認時保留 worktree 與 branch", () => {
+  const { base, main } = repo("ownership-offline");
+  merged(main, "feat/owned");
+  const wt = path.join(base, "wt-owned");
+  sh(main, "worktree", "add", "-q", wt, "feat/owned");
+  const registry = path.join(base, "unreadable-registry");
+  fs.writeFileSync(registry, "不是目錄");
+  const res = run(main, ["--apply"], { env: { COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(base, "receipts") } });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, /\[feat\/owned\] 未清理：.*無法確認歸屬/);
+  assert.equal(fs.existsSync(wt), true);
+  assert.ok(branches(main).includes("feat/owned"));
+});

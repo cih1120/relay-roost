@@ -1426,14 +1426,13 @@ function prune() {
   let failed = 0;
   for (const r of candidates) {
     if (r.path) {
-      const terminal = maybeTerminals();
-      if (terminal) {
-        const decision = checkMutation(terminal, { path: r.path });
-        if (!decision.ok) {
-          console.log(`[${r.branch}] 未清理：${decision.reason}`);
-          failed++;
-          continue;
-        }
+      // Outside Orca and herdr there is no manager to re-read sessions from: with ownership records present the check
+      // then refuses, and with none it passes.
+      const decision = checkMutation(maybeTerminals(), { path: r.path });
+      if (!decision.ok) {
+        console.log(`[${r.branch}] 未清理：${decision.reason}`);
+        failed++;
+        continue;
       }
       const removed = git(main, ["worktree", "remove", r.path]);
       if (!removed.ok) {
