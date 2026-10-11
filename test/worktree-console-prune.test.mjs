@@ -236,3 +236,25 @@ exit $rc
   assert.equal(fs.existsSync(wt), false);
   assert.equal(sh(main, "rev-parse", "feat/s"), late);
 });
+
+test("prune --apply：無法重新確認任務歸屬時保留 worktree 與 branch", () => {
+  const { base, main } = repo("ownership");
+  merged(main, "feat/owned");
+  const wt = path.join(base, "wt-owned");
+  sh(main, "worktree", "add", "-q", wt, "feat/owned");
+  const orca = path.join(base, "orca");
+  fs.writeFileSync(orca, `#!/usr/bin/env node
+console.log(JSON.stringify({ok:true,result:{worktrees:[]}}));
+`);
+  fs.chmodSync(orca, 0o755);
+  const registry = path.join(base, "unreadable-registry");
+  fs.writeFileSync(registry, "不是目錄");
+  const res = run(main, ["--apply"], { env: {
+    ORCA_BIN: orca, ORCA_TERMINAL_HANDLE: "fixture",
+    COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(base, "receipts"),
+  } });
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, /\[feat\/owned\] 未清理：.*無法確認歸屬/);
+  assert.equal(fs.existsSync(wt), true);
+  assert.ok(branches(main).includes("feat/owned"));
+});

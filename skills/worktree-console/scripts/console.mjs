@@ -1426,6 +1426,15 @@ function prune() {
   let failed = 0;
   for (const r of candidates) {
     if (r.path) {
+      const terminal = maybeTerminals();
+      if (terminal) {
+        const decision = checkMutation(terminal, { path: r.path });
+        if (!decision.ok) {
+          console.log(`[${r.branch}] 未清理：${decision.reason}`);
+          failed++;
+          continue;
+        }
+      }
       const removed = git(main, ["worktree", "remove", r.path]);
       if (!removed.ok) {
         console.log(`[${r.branch}] 未清理：移除 worktree 失敗：${removed.err}`);
