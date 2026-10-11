@@ -3544,7 +3544,7 @@ test('設定檔：config.json 不是有效的 JSON 時跳一次提示並用預�
   await ui.unmount()
 })
 
-test('refined：未設定欄位使用預設外觀，無效 appearance 與 motion 各提示一次', async ($, on) => {
+test('refined：未設定的 theme 與 motion 使用預設值；無效 appearance 與 motion 各提示一次，外觀退回魔改版', async ($, on) => {
   const w = world(pending())
   const config: AppearanceConfig = { appearance: 'refined' }
   appearanceConfig.set(w, config)

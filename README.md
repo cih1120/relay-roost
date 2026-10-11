@@ -117,11 +117,11 @@ Fork 設定放在 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tas
 Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ✶ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 ### 外觀設定
 
-`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`theme` 與 `motion` 只作用在 `refined`，`fork` 外觀不讀這兩個欄位。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀，其中的 default 指上游的預設。
+`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`theme` 與 `motion` 只作用在 `refined`，`fork` 外觀不讀這兩個欄位。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
 
 ## Appearance
 
-The focus panel uses the `refined` appearance by default: compact status icons and a matching focus band. Each status has its own colour (工作中 green, 待回答 yellow, 待授權 bright magenta, 已回覆 bright cyan, 異常 bright red, 閒置 grey). The stage is a quiet grey tag at the right of the card header from 46 columns up, and the first item of the bottom row below that; 未開工 is not shown. The focus band's name is no longer focusable or clickable; use `9: 顯示問題` to show the question. In both appearances a tab key (pressed again too) puts the selection and keyboard focus on that tab's first card, ↓ then moves one card from there, and `0` opens the panel on 待回覆 with the band's question selected; the other shortcuts and session data are unchanged.
+In this fork the focus panel uses the `fork` appearance by default (see 外觀設定 above); `refined` and `classic` are chosen explicitly with `appearance`. The `refined` appearance has compact status icons and a matching focus band. Each status has its own colour (工作中 green, 待回答 yellow, 待授權 bright magenta, 已回覆 bright cyan, 異常 bright red, 閒置 grey). The stage is a quiet grey tag at the right of the card header from 46 columns up, and the first item of the bottom row below that; 未開工 is not shown. The focus band's name is no longer focusable or clickable; use `9: 顯示問題` to show the question. In both appearances a tab key (pressed again too) puts the selection and keyboard focus on that tab's first card, ↓ then moves one card from there, and `0` opens the panel on 待回覆 with the band's question selected; the other shortcuts and session data are unchanged.
 
 Add these keys to your existing `~/.config/worktree-console/config.json` (or `$WORKTREE_CONSOLE_HOME/config.json`); keep any other settings:
 
@@ -133,7 +133,7 @@ Add these keys to your existing `~/.config/worktree-console/config.json` (or `$W
 }
 ```
 
-- **appearance:** `refined` (default) or `classic`. Choose `classic` for the original look of the panel and focus band; it ignores the theme, and uses the same tab and card focus behaviour as `refined`.
+- **appearance:** `fork` (this fork's default), `refined` or `classic`. Choose `classic` for the original look of the panel and focus band; it ignores the theme, and uses the same tab and card focus behaviour as `refined`.
 - **theme:** `neutral` (default, uses terminal colors), `neutral-light`, `dracula`, `gruvbox`, or `light`. `neutral` leaves foreground text in your terminal's default color.
 - **motion:** `true` (default) alternates ◆/◇ every 900ms only for the primary question. The current item takes priority, otherwise the first queued question or authorization request does. Every visible authorization ◆ breathes in sync: 1.2 seconds in the blocked color, then 0.6 seconds dim; the label and focus-band rail keep the blocked color. Working sessions and errors stay still. `false` keeps all icons at their initial frame and disables the animation timer.
 
@@ -161,7 +161,7 @@ Run tests inside a herdr tab as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORK
 
 M3b 的 Focus 測試使用實際 CLI 案例擷取的純資料 fixtures（測試沙盒不允許 Node 模組）；修改模型契約時先執行 `node test/fixtures/capture-m3b-focus.mjs` 更新，再執行上述測試。
 
-真實終端畫面回歸測試另需 `tmux` 與支援 mods 的 `claude`。單獨執行：`node --test test/worktree-console-focus-terminal.test.mjs`；使用臨時 `WORKTREE_CONSOLE_HOME`、假資料及獨立 tmux socket，不改 `HOME`／`CLAUDE_CONFIG_DIR`，不讀取現有中控台狀態。本機沒有 `tmux` 時這些測試會略過並寫明原因；CI（設了 `CI` 環境變數）上沒有 `tmux` 則直接失敗。CI 由 `.github/workflows/ci.yml` 執行：安裝固定版本的 `@anthropic-ai/claude-code` 與 `tmux`，跑 `npm test`、`claude plugin test .` 與 `claude plugin test mods/focus-show`。
+真實終端畫面回歸測試另需 `tmux` 與支援 mods 的 `claude`。單獨執行：`node --test test/worktree-console-focus-terminal.test.mjs`；使用臨時 `HOME`／`CLAUDE_CONFIG_DIR`（設定預先寫好，不需登入）、臨時 `WORKTREE_CONSOLE_HOME`、假資料及獨立 tmux socket，不讀寫本機的 Claude Code 設定與現有中控台狀態。本機沒有 `tmux` 時這些測試會略過並寫明原因；CI（設了 `CI` 環境變數）上沒有 `tmux` 則直接失敗。CI 由 `.github/workflows/ci.yml` 執行：安裝固定版本的 `@anthropic-ai/claude-code` 與 `tmux`，跑 `npm test`、`claude plugin test .` 與 `claude plugin test mods/focus-show`。
 
 To try a local checkout without replacing your installed copy:
 
