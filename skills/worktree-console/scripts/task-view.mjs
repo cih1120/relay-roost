@@ -51,8 +51,9 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       const at = changedAt(item);
       // A group shows its tree's status, the same one that placed it in this section; its children keep their own.
       section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: item.title, rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextAction].filter(Boolean).join("："), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
-      item.children.forEach((child, index) => {
-        const last = index === item.children.length - 1;
+      // A live tree leaves its cancelled children out, as 待辦 does; they show only inside a tree that folded into 已完成.
+      item.children.filter(child => section.key === "done" || child.status !== "cancelled").forEach((child, index, shown) => {
+        const last = index === shown.length - 1;
         addItem(section, child, continuation + (last ? "╰─ " : "├─ "), continuation + (last ? "   " : "│  "));
       });
     }

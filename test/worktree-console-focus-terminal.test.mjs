@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { focusFixture, terminalFixture } from "./fixtures/worktree-console/focus-terminal.mjs";
+import { focusFixture, terminalFixture, uiBoard } from "./fixtures/worktree-console/focus-terminal.mjs";
 
 // Locally a missing tmux skips these with the reason; on CI it fails, so they are never skipped unnoticed.
 const noTmux = spawnSync("tmux", ["-V"]).status !== 0;
@@ -410,3 +410,33 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
     } finally { await terminal.close(); }
   });
 }
+
+test("真實終端：群組是 S1 底的粗體色帶、項目無底無粗體，兩條線夾住固定高度的視窗並標出窗外項數", { timeout: 60_000 }, async () => {
+  const { taskBoard, commander } = uiBoard();
+  const terminal = await terminalFixture({ taskBoard, commander, columns: 117 });
+  try {
+    await terminal.open();
+    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "22");
+    terminal.tmux("send-keys", "-t", "fixture:0.0", "t");
+    for (let i = 0; i < 12; i++) {
+      terminal.tmux("send-keys", "-t", "fixture:0.0", "Down");
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    await terminal.waitFor(frame => frame.includes("↑ 3 項") || /↑ \d+ 項/.test(frame), "等待頂線的 ↑ N 項");
+    const raw = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").flatMap(line => {
+      const at = line.indexOf("\x1b[38;2;177;185;249m\x1b[48;2;38;38;38m│");
+      return at < 0 ? [] : [line.slice(at)];
+    });
+    const plain = raw.map(line => line.replace(/\x1b\[[0-9;:]*m/g, ""));
+    const group = raw.find((line, i) => /^│ ◦ 最終 retro/.test(plain[i]));
+    assert.ok(group, plain.join("\n"));
+    assert.ok(group.includes("48;2;52;55;70") && /\x1b\[1m/.test(group), JSON.stringify(group));
+    const item = raw.find((line, i) => /^│ [├╰]─ ◦ /.test(plain[i]));
+    assert.ok(item && !/\x1b\[1m/.test(item) && !item.includes("48;2;52;55;70"), JSON.stringify(item));
+    const top = plain.findIndex(line => /^│─┘/.test(line));
+    const bottom = plain.findIndex(line => /^│d: 密集/.test(line));
+    assert.ok(top >= 0 && bottom > top, plain.join("\n"));
+    assert.match(plain[top], /─ ↑ \d+ 項$/);
+    assert.match(plain[bottom], /─ ↓ \d+ 項$/);
+  } finally { await terminal.close(); }
+});

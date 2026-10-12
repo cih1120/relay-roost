@@ -21,7 +21,7 @@ export function focusFixture(counts, summaries = []) {
 }
 
 // `config` is the console's config.json as written; without an `appearance` in it the session tabs draw the fork look.
-export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", config = { appearance, motion: false }, source = process.env.WTC_FOCUS_SOURCE } = {}) {
+export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, commander, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", config = { appearance, motion: false }, source = process.env.WTC_FOCUS_SOURCE } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-focus-"));
   fs.mkdirSync(path.join(home, ".claude"));
   fs.writeFileSync(path.join(home, ".claude/.claude.json"), JSON.stringify({
@@ -49,7 +49,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   // Every poll reads what the console answers from this file, so a test can change it while the panel is open.
   const answer = path.join(fs.realpathSync(home), "focus.json");
   const serve = focus => fs.writeFileSync(answer, JSON.stringify(focus));
-  serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}) });
+  serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}), ...(commander ? { commander } : {}) });
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
   on('fs.read', async (_$, e, next) => e.path === ${JSON.stringify(answer)} ? next(e) : ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
@@ -142,5 +142,40 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
       await delay(500);
       fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
+  };
+}
+
+// A bound task drawn the way the console's task view emits it: four live groups with 18 items, one finished group that
+// still holds a cancelled item. `todos` is the same tree for the 待辦 tab, where the live group keeps a cancelled child
+// the tab must leave out.
+export function uiBoard({ commander = true } = {}) {
+  const now = 6_000_000;
+  const at = now - 3 * 60_000;
+  const groups = [
+    ["魔改版自動交棒整併", ["三個通用設定（step 10）", "交棒前先查背景工作（step 11）", "acme-storefront 那一半", "review＋隔離演練", "套用新版並關掉舊的自動觸發"]],
+    ["最終 retro（施工暫停中）", ["任務模式直接套給 Morgan 看", "回顧魔改版分支", "整理上游差異", "寫最終報告"]],
+    ["UI 試用修正", ["工作線群組與項目分開", "捲動範圍", "Pin／Ping 圖例", "已取消項目與提醒"]],
+    ["遠端驗證", ["Herdr 實機檢查", "遠端瀏覽器測試", "看板標籤影子試驗", "回滾演練", "收尾"]],
+  ];
+  const next = { "三個通用設定（step 10）": "Sonnet 施工中，等回報", "Herdr 實機檢查": "等 Morgan" };
+  const cards = [];
+  groups.forEach(([title, items], g) => {
+    cards.push({ key: `t:item:g${g}`, name: title, line: null, detail: "", star: 0, at, rails: "", status: "queued", state: "idle", progress: { done: 0, total: items.length } });
+    items.forEach((name, i) => cards.push({ key: `t:item:g${g}i${i}`, name, line: null, detail: next[name] ?? "", star: 0, at, rails: i === items.length - 1 ? "╰─ " : "├─ ", status: "queued", state: "idle" }));
+  });
+  const done = [{ key: "t:item:e", name: "已完成的舊工作", line: null, detail: "", star: 0, at, rails: "", status: "done", state: "done", progress: { done: 1, total: 1 } },
+    { key: "t:item:e0", name: "舊檢查", line: null, detail: "", star: 0, at, rails: "├─ ", status: "done", state: "done" },
+    { key: "t:item:e1", name: "不做了的提醒", line: null, detail: "已取消", star: 0, at, rails: "╰─ ", status: "cancelled", state: "done" }];
+  const leaf = (id, title, status = "queued") => ({ id, title, status, tone: status, stars: 0, progress: null, at: null, blockers: [], children: [] });
+  const todos = groups.map(([title, items], g) => ({ ...leaf(`g${g}`, title), progress: { done: 0, total: items.length }, at,
+    children: [...items.map((name, i) => leaf(`g${g}i${i}`, name)), ...(g === 2 ? [leaf("g2x", "已取消的提醒", "cancelled")] : [])] }));
+  todos.push({ ...leaf("e", "已完成的舊工作", "done"), progress: { done: 1, total: 1 }, at, children: [leaf("e0", "舊檢查", "done"), leaf("e1", "不做了的提醒", "cancelled")] });
+  return {
+    taskBoard: {
+      key: "ui-board", name: "acme-storefront│魔改版收尾與最終 retro", current: "總指揮", now, workers: 0, unacked: 0, orphanReports: [], pending: [], problems: [], notice: "",
+      sections: [{ key: "idle", symbol: "◦", label: "待辦", stars: 0, cards }, { key: "done", symbol: "✓", label: "已完成", stars: 0, cards: done }],
+      todos, timeline: [],
+    },
+    ...(commander ? { commander: { pin: false, pingUntil: "15:01", pingBlocked: null, handoffBlocked: "這輪結束後可操作", handoff: null, lastAction: null } } : {}),
   };
 }

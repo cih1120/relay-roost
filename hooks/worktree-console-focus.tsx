@@ -75,6 +75,7 @@ type Focus = {
 }
 
 type Tab = 'task' | 'todo' | 'pending' | 'all' | 'hidden' | 'idle'
+type RuleMark = { arrow: '↑' | '↓'; n: number; show: boolean }
 
 const POLL_MS = 5_000
 const IDLE_EVERY = 3
@@ -111,8 +112,8 @@ const TASK_TABS: { id: 'task' | 'todo'; key: string; label: string }[] = [
   { id: 'task', key: 't', label: '工作線' },
   { id: 'todo', key: 'g', label: '待辦' },
 ]
-// Wall-style tab row, its rule and the blank row under it.
-const TASK_CHROME = 3
+// Wall-style tab row and its rule; the window starts right under the rule.
+const TASK_CHROME = 2
 const TIMELINE_MAX = 20
 const TODO_LABEL: Record<string, string> = { waiting: '待回答', blocked: '受阻', review: '待驗收', doing: '進行', queued: '待辦', todo: '待辦', parked: '停泊', done: '完成', cancelled: '取消', dropped: '取消', unset: '未設定' }
 const FINISHED = new Set(['done', 'cancelled', 'dropped'])
@@ -121,10 +122,11 @@ const ATTENTION = new Set(['waiting', 'blocked', 'review'])
 // task-core-cli fills this in when an item is added without --next; it only restates the completion criterion, so an
 // item row leaves it out (the selected card's details still list it).
 const DEFAULT_NEXT_ACTION = '依完成條件執行'
+// task-completion writes these onto a group when its children change; they restate the 「n/m 項」 the row already shows.
+const GENERATED_NEXT_ACTIONS = ['完成剩餘有效子項', '所有有效子項已完成']
+const withoutNext = (detail: string, phrase: string) => detail === phrase ? '' : detail.endsWith(`：${phrase}`) ? detail.slice(0, -phrase.length - 1) : detail
 const shownDetail = (card: TaskCard) => !card.status ? card.detail
-  : card.detail === DEFAULT_NEXT_ACTION ? ''
-  : card.detail.endsWith(`：${DEFAULT_NEXT_ACTION}`) ? card.detail.slice(0, -DEFAULT_NEXT_ACTION.length - 1)
-  : card.detail
+  : [DEFAULT_NEXT_ACTION, ...GENERATED_NEXT_ACTIONS].reduce(withoutNext, card.detail)
 // A note the row already says another way: = marks a parked item, and 已取消 reads inline after the title.
 const BARE_NOTES = new Set(['停泊', '已取消'])
 // What a card's reason line says: no CLI default, no bare status note, and no 「等待授權：」 the section already says.
@@ -273,7 +275,7 @@ let eventVisible = false
 let permissionVisible = false
 let primaryVisible = false
 let dense = false
-let legendOpen = true
+let legendOpen = false
 // Set when `l` opens the legend; a short pane that carries the legend in its scrolled content jumps to it once.
 let legendJump = false
 // While set, ↓ reads on through a legend carried in the content and ↑ goes back to the selected row; the selection
@@ -330,7 +332,7 @@ async function loadPreferences($: EngineInterface) {
   const value = await $.store.get('panel-v2')
   const saved = value && typeof value === 'object' ? value : {}
   dense = 'dense' in saved && saved.dense === true
-  legendOpen = 'used' in saved && saved.used === true ? 'legendOpen' in saved && saved.legendOpen === true : true
+  legendOpen = 'used' in saved && saved.used === true && 'legendOpen' in saved && saved.legendOpen === true
 }
 const TASK_STATUS = { waiting: '等待回應', permission: '等待授權', blocked: '卡住', anomaly: 'session 異常，需手動排程', busy: '工作中', idle: '閒置', offline: '未連', unknown: '不明', review: '待驗收', done: '任務完成' } as const
 const taskStatus = (state: TaskState) => TASK_STATUS[state]
@@ -357,6 +359,7 @@ const eventFor = (key: string) => {
 let commanderSending = false
 let commanderFailure: string | null = null
 let commanderToastVersion = ''
+let commanderOutcome: string | null = null
 let commanderFailureVersion = ''
 const commanderVersion = (c?: Commander) => JSON.stringify([c?.lastAction, c?.handoff])
 
@@ -587,11 +590,19 @@ function lastBlockTop(heights: number[], avail: number): number {
   return last
 }
 
-// Revealing the last selectable block also brings in what trails it (timeline entries, the collapsed 已完成), never past the block itself.
-function revealBlock(heights: number[], avail: number, i: number, last: boolean) {
-  if (i < top) top = i
-  while (top < i && rowsBetween(heights, top, i) > avail) top += 1
-  if (last) top = Math.max(top, Math.min(i, lastBlockTop(heights, avail)))
+// Brings the selected block into the window by the fewest blocks: its own rows (`extent` more blocks: detail rows, a group's
+// children), then the next selectable block as a margin when that still fits. The first selectable block puts the
+// window back to the top so the board's heading shows again. Revealing the last selectable block also brings in what
+// trails it (timeline entries, the collapsed 已完成), never past the block itself.
+function revealBlock(heights: number[], avail: number, { start, extent, next, first, last }: { start: number; extent: number; next: number; first: boolean; last: boolean }) {
+  let end = next > start && rowsBetween(heights, start, next) <= avail ? next : start + extent
+  while (end > start && rowsBetween(heights, start, end) > avail) end -= 1
+  if (first && rowsBetween(heights, 0, end) <= avail) top = 0
+  else {
+    if (start < top) top = start
+    while (top < end && rowsBetween(heights, top, end) > avail) top += 1
+  }
+  if (last) top = Math.max(top, Math.min(start, lastBlockTop(heights, avail)))
 }
 
 function run($: EngineInterface, args: string[]) {
@@ -809,6 +820,7 @@ export const register: Register = on => {
     visibleTasks = []
     paneOpen = false
     commanderVisible = false
+    commanderOutcome = null
     preferencesLoaded = false
     doneOpen = false
     timelineOpen = false
@@ -927,7 +939,7 @@ export const register: Register = on => {
       return res
     }
     const repinning = !!m && e.origin.kind !== 'person' && repin && i >= 0
-    const target = repinning ? rows[i] : dir !== 0 && i >= 0 && !(focus.commander && !inList) && !heldKey()?.startsWith('commander:') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
+    const target = repinning ? rows[i] : dir !== 0 && i >= 0 && !(focus.commander && !inList) && !/^(commander:|density$|legend$|detail-mode$)/.test(heldKey() ?? '') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
     if (!target) {
       const res = await next(e)
       if (!res.deny) held = to < 0 ? null : to
@@ -1149,8 +1161,13 @@ export const register: Register = on => {
       const prior = meanings.get(symbol)
       meanings.set(symbol, prior && prior !== meaning && !prior.includes(meaning) ? `${prior}／${meaning}` : prior ?? meaning)
     }
-    const stripRows = focus.commander ? 1 + (cols >= 80 ? 1 : 2) : 0
-    const baseAvail = Math.max(0, e.props.scroll.bodyRows - CHROME - 1 - stripRows - (detailNavigation ? 1 : 0) - (dense && byKey(chosen) ? denseHeight : 0))
+    const bodyRows = e.props.scroll.bodyRows
+    const taskPanel = (tab === 'task' || tab === 'todo') && !!focus.taskBoard
+    const denseRows = taskPanel ? (tab === 'task' && dense && taskCards().length ? denseHeight : 0) : dense && byKey(chosen) ? denseHeight : 0
+    // Below 80 cells the strip takes two rows; when that would leave the window fewer than 3, it keeps only its buttons.
+    const stripCollapsed = !!focus.commander && cols < 80 && taskPanel && bodyRows - TASK_CHROME - 1 - 2 - (detailNavigation ? 1 : 0) - denseRows < 3
+    const stripRows = !focus.commander ? 0 : cols >= 80 || stripCollapsed ? 1 : 2
+    const baseAvail = Math.max(0, bodyRows - CHROME - 1 - stripRows - (detailNavigation ? 1 : 0) - denseRows)
     frame = dock && tab !== 'task' && tab !== 'todo' ? { cols, avail: baseAvail } : null
     if (chosen !== sel) (sel = chosen), (follow = true)
     const requestedTop = top
@@ -1187,7 +1204,7 @@ export const register: Register = on => {
         if (event) remember(eventIcon(event.kind, 0).glyph, event.kind === 'arrival' ? '新到' : '剛完成')
         return [r.key]
       })
-      const legendRows = legendOpen ? meanings.size + (focus.commander ? 3 : 0) : 0
+      const legendRows = legendOpen ? meanings.size + (focus.commander ? 2 : 0) : 0
       if (!frame || legendRows <= reserved) break
     }
     if (sessionTab) {
@@ -1225,7 +1242,21 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
     }
     // Every tab reserves its walls and ⋄ marks, so the selected one is framed without shifting any label.
-    const taskTabs = () => {
+    // 「↑ N 項」 on a rule: N bold, the rest quiet. When the rule is too short the unit goes first, then the whole mark;
+    // a bare arrow says something is out of the window but no group or item is.
+    const ruleTail = (room: number, mark: RuleMark) => {
+      const forms = !mark.show ? [] : mark.n ? [[`${mark.arrow} `, `${mark.n}`, ' 項'], [mark.arrow, `${mark.n}`, '']] : [[mark.arrow, '', '']]
+      const form = forms.find(parts => parts.reduce((n, part) => n + width(part), 0) + 1 <= room)
+      const used = form ? form.reduce((n, part) => n + width(part), 0) + 1 : 0
+      // Siblings of the rule's own row, not a fragment: the host stacks a fragment's children in a column.
+      return [
+        <Text key="rule-fill" color={BOARD_THEME.text3}>{'─'.repeat(Math.max(0, room - used)) + (form ? ' ' : '')}</Text>,
+        form && <Text key="rule-arrow" color={BOARD_THEME.text3}>{form[0]}</Text>,
+        form?.[1] && <Text key="rule-count" color={BOARD_THEME.text1} bold>{form[1]}</Text>,
+        form?.[2] && <Text key="rule-unit" color={BOARD_THEME.text3}>{form[2]}</Text>,
+      ]
+    }
+    const taskTabs = (above: RuleMark) => {
       const labels = TASK_TABS.map(item => item.id === 'todo' ? `${item.label} ${todoLayout().live.length}` : item.label)
       const active = Math.max(0, TASK_TABS.findIndex(item => item.id === tab))
       const left = 1 + labels.slice(0, active).reduce((n, label) => n + width(label) + 9, 0)
@@ -1247,7 +1278,7 @@ export const register: Register = on => {
         <Box key="tab-rule" flexDirection="row" height={1} flexShrink={0}>
           <Text color={BOARD_THEME.text3}>{'─'.repeat(left)}</Text>
           <Text color={BOARD_THEME.ornament}>{`┘${' '.repeat(span - 2)}└`}</Text>
-          <Text color={BOARD_THEME.text3}>{'─'.repeat(Math.max(0, cols - left - span))}</Text>
+          {ruleTail(Math.max(0, cols - left - span), above)}
         </Box>
         <Box key="tab-keys" height={0} overflow="hidden" flexShrink={0}>
           {TASK_TABS.map(item => <Button key={`tab-key:${item.id}`} hotkey={item.key} label="" plain onPress={() => pickTaskTab(item.id)} />)}
@@ -1264,17 +1295,29 @@ export const register: Register = on => {
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
       $.ui.invalidate('ui.render')
     }
-    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>
-      <Button key="density" hotkey="d" label={dense ? '一般' : '密集'} plain onPress={() => toggle('dense')} />
-      <Button key="legend" hotkey="l" label="圖例" plain onPress={() => toggle('legend')} />
-      {actionable && <Button key="detail-mode" hotkey="v" label={detailNavigation ? '回清單' : '操作'} plain onPress={async () => {
+    const densityLabel = dense ? '一般' : '密集'
+    const modeLabel = detailNavigation ? '回清單' : '操作'
+    const controlButtons = [
+      <Button key="density" hotkey="d" label={densityLabel} plain onPress={() => toggle('dense')} />,
+      <Button key="legend" hotkey="l" label="圖例" plain onPress={() => toggle('legend')} />,
+      actionable && <Button key="detail-mode" hotkey="v" label={modeLabel} plain onPress={async () => {
         detailNavigation = !detailNavigation
         $.ui.invalidate('ui.render')
         const key = tab === 'task' ? taskSel : chosen
         const target = detailNavigation ? ring.find(item => item === 'detail-next' || item === 'detail-prev' || item === `show:${key}`) : key ? `name:${key}` : null
         if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
-      }} />}
-    </Box>
+      }} />,
+    ]
+    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
+    // On the task tabs the controls sit on the window's bottom rule, so the rule and the keys share one row.
+    const controlsRule = (below: RuleMark) => {
+      const controlsWidth = [densityLabel, '圖例', ...(actionable ? [modeLabel] : [])].reduce((n, label) => n + width(`x: ${label}`), 0) + 2 * (actionable ? 2 : 1)
+      return <Box key="panel-controls" height={1} width={cols} flexDirection="row" flexShrink={0}>
+        <Box key="panel-buttons" flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
+        <Text color={BOARD_THEME.text3}> </Text>
+        {ruleTail(Math.max(0, cols - controlsWidth - 1), below)}
+      </Box>
+    }
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
         ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
@@ -1285,7 +1328,7 @@ export const register: Register = on => {
     const commanderStrip = () => {
       const c = focus.commander
       if (!c) return null
-      const cap = cols >= 46 ? 1 : 0
+      const cap = cols >= 46 && !stripCollapsed ? 1 : 0
       const buttonsWidth = cap ? 42 : 31
       const button = (key: string, label: string, disabled: boolean, args: string[]) => (
         <Box key={`commander-box:${key}`} width={width(label) + 2 + cap * 2} height={1} flexDirection="row" flexShrink={0}>
@@ -1310,20 +1353,23 @@ export const register: Register = on => {
         line = cut(prefix, Math.max(0, room - width(suffix))) + suffix
       } else line = cut(raw, room)
       const color = raw.startsWith('!') ? BOARD_THEME.error : raw.startsWith('?') ? BOARD_THEME.blocked : raw.startsWith('✓') ? BOARD_THEME.busy : raw.includes('handoff 撰寫中') || raw.startsWith('› 已送出 Ping') ? BOARD_THEME.self : BOARD_THEME.text2
-      if (raw.startsWith('! 失敗：') && width(raw) > room) {
+      if (!stripCollapsed && raw.startsWith('! 失敗：') && width(raw) > room) {
         const version = `${commanderVersion(c)}:${commanderFailure}`
         if (version !== commanderToastVersion) {
           commanderToastVersion = version
           $.ui.toast(raw.slice(2))
         }
       }
+      // A collapsed strip has no room to say what happened, so each outcome goes through a toast instead.
+      const outcome = `${commanderVersion(c)}:${commanderSending}:${commanderFailure}`
+      if (stripCollapsed && commanderOutcome !== null && commanderOutcome !== outcome && (commanderSending || commanderFailure || c.lastAction)) $.ui.toast(raw.replace(/^! /, ''))
+      commanderOutcome = outcome
       return <Box key="commander-strip" flexDirection="column" height={stripRows} flexShrink={0}>
-        <Box key="task-gap" height={1} flexShrink={0} />
-        <Box key="commander-controls" flexDirection={cols >= 80 ? 'row' : 'column'} height={cols >= 80 ? 1 : 2} flexShrink={0}>
-          <Box key="commander-left" flexDirection="row" width={cols >= 80 ? cols - buttonsWidth : cols} height={1} flexShrink={0}>
+        <Box key="commander-controls" flexDirection={cols >= 80 ? 'row' : 'column'} height={stripRows} flexShrink={0}>
+          {!stripCollapsed && <Box key="commander-left" flexDirection="row" width={cols >= 80 ? cols - buttonsWidth : cols} height={1} flexShrink={0}>
             <Text color={BOARD_THEME.self}>{label + '  '}</Text>
             <Box key="commander-status" width={room} height={1} flexShrink={0}><Text color={color} wrap="truncate-end">{line}</Text></Box>
-          </Box>
+          </Box>}
           <Box key="commander-buttons" width={buttonsWidth} height={1} flexDirection="row" columnGap={1} flexShrink={0}>
             {button('pin', `Pin${cap ? ' 保溫' : ''}：${c.pin ? '開' : '關'}`, commanderSending, ['commander-pin', c.pin ? 'off' : 'on'])}
             {button('ping', 'Ping', commanderSending || !!c.pingBlocked, ['commander-ping'])}
@@ -1334,9 +1380,8 @@ export const register: Register = on => {
     }
     // A motion family already says what it means (「◊⋄ 交替＝目前要回答」), so only plain glyphs take the state word.
     const legendLines = () => [
-      ...(focus.taskBoard ? [{ key: 'legend:marker', text: '⋄ 標記＝區段／目前分頁' }] : []),
       ...[...meanings].map(([glyph, meaning]) => ({ key: `legend:${glyph}`, text: glyph.includes('＝') ? glyph : `${glyph} ${meaning}` })),
-      ...(focus.commander ? ['Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務'].map((text, i) => ({ key: `commander-help:${i}`, text })) : []),
+      ...(focus.commander ? ['Pin 保溫：持續保溫，不保證擋住自動交棒', 'Ping：只送一次，快取到期時間往後延'].map((text, i) => ({ key: `commander-help:${i}`, text })) : []),
     ]
     // A short task pane carries the legend at the end of its scrolled content instead of under it.
     let legendInline = false
@@ -1364,7 +1409,9 @@ export const register: Register = on => {
       const navKeys = paging ? [...(detailOffset > 0 ? ['detail-prev'] : []), ...(detailOffset < last ? ['detail-next'] : [])] : []
       if (navKeys.length) {
         const actionIndex = ring.indexOf(`show:${key}`)
-        ring.splice(actionIndex >= 0 ? actionIndex : ring.indexOf('density'), 0, ...navKeys)
+        const commanderAt = ring.findIndex(item => item.startsWith('commander:'))
+        // On the task tabs the details come after the controls and before the commander buttons.
+        ring.splice(actionIndex >= 0 ? actionIndex : taskPanel ? commanderAt >= 0 ? commanderAt : ring.length : ring.indexOf('density'), 0, ...navKeys)
       }
       const turn = (by: number) => {
         detailOffset = Math.max(0, Math.min(last, detailOffset + by * pageSize))
@@ -1397,13 +1444,14 @@ export const register: Register = on => {
       const cards = taskCards()
       const selected = tab === 'task' ? cards.find(card => card.key === taskSel) : undefined
       // The tabs stay on top and the action rows at the bottom on both placements; only the window between them scrolls.
-      const viewportRows = Math.max(0, e.props.scroll.bodyRows - 1 - stripRows - (detailNavigation ? 1 : 0) - (tab === 'task' && dense && cards.length ? denseHeight : 0))
+      const viewportRows = Math.max(0, bodyRows - stripRows - (detailNavigation ? 1 : 0) - denseRows)
       // A block is drawn whole or, outside the window, only as its buttons, zero rows tall, so the ring keeps its order.
       // `seen` names its glyphs in the legend and claims animation only while it is in view.
-      type Block = { rows: number; draw: () => unknown; select?: string; buttons?: { key: string; press: () => void }[]; seen?: () => void }
+      // `extent` counts the blocks after this one that belong to its selection; `counted` rows are the groups and items the rules count.
+      type Block = { rows: number; draw: () => unknown; select?: string; buttons?: { key: string; press: () => void }[]; seen?: () => void; extent?: number; counted?: boolean }
       const blocks: Block[] = []
       const shell = (chosenKey: string | null, span?: [number, number]) => {
-        const room = Math.max(0, viewportRows - TASK_CHROME)
+        const room = Math.max(0, viewportRows - TASK_CHROME - 1)
         // The whole tab's glyphs decide whether the legend still leaves 4 content rows under it; if not, its lines
         // join the end of the content and scroll with it.
         meanings.clear()
@@ -1430,14 +1478,18 @@ export const register: Register = on => {
         for (let reserved = 0; reserved <= room; reserved++) {
           const avail = room - reserved
           top = requested
-          if (follow && target >= 0) revealBlock(heights, avail, target, target === lastSelectable)
+          if (follow && target >= 0) {
+            const selectables = blocks.flatMap((block, i) => block.select === undefined ? [] : [i])
+            const extent = blocks[target]!.extent ?? 0
+            revealBlock(heights, avail, { start: target, extent, next: selectables.find(i => i > target + extent) ?? -1, first: target === selectables[0], last: target === lastSelectable })
+          }
           top = Math.max(0, Math.min(top, lastBlockTop(heights, avail)))
           from = top
           to = windowEnd(heights, top, avail)
           meanings.clear()
           visibleTasks = []
           for (const block of blocks.slice(from, to)) block.seen?.()
-          windowRows = Math.min(avail, rowsBetween(heights, from, to - 1))
+          windowRows = avail
           taskWindow = { heights, avail, span, target }
           const legendRows = legendOpen && !legendInline ? legendLines().length : 0
           if (legendRows <= reserved) break
@@ -1452,20 +1504,21 @@ export const register: Register = on => {
         const offWindow = (key: string, part: Block[]) => <Box key={key} height={0} flexShrink={0} overflow="hidden">
           {part.flatMap(block => block.buttons ?? []).map(button => <Button key={button.key} label="" plain onPress={button.press} />)}
         </Box>
-        return <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? e.props.scroll.bodyRows : undefined}>
+        const outside = (part: Block[]) => part.filter(block => block.counted).length
+        return <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? bodyRows : undefined}>
           <Box key="task-content" flexDirection="column" height={dock ? viewportRows : undefined} flexShrink={0} overflow="hidden">
-            {taskTabs()}
+            {taskTabs({ arrow: '↑', n: outside(blocks.slice(0, from)), show: from > 0 })}
             <Box key="task-window" flexDirection="column" height={windowRows} flexShrink={0} overflow="hidden">
               {offWindow('task-above', blocks.slice(0, from))}
               {blocks.slice(from, to).map(block => block.draw())}
               {offWindow('task-below', blocks.slice(to))}
             </Box>
+            {controlsRule({ arrow: '↓', n: outside(blocks.slice(to)), show: to < blocks.length })}
             {legend()}
           </Box>
           {dense && selected && details(byKey(selected.key), selected)}
           {commanderStrip()}
           {actionHint}
-          {controls}
         </Box>
       }
       if (tab === 'todo') {
@@ -1475,12 +1528,14 @@ export const register: Register = on => {
           todoSel = layout.keys[0] ?? null
           if (gone !== null) leaveLegend()
         }
-        const add = (element: unknown, glyphs: [string, string][] = [], pick?: { key: string; press: () => void }) => blocks.push({
+        const add = (element: unknown, glyphs: [string, string][] = [], pick?: { key: string; press: () => void }, counted = false) => blocks.push({
           rows: 1,
           draw: () => element,
           seen: () => { for (const [glyph, meaning] of glyphs) remember(glyph, meaning) },
           ...(pick ? { select: pick.key, buttons: [pick] } : {}),
+          counted,
         })
+        const mark = (chosen: boolean) => <Text key="marker" color={BOARD_THEME.self}>{chosen ? '▌' : ' '}</Text>
         const leaves = (node: TodoNode): TodoNode[] => node.children.length ? node.children.flatMap(leaves) : [node]
         const open = layout.todos.flatMap(leaves).filter(node => !FINISHED.has(node.status))
         const order = ['waiting', 'blocked', 'review', 'doing', 'queued', 'parked', 'unset']
@@ -1533,6 +1588,7 @@ export const register: Register = on => {
           $.ui.invalidate('ui.render')
         }
         // `owner` is the node whose children are listed at this depth; `group` is the top-level tree that colours the rails.
+        // `prefix` starts with the marker column, which only a selectable row fills.
         function children(group: TodoNode, owner: TodoNode, prefix: { text: string; color: string }[], depth: number, quietGroup: boolean) {
           const { children: nodes, hidden } = shownChildren(owner)
           nodes.forEach((child, j) => {
@@ -1541,17 +1597,19 @@ export const register: Register = on => {
             const lead = [...prefix, { text: last ? '╰─ ' : '├─ ', color: railTone(group.tone, depth) }]
             const leadWidth = lead.reduce((n, part) => n + width(part.text), 0)
             const star = child.stars ? ` ${STAR}${child.stars > 1 ? child.stars : ''}` : ''
-            const title = cut(child.title + (child.ambiguous ? ' (?)' : ''), Math.max(1, cols - leadWidth - 2 - width(star)))
+            const note = child.status === 'cancelled' ? '  已取消' : ''
+            const title = cut(child.title + (child.ambiguous ? ' (?)' : ''), Math.max(1, cols - leadWidth - 2 - width(star) - width(note)))
             const dependency = child.blockers.length ? `前置 ${child.blockers.join(' · ')}` : ''
-            const room = cols - leadWidth - 2 - width(title) - width(star) - 2
+            const room = cols - leadWidth - 2 - width(title) - width(star) - width(note) - 2
             const inline = cols > 36 && dependency && room >= 8 ? cut(dependency, room) : ''
             add(<Box key={`todo-child:${child.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
               {lead.map((part, i) => <Text key={`rail:${i}`} color={part.color}>{part.text}</Text>)}
               <Text color={icon.color}>{`${icon.glyph} `}</Text>
               <Text color={titleColor(child.status, quietGroup)}>{title}</Text>
               {!!star && <Text color={BOARD_THEME.star}>{star}</Text>}
+              {!!note && quiet('note', note)}
               {!!inline && quiet('dependency', `  ${inline}`)}
-            </Box>, [[icon.glyph, TODO_LABEL[child.status] ?? child.status], ...(star ? [[STAR, '未核對報告'] as [string, string]] : [])])
+            </Box>, [[icon.glyph, TODO_LABEL[child.status] ?? child.status], ...(star ? [[STAR, '未核對報告'] as [string, string]] : [])], undefined, true)
             const below = [...prefix, { text: last ? '   ' : '│  ', color: railTone(group.tone, depth) }]
             if (dependency && cols <= 36) add(<Box key={`todo-dependency:${child.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
               {below.map((part, i) => <Text key={`rail:${i}`} color={part.color}>{part.text}</Text>)}
@@ -1563,7 +1621,7 @@ export const register: Register = on => {
             const key = `todo:more:${owner.id}`
             const press = select(key, () => todoShowAll.add(owner.id))
             add(<Box key={`todo-more-row:${owner.id}`} flexDirection="row" height={1} width={cols} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
-              {prefix.map((part, i) => <Text key={`rail:${i}`} color={part.color}>{part.text}</Text>)}
+              {prefix.map((part, i) => i ? <Text key={`rail:${i}`} color={part.color}>{part.text}</Text> : mark(todoSel === key))}
               <Text color={railTone(group.tone, depth)}>╰─ </Text>
               <Button key={key} label="還有" plain dimColor autoFocus={todoSel === key ? true : undefined} onPress={press} />
               <Text> </Text>
@@ -1572,7 +1630,7 @@ export const register: Register = on => {
             </Box>, [], { key, press })
           }
         }
-        function group(node: TodoNode, lastRoot: boolean, quietGroup: boolean) {
+        function group(node: TodoNode, quietGroup: boolean) {
           const key = `todo:${node.id}`
           const chosen = todoSel === key
           const glyphState = node.children.length ? node.tone : node.status
@@ -1582,55 +1640,49 @@ export const register: Register = on => {
           const starText = star ? ` ${STAR}${star}` : ''
           const time = elapsed(node.at, model.now)
           const progress = node.progress ? `${node.progress.done}/${node.progress.total}` : ''
-          const cluster = (cols >= 60 && progress ? width(`${progress} 項`) + 2 : 0) + (time ? 7 : 0)
+          const unit = cols >= 60 ? 5 : 0
+          const progressSlot = progress ? Math.max(unit ? 8 : 5, width(progress) + unit) : 0
+          const timeSlot = time || progress ? 6 : 0
+          const cluster = progressSlot + timeSlot
           const toggle = node.children.length ? 2 : 0
-          const title = cut(node.title + (node.ambiguous ? ' (?)' : ''), Math.max(1, cols - 5 - toggle - width(starText) - cluster - 1))
-          const spacer = Math.max(1, cols - 5 - width(title) - toggle - width(starText) - cluster)
+          const title = cut(node.title + (node.ambiguous ? ' (?)' : ''), Math.max(1, cols - 3 - toggle - width(starText) - cluster - 1))
+          const spacer = Math.max(1, cols - 3 - width(title) - toggle - width(starText) - cluster)
           const press = select(key, () => { if (todoFolded.has(node.id)) todoFolded.delete(node.id); else todoFolded.add(node.id) })
-          add(<Box key={`todo-row:${node.id}`} flexDirection="row" height={1} width={cols} backgroundColor={chosen ? BOARD_THEME.SEL : undefined} flexShrink={0}>
-            <Text color={chosen ? fullTone(node.tone) : BOARD_THEME.button}>{lastRoot ? '╰─ ' : '├─ '}</Text>
+          const first = blocks.length
+          add(<Box key={`todo-row:${node.id}`} flexDirection="row" height={1} width={cols} backgroundColor={chosen ? BOARD_THEME.SEL : BOARD_THEME.S1} flexShrink={0}>
+            {mark(chosen)}
             <Text color={icon.color}>{`${icon.glyph} `}</Text>
             <Text color={quietGroup ? BOARD_THEME.text3 : BOARD_THEME.text1} bold={!quietGroup}>{title}</Text>
             {!!toggle && <Text> </Text>}
             {!!toggle && <Button key={key} label={folded ? '▸' : '▾'} plain dimColor autoFocus={chosen ? true : undefined} onPress={press} />}
             {!!starText && <Text color={BOARD_THEME.star}>{starText}</Text>}
             <Text>{' '.repeat(spacer)}</Text>
-            {cols >= 60 && !!progress && count('progress', progress)}
-            {cols >= 60 && !!progress && quiet('unit', ' 項  ')}
-            {!!time && quiet('time', ` ${' '.repeat(Math.max(0, 6 - width(time)))}${time}`)}
-          </Box>, [[icon.glyph, TODO_LABEL[glyphState] ?? glyphState], ...(starText ? [[STAR, '未核對報告'] as [string, string]] : [])], toggle ? { key, press } : undefined)
-          const trunk = { text: lastRoot ? '   ' : '│  ', color: BOARD_THEME.button }
-          if (cols < 60 && progress) add(<Box key={`todo-progress:${node.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
-            <Text color={BOARD_THEME.button}>{lastRoot ? '     ' : '│    '}</Text>
-            {count('progress', progress)}
-            {quiet('unit', ' 項')}
-          </Box>)
-          if (folded || !node.children.length) return
-          children(node, node, [trunk], 0, quietGroup || node.tone === 'parked')
+            {!!progress && <Text>{' '.repeat(progressSlot - width(progress) - unit)}</Text>}
+            {!!progress && count('progress', progress)}
+            {!!progress && !!unit && quiet('unit', ' 項  ')}
+            {!!timeSlot && quiet('time', ' '.repeat(Math.max(0, timeSlot - width(time))) + time)}
+          </Box>, [[icon.glyph, TODO_LABEL[glyphState] ?? glyphState], ...(starText ? [[STAR, '未核對報告'] as [string, string]] : [])], toggle ? { key, press } : undefined, true)
+          if (!folded && node.children.length) children(node, node, [{ text: ' ', color: BOARD_THEME.button }], 0, quietGroup || node.tone === 'parked')
+          blocks[first]!.extent = blocks.length - 1 - first
         }
-        const between = (key: string) => add(<Box key={key} height={1} flexShrink={0}><Text color={BOARD_THEME.button}>│</Text></Box>)
-        layout.live.forEach((node, i) => {
-          if (i) between(`todo-gap:${node.id}`)
-          group(node, i === layout.live.length - 1, false)
-        })
+        layout.live.forEach(node => group(node, false))
         if (layout.terminal) {
           const pressCompleted = select('todo:completed', () => { todoCompletedOpen = !todoCompletedOpen })
           add(<Box key="todo-completed-gap" height={1} flexShrink={0} />)
           add(<Box key="todo-completed" flexDirection="row" height={1} width={cols} backgroundColor={todoSel === 'todo:completed' ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+            {mark(todoSel === 'todo:completed')}
             <Button key="todo:completed" label="已完成" plain dimColor autoFocus={todoSel === 'todo:completed' ? true : undefined} onPress={pressCompleted} />
             <Text> </Text>
             {count('n', layout.completed)}
             {quiet('unit', ` 項 ${todoCompletedOpen ? '▾' : '▸'}`)}
           </Box>, [], { key: 'todo:completed', press: pressCompleted })
-          if (todoCompletedOpen) layout.done.forEach((node, i) => {
-            if (i) between(`todo-gap:${node.id}`)
-            group(node, i === layout.done.length - 1, true)
-          })
+          if (todoCompletedOpen) layout.done.forEach(node => group(node, true))
         }
         const timeline = model.timeline ?? []
         if (timeline.length) {
           const pressTimeline = select('task-timeline', () => { timelineOpen = !timelineOpen })
           add(<Box key="task-timeline-row" flexDirection="row" height={1} width={cols} backgroundColor={todoSel === 'task-timeline' ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+            {mark(todoSel === 'task-timeline')}
             <Button key="task-timeline" label="時間線" plain dimColor autoFocus={todoSel === 'task-timeline' ? true : undefined} onPress={pressTimeline} />
             {quiet('sep', ' · ')}
             {count('n', timeline.length)}
@@ -1641,14 +1693,15 @@ export const register: Register = on => {
               const key = `event:${event.id}`
               const pick = { key, press: select(key, () => {}) }
               add(<Box key={`task-event:${event.id}`} flexDirection="row" height={1} width={cols} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+                {mark(todoSel === key)}
                 <Button key={key} label="" plain autoFocus={todoSel === key ? true : undefined} onPress={pick.press} />
-                <Text color={BOARD_THEME.text3} wrap="truncate-end">{cut(`${event.occurredAt} r${event.revision} ${event.command ?? '更新'}${event.result?.id ? `（${event.result.id}）` : ''}`, cols)}</Text>
+                <Text color={BOARD_THEME.text3} wrap="truncate-end">{cut(`${event.occurredAt} r${event.revision} ${event.command ?? '更新'}${event.result?.id ? `（${event.result.id}）` : ''}`, cols - 1)}</Text>
               </Box>, [], pick)
             }
             if (timeline.length > TIMELINE_MAX) add(text('task-timeline-older', `較早 ${timeline.length - TIMELINE_MAX} 筆未顯示`, BOARD_THEME.text3))
           }
         }
-        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, ...commanderKeys, 'density', 'legend']
+        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, 'density', 'legend', ...commanderKeys]
         pinMovedSelection()
         return shell(todoSel)
       }
@@ -1714,11 +1767,9 @@ export const register: Register = on => {
           {quiet('label', ` ${section.key === 'waiting' ? '待回答' : section.label} `)}
           <Text color={BOARD_THEME.button}>{'╌'.repeat(Math.max(0, cols - width(section.key === 'waiting' ? '待回答' : section.label) - 4))}</Text>
         </Box>
-      // Rows mirror the 待辦 group rows: 「n/m 項」 and the time sit right-aligned in fixed columns from 60 cells; narrower,
-      // the time stays right and 「n/m 項」 moves to its own line. Dense rows stay one line.
-      const progressBelow = (card: TaskCard) => !dense && cols < 60 && !!card.progress
-      // The selected card lists its detail in full in the expanded rows, so the cut summary line would repeat it.
-      const detailLine = (card: TaskCard, own: TaskState) => dense || taskSel === card.key ? '' : reasonOf(card, own)
+      // A group is a full-width band with a bold title and an item a plain row, the same on both tabs. A Button cannot be bold, so an
+      // unselected group draws its title as bold Text beside an empty Button that keeps the ring; the selected one is the focused Button; the right slots
+      // (「n/m」 5 cells, or 「n/m 項  」 8 from 60 cells, then the time in 6) line up down the list.
       const detailTone = (own: TaskState) => own === 'anomaly' ? BOARD_THEME.error : own === 'permission' || own === 'blocked' ? BOARD_THEME.blocked : BOARD_THEME.text2
       const taskCard = (section: TaskBoard['sections'][number], card: TaskCard, i: number) => {
         const own = card.state ?? section.key
@@ -1726,10 +1777,9 @@ export const register: Register = on => {
         const event = eventFor(card.key)
         const chosen = taskSel === card.key
         const rails = card.rails ?? ''
+        const band = !rails
         const progress = card.progress ? `${card.progress.done}/${card.progress.total}` : ''
         const review = card.progress?.review ? ` ${TODO_GLYPHS.review}${card.progress.review}` : ''
-        const progressRight = cols >= 60 && !!progress
-        const progressInline = dense && cols < 60 && !!progress
         const time = elapsed(card.at, model.now)
         const stale = model.freshness?.stale ? `~${age}分前` : ''
         const lineDone = !card.status && card.lineState === 'done' && own !== 'done'
@@ -1738,41 +1788,36 @@ export const register: Register = on => {
         const required = own === 'permission' && section.key !== 'permission' ? '等待授權' : own === 'anomaly' ? '異常' : ''
         const note = inlineNote(card)
         const line = cols >= 80 && card.line ? ` · ${card.line}` : ''
-        const cluster = (progressRight ? width(`${progress} 項`) + 2 : 0) + (time ? 7 : 0)
-        const fixed = 3 + width(rails) + (progressInline ? width(` ${progress} 項`) : 0) + width(review) + width(marks) + (required ? width(required) + 1 : 0) + (note ? width(note) + 2 : 0)
+        const unit = cols >= 60 ? 5 : 0
+        const progressSlot = progress ? Math.max(unit ? 8 : 5, width(progress) + unit) : 0
+        const timeSlot = time || progress ? 6 : 0
+        const cluster = progressSlot + timeSlot
+        const fixed = 3 + width(rails) + width(review) + width(marks) + (required ? width(required) + 1 : 0) + (note ? width(note) + 2 : 0)
         const nameRoom = Math.max(1, Math.floor((cols - fixed - cluster - 1) * (dense ? 0.4 : 1)))
         const name = cut(card.name + (!dense ? line : ''), nameRoom)
         const detailSummary = reasonOf(card, own).replace(/[\r\n\t]/g, ' ')
         const summaryText = required ? detailSummary.replace(/^(等待授權|異常)：?\s*/, '') : detailSummary
         const tail = dense ? cut(`${summaryText ? ` ${summaryText}` : ''}${line}`, Math.max(0, cols - fixed - cluster - width(name) - 1)) : ''
         const spacer = Math.max(cluster ? 1 : 0, cols - fixed - width(name) - width(tail) - cluster)
-        const detail = detailLine(card, own)
         return (
-          <Box key={`task-card:${section.key}:${i}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : BOARD_THEME.S1}>
+          <Box key={`task-card:${section.key}:${i}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : band ? BOARD_THEME.S1 : undefined}>
             <Box key={`task-row:${section.key}:${i}`} flexDirection="row" height={1} width={cols}>
               <Text color={chosen ? BOARD_THEME.self : icon.color}>{chosen ? '▌' : ' '}</Text>
               {!!rails && <Text color={BOARD_THEME.button}>{rails}</Text>}
               <Text color={icon.color}>{`${icon.glyph} `}</Text>
-              <Button key={`name:${card.key}`} label={name} plain autoFocus={chosen ? true : undefined} onPress={pickTaskCard(card.key)} />
-              {progressInline && <Text> </Text>}
-              {progressInline && count('progress', progress)}
-              {progressInline && quiet('unit', ' 項')}
+              {band && !chosen && <Text color={BOARD_THEME.text1} bold>{name}</Text>}
+              <Button key={`name:${card.key}`} label={band && !chosen ? '' : name} plain autoFocus={chosen ? true : undefined} onPress={pickTaskCard(card.key)} />
               {!!note && quiet('note', `  ${note}`)}
               {!!review && <Text color={BOARD_THEME.self}>{review}</Text>}
               {!!required && <Text color={icon.labelColor}>{` ${required}`}</Text>}
               {badges({ star: card.star, done: lineDone, event, time: '', stale })}
               {!!tail && <Text color={BOARD_THEME.text2}>{tail}</Text>}
               {!!cluster && <Text>{' '.repeat(spacer)}</Text>}
-              {progressRight && count('progress', progress)}
-              {progressRight && quiet('unit', ' 項  ')}
-              {!!time && quiet('time', ` ${' '.repeat(Math.max(0, 6 - width(time)))}${time}`)}
+              {!!progress && <Text>{' '.repeat(progressSlot - width(progress) - unit)}</Text>}
+              {!!progress && count('progress', progress)}
+              {!!progress && !!unit && quiet('unit', ' 項  ')}
+              {!!timeSlot && quiet('time', ' '.repeat(Math.max(0, timeSlot - width(time))) + time)}
             </Box>
-            {progressBelow(card) && <Box key={`task-progress:${section.key}:${i}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
-              <Text>{'    '}</Text>
-              {count('progress', progress)}
-              {quiet('unit', ' 項')}
-            </Box>}
-            {!!detail && text(`task-detail:${section.key}:${i}`, `   ${detail}`, detailTone(own))}
           </Box>
         )
       }
@@ -1782,8 +1827,9 @@ export const register: Register = on => {
         section.cards.forEach((card, i) => {
           const session = byKey(card.key)
           const first = blocks.length
-          put(1 + (progressBelow(card) ? 1 : 0) + (detailLine(card, card.state ?? section.key) ? 1 : 0), () => taskCard(section, card, i), {
+          put(1, () => taskCard(section, card, i), {
             select: card.key,
+            counted: true,
             buttons: [{ key: `name:${card.key}`, press: pickTaskCard(card.key) }],
             seen: () => {
               visibleTasks.push(card)
@@ -1797,15 +1843,23 @@ export const register: Register = on => {
             },
           })
           if (dense || taskSel !== card.key) return
-          // The expanded details are one block per row, so a card taller than the window still scrolls into view row by row.
-          const detailRow = (key: string, content: JSX.Element) => <Box key={key} flexDirection="row" height={1} width={cols} paddingLeft={2} backgroundColor={BOARD_THEME.SEL} flexShrink={0}>{content}</Box>
-          // The rows carrying the card's own detail keep its warning colour (授權、卡住、異常), now that no summary line shows it.
+          // The details sit under the selected row on its highlight, the trunk of its rails running on and the text
+          // starting at the title column. They are one block per row, so a card taller than the window still scrolls into view row by row.
+          const trunk = (card.rails ?? '').replace(/├─ /g, '│  ').replace(/╰─ /g, '   ')
+          const indent = 3 + width(card.rails ?? '')
+          const detailRow = (key: string, content: JSX.Element) => <Box key={key} flexDirection="row" height={1} width={cols} backgroundColor={BOARD_THEME.SEL} flexShrink={0}>
+            <Text> </Text>
+            {!!trunk && <Text color={BOARD_THEME.button}>{trunk}</Text>}
+            <Text>{'  '}</Text>
+            {content}
+          </Box>
+          // The rows carrying the card's own detail keep its warning colour (授權、卡住、異常).
           const own = card.state ?? section.key
           const ownTone = detailTone(own)
           const reason = reasonOf(card, own)
           // Empty facts stay out: no 「worktree：—」 or 「session：未連」, and a card with nothing to add keeps its title row only.
           const expandedRows = taskDetailRows(session, card, own)
-          expandedRows.flatMap(value => wrapCells(value, Math.max(1, cols - 2)).map(line => ({ line, color: (value === reason || value === card.detail) && ownTone !== BOARD_THEME.text2 ? ownTone : BOARD_THEME.text1 }))).forEach(({ line, color }, n) =>
+          expandedRows.flatMap(value => wrapCells(value, Math.max(1, cols - indent)).map(line => ({ line, color: (value === reason || value === card.detail) ? ownTone : BOARD_THEME.text2 }))).forEach(({ line, color }, n) =>
             put(1, () => detailRow(`detail:${card.key}:${n}`, <Text color={color} wrap="truncate-end">{line}</Text>)))
           if (session) {
             const show = { key: `show:${session.key}`, press: () => void printCard($, session) }
@@ -1815,6 +1869,7 @@ export const register: Register = on => {
             const unarchive = { key: `unarchive:${session.key}`, press: () => void unarchiveCard($, session) }
             put(1, () => detailRow(`detail:${card.key}:unarchive`, <Button key={unarchive.key} label="取消封存" plain onPress={unarchive.press} />), { select: unarchive.key, buttons: [unarchive] })
           }
+          blocks[first]!.extent = blocks.length - 1 - first
           selectedSpan = [first, blocks.length - 1]
         })
       }
@@ -1823,7 +1878,7 @@ export const register: Register = on => {
         ...(section.key === 'done' && !doneOpen ? [] : section.cards.flatMap(card => [
           `name:${card.key}`, ...(!dense && card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)?.archived ? [`unarchive:${card.key}`] : [])] : []),
         ])),
-      ]), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+      ]), 'density', 'legend', ...(actionable ? ['detail-mode'] : []), ...(dense && selected && byKey(selected.key) ? [`show:${selected.key}`, ...(byKey(selected.key)?.archived ? [`unarchive:${selected.key}`] : [])] : []), ...commanderKeys]
       pinMovedSelection()
       return shell(detailNavigation && /^(show|unarchive):/.test(heldKey() ?? '') ? heldKey() : taskSel, selectedSpan)
     }

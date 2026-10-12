@@ -299,6 +299,19 @@ test("更深的子項累積上層接線，不從 ├─ 重新開始", () => {
   assert.deepEqual(cards.map((c) => `${c.rails}${c.name}`), ["g", "├─ a", "│  ├─ a1", "│  ╰─ a2", "╰─ b", "   ╰─ b1"]);
 });
 
+test("工作線不列進行中群組裡已取消的子項，只有收進已完成的樹才留著", () => {
+  const folder = canonical([
+    { id: "live", title: "進行中", status: "queued", children: [{ id: "a", title: "做", status: "doing" }, { id: "x", title: "撤掉", status: "cancelled" }, { id: "b", title: "收尾", status: "queued" }] },
+    { id: "ended", title: "結束", status: "done", children: [{ id: "c", title: "做完", status: "done" }, { id: "y", title: "撤掉的提醒", status: "cancelled" }] },
+  ]);
+  const model = taskBoardModel({ folder, now });
+  const rows = (key) => model.sections.find((s) => s.key === key).cards.map((c) => `${c.rails}${c.name}`);
+  assert.deepEqual(rows("busy"), ["進行中", "├─ 做", "╰─ 收尾"]);
+  assert.deepEqual(rows("done"), ["結束", "├─ 做完", "╰─ 撤掉的提醒"]);
+  assert.doesNotMatch(taskBoardText(model, 80).join("\n"), /撤掉(?!的)/);
+  assert.deepEqual(model.todos[0].children.map((child) => child.title), ["做", "撤掉", "收尾"], "待辦資料不變，由待辦分頁自己收起");
+});
+
 test("Focus 待辦資料帶樹的最急狀態、未核對數、進度與跨群組前置", () => {
   const folder = canonical([
     { id: "m1", title: "M1", status: "queued", children: [{ id: "a", title: "完成傳播", status: "doing" }, { id: "b", title: "整合檢查", status: "queued", blockedBy: ["a"] }] },
