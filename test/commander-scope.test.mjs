@@ -523,3 +523,122 @@ test("receipt 使用 symlink 路徑時，實體 cwd 仍正確歸屬且其他任�
   assert.equal(f.scope().visible(target("w1:p2", f.workA)), true);
   assert.equal(f.scope({ selfHandle: "w2:p1", sessionId: "other" }).mutation(target("w1:p2", f.workA)).ok, false);
 });
+
+// A console pane (w3:p1, session gcons) that loaded the skill and is not bound to any task.
+function globalConsole(t) {
+  const f = fixture(t);
+  const w = world(f);
+  const state = JSON.parse(fs.readFileSync(w.stateFile, "utf8"));
+  state.panes.push({ pane_id: "w3:p1", cwd: w.app, foreground_cwd: w.app, workspace_id: "w3" });
+  state.agents.push({ pane_id: "w3:p1", cwd: w.app, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: "gcons" } });
+  fs.writeFileSync(w.stateFile, JSON.stringify(state));
+  const projectFile = path.join(f.env.CLAUDE_PROJECTS_DIR, "fixture", "gcons.jsonl");
+  fs.writeFileSync(projectFile, JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /plugin/skills/worktree-console\n\nbody" }] } }) + "\n");
+  f.env.HERDR_PANE_ID = "w3:p1";
+  f.env.CLAUDE_CODE_SESSION_ID = "gcons";
+  const watch = path.join(scripts, "watch.mjs");
+  const lockFile = (key = "global") => scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key });
+  const children = [];
+  t.after(() => { for (const child of children) child.kill(); });
+  // A stand-in watcher holding the lock of one scope; it only takes the lock and waits.
+  async function hold(key) {
+    const module = path.join(scripts, "commander-scope.mjs");
+    const code = `import { acquireWatcher } from ${JSON.stringify(module)};const lock=acquireWatcher(${JSON.stringify(f.env.WORKTREE_CONSOLE_HOME)},${JSON.stringify({ key, reason: null })});if(!lock.ok)throw Error(JSON.stringify(lock));process.on('SIGTERM',()=>process.exit(0));process.on('exit',lock.release);console.log('ready');setInterval(()=>{},1000)`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: f.env, stdio: ["ignore", "pipe", "pipe"] });
+    children.push(child);
+    const [bytes] = await once(child.stdout, "data");
+    assert.match(bytes.toString(), /ready/);
+    return child;
+  }
+  const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
+  const watchRun = (args = []) => w.run(watch, args, { timeout: 30000, killSignal: "SIGKILL" });
+  const managedFiles = () => {
+    const found = [];
+    const walk = (dir) => { for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) { if (e.name === ".git") continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.name === "managed.json") found.push(p); } };
+    walk(f.env.WORKTREE_CONSOLE_LOG_DIR);
+    return found;
+  };
+  const consolesFile = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  return { f, w, watchRun, hold, alive, lockFile, managedFiles, consolesFile };
+}
+
+const REFUSED = /拒絕接手[\s\S]*task-bind[\s\S]*--takeover-global/;
+
+test("global 範圍 --takeover 沒帶 --takeover-global：exit 1、訊息點名兩個出路、原 global watcher 還活著、watcher.json 內容不變", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const before = fs.readFileSync(g.lockFile(), "utf8");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, REFUSED);
+  assert.equal(g.alive(old), true);
+  assert.equal(fs.readFileSync(g.lockFile(), "utf8"), before);
+});
+
+test("被拒絕的 --takeover 不會把這個分頁寫進 consoles.json，也不改 managed 狀態", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const refused = g.watchRun(["--takeover"]);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.equal(fs.existsSync(g.consolesFile), false);
+  assert.deepEqual(g.managedFiles(), []);
+  // Same pane, takeover allowed: it does register, so the checks above can fail.
+  g.f.env.WATCH_TIMEOUT_MS = "1500";
+  g.f.env.WATCH_INTERVAL_MS = "50";
+  const exited = once(old, "exit");
+  const allowed = g.watchRun(["--takeover-global"]);
+  await exited;
+  assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+  assert.ok(JSON.parse(fs.readFileSync(g.consolesFile, "utf8")).includes("w3:p1"));
+  assert.equal(g.managedFiles().length, 1);
+  assert.equal(g.alive(old), false);
+});
+
+test("global 範圍 --takeover-global：停掉身分吻合的舊 watcher 並接手", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const exited = once(old, "exit");
+  const res = g.watchRun(["--takeover-global"]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /拒絕接手/);
+  await exited;
+  assert.equal(g.alive(old), false);
+});
+
+test("綁任務的 --takeover 不需要新參數，只停同任務 watcher，global 與其他任務的 watcher 不動", async (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const taskA = await g.hold(g.f.taskA);
+  const taskB = await g.hold(g.f.taskB);
+  const global = await g.hold("global");
+  const exited = once(taskA, "exit");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  await exited;
+  assert.equal(g.alive(taskA), false);
+  assert.equal(g.alive(taskB), true);
+  assert.equal(g.alive(global), true);
+});
+
+test("global 殘留鎖（pid 已死）不帶任何參數照樣啟動", async (t) => {
+  const g = globalConsole(t);
+  const dead = spawn(process.execPath, ["-e", "0"], { stdio: "ignore" });
+  await once(dead, "exit");
+  fs.mkdirSync(path.dirname(g.lockFile()), { recursive: true });
+  fs.writeFileSync(g.lockFile(), JSON.stringify({ pid: dead.pid, token: "舊的", scope: "global", stamp: "已結束的 watcher" }));
+  const res = g.watchRun();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /拒絕接手|already-running/);
+});
+
+test("自己的 registry 登記格式壞掉時範圍落在 global：--takeover 一樣被拒", async (t) => {
+  const g = globalConsole(t);
+  fs.writeFileSync(path.join(g.f.registry, "mine.json"), JSON.stringify({ host: "herdr", handle: "w3:p1", task: g.f.taskA, scope: { socket_path: g.f.env.HERDR_SOCKET_PATH, session: "fixture" }, session_id: "gcons", at: "not a time" }));
+  assert.equal(g.f.scope({ selfHandle: "w3:p1", sessionId: "gcons" }).task, null);
+  const old = await g.hold("global");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, REFUSED);
+  assert.equal(g.alive(old), true);
+});
