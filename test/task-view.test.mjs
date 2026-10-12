@@ -469,3 +469,16 @@ test("buckets 的 session 列改用 focus 的 paneKey@… 鍵，題目與線的�
   assert.deepEqual(keyed.lines, buckets.lines);
   assert.deepEqual(keyed.runs, buckets.runs);
 });
+
+test("只有 Markdown 的任務（沒有 canonical state）也帶 buckets：session 依狀態進待決框或會話，沒有 session 的線進進行中", () => {
+  const withKey = (line, kind, minutes) => ({ ...session(line, kind, minutes), paneKey: `pane-${line}`, agent: { sessionId: `s-${line}`, stateStartedAt: now - minutes * 60000 } });
+  const input = fixture({ sessions: [withKey("wait", "idle", 18), withKey("busy", "busy", 1), withKey("ask", "waiting", 3), withKey("perm", "permission", 4)] });
+  const { buckets } = taskBoardModel(input);
+  assert.deepEqual(buckets.attention.map((row) => [row.key, row.kind, row.name, row.sessionId]), [["pane-ask", "waiting", "ask", "s-ask"], ["pane-perm", "permission", "perm", "s-perm"]]);
+  assert.deepEqual(buckets.sessions.map((row) => [row.key, row.name, row.state]), [["pane-wait", "結帳占用提示", "idle"], ["pane-busy", "補齊測試", "working"]]);
+  // A line without a live session is listed while unfinished (blocked, or not connected); the finished 匯出格式 is not.
+  assert.deepEqual(buckets.lines.map((row) => [row.key, row.name, row.state, row.detail]), [
+    ["line:block", "API contract", "blocked", "等後端確認欄位"], ["line:idle", "資源選單", "queued", "核對結果"], ["line:offline", "批次權限", "queued", "確認權限需求"],
+  ]);
+  assert.deepEqual(buckets.runs, []);
+});

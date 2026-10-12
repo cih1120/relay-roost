@@ -258,7 +258,18 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     progress: item.children.length ? { done: item.children.filter((child) => child.status === "done").length, total: item.children.filter((child) => child.status !== "dropped").length } : null,
     at: null, blockers: [], ambiguous: !!item.ambiguous, children: item.children.map(todoOf),
   });
-  return { key: physical(folder.dir), commander, name: folder.name, todos: (folder.todos ?? []).map(todoOf), pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
+  // The 工作線 tab has no canonical state to read here, so its rows come from the cards above: a live session by its status, a session-less unfinished line as a line.
+  const buckets = { attention: [], lines: [], sessions: [], runs: [] };
+  for (const card of cards) {
+    if (card.session) {
+      const kind = card.session.status?.kind;
+      if (kind === "waiting" || kind === "permission") buckets.attention.push({ key: card.key, kind, name: card.name, sessionId: card.sessionId });
+      else buckets.sessions.push({ key: card.key, name: card.name, state: SESSION_STATE[kind] ?? "unknown", detail: card.detail, at: card.at });
+    } else if (card.state !== "done") {
+      buckets.lines.push({ key: card.key, name: card.name, state: { busy: "working", waiting: "decision", blocked: "blocked" }[card.state] ?? "queued", detail: card.detail, executor: null, at: null, progress: null });
+    }
+  }
+  return { key: physical(folder.dir), commander, name: folder.name, todos: (folder.todos ?? []).map(todoOf), buckets, pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
 }
 
 function truncate(text, width) {
