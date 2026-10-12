@@ -816,7 +816,8 @@ async function openPane($: EngineInterface) {
   showTab(focus.taskBoard ? 'task' : 'pending')
   startRepin()
   // Asked within the press itself, so the engine seats the pane at any width; an open after an await counts as unasked.
-  const opened = $.ui.open({ id: PANE, title: PANE_TITLE, focus: true })
+  // A bound task's overlays (legend, actions) promise Esc 返回, which the host only delivers as a person's close when the pane asks for it.
+  const opened = $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, ...(focus.taskBoard ? { closeOnEscape: true } : {}) })
   await loadPreferences($)
   $.ui.invalidate('ui.render')
   await opened
@@ -1026,14 +1027,14 @@ export const register: Register = on => {
       if (legendOverlay && e.origin.kind === 'person') {
         legendOverlay = false
         $.ui.invalidate('ui.render')
-        return
+        return { value: undefined }
       }
       if (detailNavigation && e.origin.kind === 'person') {
         detailNavigation = false
         const key = tab === 'task' ? taskSel : sel
         $.ui.invalidate('ui.render')
         if (key) await $.ui.focus({ requestId: PANE, key: `name:${key}` }).catch(() => {})
-        return
+        return { value: undefined }
       }
       paneOpen = false
       paneKeys = []
