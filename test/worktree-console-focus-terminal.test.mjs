@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { focusFixture, terminalFixture, uiBoard } from "./fixtures/worktree-console/focus-terminal.mjs";
+import { focusFixture, terminalFixture, demoBoard } from "./fixtures/worktree-console/focus-terminal.mjs";
 
 // Locally a missing tmux skips these with the reason; on CI it fails, so they are never skipped unnoticed.
 const noTmux = spawnSync("tmux", ["-V"]).status !== 0;
@@ -277,7 +277,8 @@ function taskFixture(ids = [0, 1, 2]) {
     sections: [{ key: "idle", symbol: "◦", label: "待辦", stars: 0, cards: groups.map(group => ({
       key: group.id, name: group.title, line: null, detail: "", star: 0, at: null, state: "idle", status: "queued",
     })) }],
-    todos: groups, timeline: [],
+    todos: groups, timeline: [], timelineRows: [],
+    buckets: { attention: [], sessions: [], runs: [], lines: groups.map(group => ({ key: group.id, name: group.title, state: "queued", detail: "", at: null, progress: { done: 0, total: 1 } })) },
   };
 }
 
@@ -291,8 +292,7 @@ function taskSelection(terminal) {
   const text = parts.map(plain);
   const tab = text.find(line => line.includes("│ ⋄ 工作線 ⋄ │")) ? "task"
     : text.find(line => line.includes("│ ⋄ 待辦")) ? "todo" : null;
-  const selected = tab === "task" ? text.find(line => /^\s*│?▌/.test(line))?.match(/group\d+/)?.[0]
-    : parts.find(line => /48;2;68;71;90/.test(line) && /group\d+/.test(plain(line)))?.match(/group\d+/)?.[0];
+  const selected = parts.find(line => /48;2;68;71;90/.test(line) && /group\d+/.test(plain(line)))?.match(/group\d+/)?.[0];
   const inverse = parts.filter(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].some(match => plain(match[1]).trim())).map(part => plain(part).trim());
   return { tab, selected, inverse, screen: text.join("\n") };
 }
@@ -339,12 +339,12 @@ test("真實終端 4b：待辦選第二組後切走再按 g，第一個 ↓ 移�
   } finally { await terminal.close(); }
 });
 
-test("真實終端 4c：約 13 列終端切 t／g 後選取列仍在實際可見區", { timeout: 30_000 }, async () => {
+test("真實終端 4c：約 30 列終端切 t／g 後選取列仍在實際可見區", { timeout: 30_000 }, async () => {
   const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
   try {
     await terminal.open();
-    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "13");
-    assert.equal(terminal.tmux("display-message", "-p", "-t", "fixture:0", "#{window_height}").trim(), "13");
+    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "30");
+    assert.equal(terminal.tmux("display-message", "-p", "-t", "fixture:0", "#{window_height}").trim(), "30");
     await taskStep(terminal, "g", "todo", "group0");
     await taskStep(terminal, "Down", "todo", "group1");
     await taskStep(terminal, "t", "task", "group0");
@@ -411,32 +411,33 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
   });
 }
 
-test("真實終端：群組是 S1 底的粗體色帶、項目無底無粗體，兩條線夾住固定高度的視窗並標出窗外項數", { timeout: 60_000 }, async () => {
-  const { taskBoard, commander } = uiBoard();
-  const terminal = await terminalFixture({ taskBoard, commander, columns: 117 });
+test("真實終端：卡片是 S1 底、選中卡 SEL 底，使用中分頁粗體，窗外有內容時 ↑／↓ N 落在分頁線右端與下方留白行", { timeout: 90_000 }, async () => {
+  const { taskBoard, commander } = demoBoard();
+  const terminal = await terminalFixture({ taskBoard, commander, columns: 117, motion: false });
   try {
     await terminal.open();
-    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "22");
-    terminal.tmux("send-keys", "-t", "fixture:0.0", "t");
-    for (let i = 0; i < 12; i++) {
-      terminal.tmux("send-keys", "-t", "fixture:0.0", "Down");
-      await new Promise(resolve => setTimeout(resolve, 150));
-    }
-    await terminal.waitFor(frame => frame.includes("↑ 3 項") || /↑ \d+ 項/.test(frame), "等待頂線的 ↑ N 項");
-    const raw = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").flatMap(line => {
+    terminal.tmux("resize-window", "-t", "fixture:0", "-y", "32");
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    const raw = () => terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").flatMap(line => {
       const at = line.indexOf("\x1b[38;2;177;185;249m\x1b[48;2;38;38;38m│");
       return at < 0 ? [] : [line.slice(at)];
     });
-    const plain = raw.map(line => line.replace(/\x1b\[[0-9;:]*m/g, ""));
-    const group = raw.find((line, i) => /^│ ◦ 最終 retro/.test(plain[i]));
-    assert.ok(group, plain.join("\n"));
-    assert.ok(group.includes("48;2;52;55;70") && /\x1b\[1m/.test(group), JSON.stringify(group));
-    const item = raw.find((line, i) => /^│ [├╰]─ ◦ /.test(plain[i]));
-    assert.ok(item && !/\x1b\[1m/.test(item) && !item.includes("48;2;52;55;70"), JSON.stringify(item));
-    const top = plain.findIndex(line => /^│─┘/.test(line));
-    const bottom = plain.findIndex(line => /^│d: 密集/.test(line));
-    assert.ok(top >= 0 && bottom > top, plain.join("\n"));
-    assert.match(plain[top], /─ ↑ \d+ 項$/);
-    assert.match(plain[bottom], /─ ↓ \d+ 項$/);
+    const plain = lines => lines.map(line => line.replace(/\x1b\[[0-9;:]*m/g, ""));
+    let lines = raw();
+    const first = lines.find((line, i) => plain(lines)[i].includes("task-state M1"));
+    const second = lines.find((line, i) => plain(lines)[i].includes("M2 在途與交接"));
+    assert.ok(first && first.includes("48;2;68;71;90"), JSON.stringify(first));
+    assert.ok(second && second.includes("48;2;52;55;70") && !second.includes("48;2;68;71;90"), JSON.stringify(second));
+    const tab = lines.find((line, i) => plain(lines)[i].includes("│ ⋄ 工作線 ⋄ │"));
+    assert.match(tab, /\x1b\[1m(?:\x1b\[[0-9;]*m)*工作線/, JSON.stringify(tab));
+    assert.match(plain(lines).join("\n"), /↓ \d+\n│本視窗/);
+    assert.ok(!/↑ \d+/.test(plain(lines).join("\n")));
+    for (let i = 0; i < 9; i++) {
+      terminal.tmux("send-keys", "-t", "fixture:0.0", "Down");
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    await terminal.waitFor(frame => /─ ↑ \d+/.test(frame) || /↑ \d+/.test(frame), "等待分頁線右端的 ↑ N");
+    lines = plain(raw());
+    assert.match(lines.find(line => /^│─┘/.test(line)), /↑ \d+$/);
   } finally { await terminal.close(); }
 });
