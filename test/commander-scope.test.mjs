@@ -642,3 +642,59 @@ test("自己的 registry 登記格式壞掉時範圍落在 global：--takeover �
   assert.match(res.stdout, REFUSED);
   assert.equal(g.alive(old), true);
 });
+
+const consoleScript = path.join(scripts, "console.mjs");
+
+// An unclaimed worktree with its own live session, next to the two tasks' worktrees.
+function freeWorktree(g) {
+  const workC = path.join(g.f.root, "workC");
+  const git = spawnSync("git", ["-C", g.w.app, "worktree", "add", "-q", "-b", "PROJ-3", workC], { encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+  const state = JSON.parse(fs.readFileSync(g.w.stateFile, "utf8"));
+  state.panes.push({ pane_id: "w3:p2", cwd: workC, foreground_cwd: workC, workspace_id: "w3" });
+  state.agents.push({ pane_id: "w3:p2", cwd: workC, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: "worker-c" } });
+  fs.writeFileSync(g.w.stateFile, JSON.stringify(state));
+  return workC;
+}
+const namesOf = (g) => { try { return JSON.parse(fs.readFileSync(path.join(g.f.env.WORKTREE_CONSOLE_HOME, "nicknames.json"), "utf8")); } catch { return {}; } };
+
+test("沒綁任務的中控台不能替已被其他任務認領的 worktree 取暱稱，nicknames.json 不變", (t) => {
+  const g = globalConsole(t);
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-1", "alfa"], { timeout: 30000 });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout + res.stderr, /拒絕操作/);
+  assert.deepEqual(namesOf(g), {});
+});
+
+test("沒綁任務的中控台照樣能替沒人認領的 worktree 取暱稱", (t) => {
+  const g = globalConsole(t);
+  const workC = freeWorktree(g);
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-3", "bravo"], { timeout: 30000 });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(namesOf(g)[fs.realpathSync(workC)]?.nickname, "bravo");
+});
+
+test("綁任務的中控台能替本任務的 worktree 取暱稱", (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-1", "carol"], { timeout: 30000 });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(namesOf(g)[fs.realpathSync(g.f.workA)]?.nickname, "carol");
+  const other = g.w.run(consoleScript, ["nickname", "PROJ-2", "delta"], { timeout: 30000 });
+  assert.notEqual(other.status, 0, "別的任務的 worktree 本來就看不到");
+  assert.equal(Object.keys(namesOf(g)).length, 1);
+});
+
+test("registry 讀不到時取暱稱被拒", (t) => {
+  const g = globalConsole(t);
+  const workC = freeWorktree(g);
+  const broken = path.join(g.f.root, "registry-file");
+  fs.writeFileSync(broken, "not a directory");
+  g.f.env.COMMANDER_REGISTRY_DIR = broken;
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-3", "echo"], { timeout: 30000 });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout + res.stderr, /拒絕操作|找不到這個 worktree/, "範圍讀不到時看不到任何 worktree，或被拒絕");
+  assert.deepEqual(namesOf(g), {});
+  assert.ok(workC);
+});

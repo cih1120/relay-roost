@@ -324,6 +324,10 @@ function nickname() {
   if (hits.length === 0) fail(`[${query}] 找不到這個 worktree`);
   if (hits.length > 1) fail(`[${query}] 對到多個 worktree：${hits.map((r) => r.branch).join("、")}`);
   const row = hits[0];
+  // A nickname belongs to a worktree; naming one another task claimed is a mutation like archive.
+  const handled = row.sessions.filter((s) => s.handle);
+  if (handled.length === 0) requireMutation({ path: row.path });
+  for (const session of handled) requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const names = Object.fromEntries(Object.entries(readNames()).filter(([p]) => p !== row.path && fs.existsSync(p)));
   const taken = [
     ...Object.values(names).map((n) => n.nickname),
