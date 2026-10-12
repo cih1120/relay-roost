@@ -38,6 +38,7 @@ description: 立刻把目前的 Claude Code session 交棒給新 session：先�
 | `claudeArgs` | 字串陣列，例如 `["--model", "opus[1m]", "--effort", "medium"]` | 接手的新 `claude` 多帶這些參數（herdr 放在 `--` 之後、`-n` 之前；Orca 放在 `claude` 之後）。環境變數 `AUTO_HANDOFF_CLAUDE_ARGS`（shell 規則切字，如 `--model opus`）設了就蓋過設定檔。不是字串陣列、或引號沒成對時忽略，並把原因記在 event 的 `claudeArgsIgnored`。 |
 | `afterNote` | 指令字串 | 交棒說明與 hook 附錄寫完後執行（`sh -c`，工作目錄是 session 的 cwd），環境變數 `HANDOFF_NOTE`（說明路徑）、`HANDOFF_SESSION`、`HANDOFF_CWD`、`HANDOFF_TASK`（綁定的任務資料夾，沒有則空字串）。結束碼 0 且只印出一行、已存在的絕對路徑時，給新 session 的接手指令改用那個路徑（例如把說明複製到專案自己的資料夾）。其他結果（非零、逾時、空輸出、相對路徑、檔案不存在、多行）都退回原說明路徑，並記在 event 的 `afterNote.outcome`；逾時預設 15 秒（`AUTO_HANDOFF_AFTER_NOTE_MS` 可改），不會卡住交棒。 |
 | `noteInstructions` | 文字，或一個可讀檔案的絕對路徑（可用 `~/`） | 接在「請模型寫交棒說明」那段話的最後，用來要求自己的說明格式。是路徑但讀不到時什麼都不加。 |
+| `waitForBackground` | 布林，預設 `false` | 開啟後，「context 用量達門檻」的自動交棒遇到本 session 還有背景工作在跑（`run_in_background` 的 Agent／Task／Bash，對話紀錄裡還沒有 completed／failed／killed／stopped 的完成通知）時先不交棒：不擋、不要求寫說明，這一輪正常結束，下一次 Stop 再判斷；event 記 `deferred: "background"`、`background`（還在跑的數量）、`deferrals`（連續延後次數）。連續延後到 `waitForBackgroundMax`（正整數，預設 20）次後照常交棒，並在 event 的 `backgroundWait` 記下。手動 `/handoff` 與快取到期的觸發不受影響。對話紀錄讀不到或解析不了時照常交棒。環境變數 `AUTO_HANDOFF_WAIT_FOR_BACKGROUND`（`1`／`0`）設了就蓋過設定檔。 |
 
 `status` 會列出已設定的這幾個鍵。
 

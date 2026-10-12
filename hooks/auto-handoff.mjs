@@ -10,6 +10,7 @@ import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHa
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
+import { describeBackground, waitForBackground } from "./handoff-background.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
 
 let handoffScope = null;
@@ -779,6 +780,7 @@ async function stop(input) {
     if (!manual && !cache) {
       if (optedOut() || cfg.enabled !== true || !m || throwaway(input.cwd)) return;
       if (m.used < cfg.ratio * m.window) return;
+      if (waitForBackground(cfg, input.transcript_path, st, () => writeJson(stateFile(session), st), (patch) => updateEvent(session, patch))) return;
     }
     const last = input.last_assistant_message ?? lastAssistantText(entries);
     st.pending = {
@@ -922,7 +924,7 @@ function configure(command, value) {
   if (command !== "status") writeJson(configFile(), c);
   const cfg = readConfig();
   console.log(`auto-handoff：${cfg.enabled === true ? "開啟" : cfg.enabled === false ? "關閉" : "未設定"}，門檻 ${Math.round(cfg.ratio * 100)}%（設定檔 ${configFile()}）`);
-  const extras = describeExtras(cfg);
+  const extras = [describeExtras(cfg), describeBackground(cfg)].filter(Boolean).join("\n");
   if (extras) console.log(extras);
 }
 

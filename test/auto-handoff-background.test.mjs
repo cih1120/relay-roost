@@ -1,0 +1,209 @@
+import "./fixtures/isolate-env.mjs";
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { backgroundRunning } from "../hooks/handoff-background.mjs";
+
+// Fork-only: waitForBackground defers the automatic threshold handoff while this session's background work is running.
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const hook = path.join(root, "hooks", "auto-handoff.mjs");
+const fakeHerdr = path.join(root, "test", "fixtures", "worktree-console", "fake-herdr.mjs");
+
+let tmp;
+let repo;
+let seq = 0;
+let uuid = 0;
+
+before(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "handoff-bg-")));
+  repo = path.join(tmp, "repo");
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, timeout: 20_000 });
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  fs.chmodSync(fakeHerdr, 0o755);
+});
+
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const user = (text) => ({ type: "user", uuid: `u${++uuid}`, entrypoint: "cli", message: { role: "user", content: text } });
+const assistant = (content, used) => ({
+  type: "assistant",
+  uuid: `a${++uuid}`,
+  entrypoint: "cli",
+  message: { role: "assistant", model: "claude-opus-5-5", content, usage: { input_tokens: 3, cache_creation_input_tokens: 1000, cache_read_input_tokens: used - 1003, output_tokens: 50 } },
+});
+const reply = (used = 500_000) => assistant([{ type: "text", text: "好了。" }], used);
+// A background launch: Agent (or Task) / Bash with run_in_background, as an assistant tool_use block.
+const launch = (name, id, flag = true) => assistant([{ type: "tool_use", id, name, input: { description: "x", ...(name === "Bash" ? { command: "sleep 1" } : { prompt: "p" }), run_in_background: flag } }], 400_000);
+const notification = (id, status) => user(`<task-notification>\n<task-id>t-${id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<output-file>/x</output-file>\n<status>${status}</status>\n<summary>s</summary>\n</task-notification>`);
+
+function rig(entries, { config = {}, env = {} } = {}) {
+  const dir = path.join(tmp, `r${++seq}`);
+  const home = path.join(dir, "home");
+  const projects = path.join(dir, "projects");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(projects, { recursive: true });
+  fs.mkdirSync(path.join(dir, "host"), { recursive: true });
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ enabled: true, ...config }));
+  const session = `sess-${seq}`;
+  const transcript = path.join(dir, "t.jsonl");
+  fs.writeFileSync(transcript, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const pane = { pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", cwd: repo, foreground_cwd: repo };
+  fs.writeFileSync(path.join(dir, "host", "state.json"), JSON.stringify({ panes: [pane], agents: [{ pane_id: "w1:p1", cwd: repo, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: session } }] }));
+  const baseEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(HERDR_|ORCA_|AUTO_HANDOFF_|ANTHROPIC_MODEL|CLAUDE_CODE_DISABLE_1M_CONTEXT)/.test(k))),
+    AUTO_HANDOFF_HOME: home,
+    CLAUDE_CONFIG_DIR: path.join(dir, "claude"),
+    WORKTREE_CONSOLE_HOME: path.join(dir, "console"),
+    AUTO_HANDOFF_POLL_MS: "10",
+    AUTO_HANDOFF_DELIVER_MS: "500",
+    HERDR_ENV: "1",
+    HERDR_PANE_ID: "w1:p1",
+    HERDR_WORKSPACE_ID: "w1",
+    HERDR_SOCKET_PATH: path.join(dir, "h.sock"),
+    HERDR_SESSION: "fixture",
+    HERDR_BIN: fakeHerdr,
+    FAKE_HERDR_DIR: path.join(dir, "host"),
+    FAKE_HERDR_TRANSCRIPTS: projects,
+    CLAUDE_PROJECTS_DIR: projects,
+    ...env,
+  };
+  const note = path.join(home, "notes", `${session}.md`);
+  const run = (command = "stop") => {
+    const res = spawnSync(process.execPath, [hook, command], { input: JSON.stringify({ session_id: session, transcript_path: transcript, cwd: repo, permission_mode: "acceptEdits" }), encoding: "utf8", env: baseEnv, timeout: 30_000, killSignal: "SIGKILL" });
+    let json = null;
+    try {
+      json = res.stdout.trim() ? JSON.parse(res.stdout) : null;
+    } catch {}
+    return { code: res.status, out: res.stdout.trim(), json, err: res.stderr };
+  };
+  const calls = () => {
+    const f = path.join(dir, "host", "calls.log");
+    return fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  };
+  const eventFile = path.join(home, "events", `${session}.json`);
+  const event = () => (fs.existsSync(eventFile) ? JSON.parse(fs.readFileSync(eventFile, "utf8")) : {});
+  const state = () => JSON.parse(fs.readFileSync(path.join(home, "sessions", `${session}.json`), "utf8"));
+  const hasState = () => fs.existsSync(path.join(home, "sessions", `${session}.json`));
+  const append = (...more) => fs.appendFileSync(transcript, more.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  // First Stop asks for the note; after it exists the second Stop hands off and the old tab gets closed.
+  const handoff = async () => {
+    const ask = run().json?.reason;
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    fs.writeFileSync(note, "# 交棒說明\n\n下一步：補測試。\n");
+    const res = run();
+    for (let i = 0; i < 200 && !calls().some((c) => c[1] === "close"); i++) await new Promise((r) => setTimeout(r, 20));
+    return { ask, res, closed: calls().some((c) => c[1] === "close") };
+  };
+  return { run, handoff, event, state, hasState, calls, append };
+}
+
+const base = (...mid) => [user("做事"), ...mid, reply()];
+const ON = { waitForBackground: true };
+
+test("沒開 waitForBackground 時，背景 Agent 還在跑也照舊交棒", async () => {
+  const s = rig(base(launch("Agent", "toolu_a")));
+  const { ask, closed } = await s.handoff();
+  assert.ok(ask?.includes("交棒說明"), String(ask));
+  assert.ok(closed);
+  assert.equal(s.event().deferred, undefined);
+});
+
+test("開著且有背景 Agent 在跑：延後，記進事件，不要求寫說明", () => {
+  const s = rig(base(launch("Agent", "toolu_a")), { config: ON });
+  const res = s.run();
+  assert.equal(res.code, 0, res.err);
+  assert.equal(res.json, null);
+  assert.equal(s.event().deferred, "background");
+  assert.equal(s.event().background, 1);
+  assert.equal(s.hasState() && s.state().pending, undefined);
+  assert.equal(s.calls().length, 0);
+});
+
+test("開著且有背景 Bash 在跑：延後；Task 也算；run_in_background 為 false 的不算", async () => {
+  const bash = rig(base(launch("Bash", "toolu_b")), { config: ON });
+  assert.equal(bash.run().json, null);
+  assert.equal(bash.event().background, 1);
+  const task = rig(base(launch("Task", "toolu_t")), { config: ON });
+  assert.equal(task.run().json, null);
+  const fg = rig(base(launch("Bash", "toolu_f", false), launch("Agent", "toolu_g", false)), { config: ON });
+  const { closed } = await fg.handoff();
+  assert.ok(closed);
+});
+
+test("開著、背景工作都有完成通知（completed、failed、killed、stopped）：照常交棒", async () => {
+  const s = rig(base(launch("Agent", "toolu_a"), launch("Bash", "toolu_b"), launch("Bash", "toolu_c"), launch("Agent", "toolu_d"), notification("toolu_a", "completed"), notification("toolu_b", "failed"), notification("toolu_c", "killed"), notification("toolu_d", "stopped")), { config: ON });
+  const { ask, closed } = await s.handoff();
+  assert.ok(ask?.includes("交棒說明"), String(ask));
+  assert.ok(closed);
+  assert.equal(s.event().deferred, undefined);
+});
+
+test("開著、只完成一部分：仍延後，數量是還沒完成的", () => {
+  const s = rig(base(launch("Agent", "toolu_a"), launch("Bash", "toolu_b"), notification("toolu_a", "completed")), { config: ON });
+  assert.equal(s.run().json, null);
+  assert.equal(s.event().background, 1);
+});
+
+test("通知晚到：下一次 Stop 重新判斷，之後照常交棒", async () => {
+  const s = rig(base(launch("Agent", "toolu_a")), { config: ON });
+  assert.equal(s.run().json, null);
+  s.append(notification("toolu_a", "completed"), reply());
+  const { ask, closed } = await s.handoff();
+  assert.ok(ask?.includes("交棒說明"), String(ask));
+  assert.ok(closed);
+  assert.equal(s.event().deferred, undefined);
+  assert.equal(s.event().deferrals, undefined);
+});
+
+test("環境變數 AUTO_HANDOFF_WAIT_FOR_BACKGROUND 開、關都蓋過設定檔", () => {
+  const on = rig(base(launch("Agent", "toolu_a")), { env: { AUTO_HANDOFF_WAIT_FOR_BACKGROUND: "1" } });
+  assert.equal(on.run().json, null);
+  const off = rig(base(launch("Agent", "toolu_a")), { config: ON, env: { AUTO_HANDOFF_WAIT_FOR_BACKGROUND: "0" } });
+  assert.ok(off.run().json?.reason.includes("交棒說明"));
+});
+
+test("對話紀錄讀不到或解析不了時不延後（回傳 null）", () => {
+  assert.equal(backgroundRunning(path.join(tmp, "no-such-file.jsonl")), null);
+  const junk = path.join(tmp, "junk.jsonl");
+  fs.writeFileSync(junk, "not json\n{broken\n");
+  assert.equal(backgroundRunning(junk), null);
+  const ok = path.join(tmp, "ok.jsonl");
+  fs.writeFileSync(ok, [user("x"), launch("Agent", "toolu_a")].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  assert.equal(backgroundRunning(ok), 1);
+});
+
+test("手動 /handoff 不受影響：背景工作在跑也照樣要求寫說明", () => {
+  const manual = user("<command-name>/handoff</command-name>");
+  const s = rig([user("做事"), launch("Agent", "toolu_a"), manual, reply(1000)], { config: ON });
+  const res = s.run();
+  assert.ok(res.json?.reason.includes("交棒說明"), res.out);
+  assert.equal(s.event().deferred, undefined);
+});
+
+test("連續延後到 waitForBackgroundMax 次後放行，並在事件記下", async () => {
+  const s = rig(base(launch("Agent", "toolu_a")), { config: { ...ON, waitForBackgroundMax: 3 } });
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(s.run().json, null, `deferral ${i}`);
+    assert.equal(s.event().deferrals, i);
+  }
+  const { ask, closed } = await s.handoff();
+  assert.ok(ask?.includes("交棒說明"), String(ask));
+  assert.ok(closed);
+  assert.deepEqual([s.event().backgroundWait.proceeded, s.event().backgroundWait.deferrals, s.event().backgroundWait.background], [true, 3, 1]);
+  assert.equal(s.event().deferred, undefined);
+});
+
+test("status 在開啟時列出 waitForBackground，沒設時輸出不多一行", () => {
+  const off = rig(base()).run("status");
+  assert.ok(!off.out.includes("waitForBackground"), off.out);
+  const on = rig(base(), { config: { ...ON, waitForBackgroundMax: 5 } }).run("status");
+  assert.match(on.out, /waitForBackground：開啟（最多連續延後 5 次）/);
+});

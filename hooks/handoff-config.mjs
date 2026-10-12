@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { backgroundConfig } from "./handoff-background.mjs";
 
 const AFTER_NOTE_MS = 15_000;
 const MAX_OUTPUT = 64 * 1024;
@@ -12,7 +13,7 @@ const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
 
 // Raw pass-through of the new keys; validation happens where they are used so a bad value is logged, not thrown.
 export function extraConfig(c) {
-  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions) };
+  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), ...backgroundConfig(c) };
 }
 
 // Shell-style split: whitespace separates, '…' is literal, "…" allows \" and \\, a bare backslash escapes one character.
