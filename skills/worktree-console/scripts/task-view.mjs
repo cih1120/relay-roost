@@ -24,6 +24,97 @@ const physical = (text) => text ? normalize(text.replace(/^~(?=\/|$)/, os.homedi
 const WAITS_ON_HUMAN = /pending-hannah|^\s*Morgan\s*(?:[（(]|試用|決定|確認|回覆|批准|選)|等\s*Morgan/i;
 const isSelf = (session, self) => !!session && !!self && (session.handle === self.handle || !!self.paneKey && session.paneKey === self.paneKey);
 
+
+const list = (value) => Array.isArray(value) ? value : [];
+// task-core writes these onto a group; they restate the criterion or the n/m the row already shows.
+const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成"]);
+const LINE_STATE = { doing: "working", review: "working", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
+const SESSION_STATE = { busy: "working", waiting: "decision", permission: "authorization", anomaly: "anomaly", idle: "idle", offline: "offline" };
+const leavesOf = (node) => node.children.length ? node.children.flatMap(leavesOf) : [node];
+const nodesOf = (node) => [node, ...node.children.flatMap(nodesOf)];
+
+// The 工作線 tab's buckets: 待決 rows, 進行中 lines, 會話 sessions, 外派 runs. Reduced states (items/reports/events only) carry no
+// lines, runs or questions, so every collection is read defensively and a top-level group stands in for a line.
+function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
+  const state = folder.state ?? {};
+  const items = list(state.items);
+  const titleOf = (id) => items.find((item) => item.id === id)?.title ?? "";
+  const others = sessions.filter((session) => !isSelf(session, self));
+  const kindOf = (session) => session.status?.kind;
+  const nameOf = (session, line) => session.branch ?? line?.["白話任務名"] ?? "session";
+  const attention = [
+    ...others.filter((session) => kindOf(session) === "permission").map((session) => ({ key: session.paneKey, kind: "permission", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
+    ...others.filter((session) => kindOf(session) === "waiting").map((session) => ({ key: session.paneKey, kind: "waiting", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
+    ...list(state.questions).filter((question) => question.status === "open").map((question) => ({ key: `question:${question.id}`, kind: "question", name: String(question.text ?? "").replace(/[\r\n\t]/g, " "), sessionId: null })),
+  ];
+  const runs = list(state.runs);
+  const activeRunOf = (nodes) => {
+    const ids = new Set(nodes.flatMap(nodesOf).map((node) => node.id));
+    return runs.find((run) => ids.has(run.itemId) && ["running", "unknown", "interrupted"].includes(run.status));
+  };
+  const lineCard = (key, name, nodes, line, progress) => {
+    const members = nodes.flatMap(nodesOf);
+    const statuses = new Set(members.map((node) => node.status));
+    const status = ["waiting", "blocked", "review", "doing", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
+    const state = LINE_STATE[status];
+    if (!state) return null;
+    const leaves = nodes.flatMap(leavesOf);
+    const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
+    const current = leaves.find((leaf) => ["doing", "review"].includes(leaf.status)) ?? leaves.find((leaf) => ["queued", "todo"].includes(leaf.status));
+    const next = nodes.length === 1 ? nodes[0].nextAction : undefined;
+    const run = activeRunOf(nodes);
+    const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
+    return {
+      key, name, state, detail: next && !FILLER_NEXT.has(next) ? next : current?.title ?? "",
+      executor: run?.executor?.id ?? (live ? "Claude" : null),
+      at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
+      progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },
+    };
+  };
+  const stateLines = list(state.lines);
+  const lines = (stateLines.length
+    ? stateLines.map((line) => {
+      const bound = view.tree.filter((node) => node.lineId === line.id);
+      return bound.length ? lineCard(`line:${line.id}`, line.label ?? line.id, bound, { line: line.id }) : null;
+    })
+    : view.tree.map((node) => lineCard(`${view.taskId}:item:${node.id}`, node.title, [node], null, node.progress ? { done: node.progress.done, total: node.progress.total } : undefined))
+  ).filter(Boolean);
+  const shown = new Set([...attention.map((row) => row.key), ...others.filter((session) => stateLines.some((line) => lineOf(session)?.line === line.id)).map((session) => session.paneKey)]);
+  const sessionCards = others.filter((session) => !shown.has(session.paneKey)).map((session) => ({
+    key: session.paneKey, name: nameOf(session, lineOf(session)), state: SESSION_STATE[kindOf(session)] ?? "unknown",
+    detail: session.status?.raw ?? "", at: session.agent?.stateStartedAt ?? null,
+  }));
+  const runCards = runs.filter((run) => ["running", "interrupted", "unknown", "queued"].includes(run.status)).map((run) => {
+    const title = titleOf(run.itemId);
+    const id = String(run.id ?? "").slice(0, 8);
+    return {
+      key: `run:${run.id}`, name: run.launchLabel ?? run.label ?? title, state: run.status,
+      detail: run.status === "running" || !run.nextAction ? [title, id].filter(Boolean).join(" · ") : run.nextAction,
+      at: run.status === "queued" || !run.startedAt ? null : Date.parse(run.startedAt),
+    };
+  });
+  return { attention, lines, sessions: sessionCards, runs: runCards };
+}
+
+const TIMELINE_VERB = { "report submit": "交付", "report accept": "驗收通過", "report reject": "退回", "run start": "開始", "item cancel": "取消", "item reopen": "重開" };
+// 「HH:MM 項目名 · 動作」 for the events a reader cares about; add, update and move are bookkeeping and stay out.
+function timelineRows(state, events) {
+  const items = list(state?.items);
+  const itemOf = (event) => {
+    const id = event.result?.id;
+    const report = list(state?.reports).find((candidate) => candidate.id === id);
+    const run = list(state?.runs).find((candidate) => candidate.id === id);
+    return items.find((item) => item.id === (report?.itemId ?? run?.itemId ?? id));
+  };
+  return list(events).flatMap((event) => {
+    const verb = TIMELINE_VERB[event.command];
+    const item = verb && itemOf(event);
+    if (!item) return [];
+    const at = new Date(event.occurredAt);
+    return [{ id: event.id, time: Number.isNaN(at.getTime()) ? "" : at.toTimeString().slice(0, 5), text: `${item.title} · ${verb}` }];
+  });
+}
+
 export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessions = [], terminals = sessions.map(s => ({ handle: s.handle, sessionId: s.agent?.sessionId, agentAlive: !!s.agent })), self, scope, now = Date.now() }) {
   const unread = new Set(unackedPaths);
   const used = new Set();
@@ -93,12 +184,13 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       const items = folder.state.items.filter(item => item.kind === "leaf" && item.lineId === line?.line);
       section.cards.push({ key: session.paneKey, name: session.branch ?? line?.["白話任務名"] ?? "session", line: line?.line ?? null, lineState: items.length && items.every(item => item.status === "done") ? "done" : "unknown", sessionState: key, detail: session.status?.raw ?? "", star: 0, session, sessionId: session.agent?.sessionId, at: session.agent?.stateStartedAt ?? null });
     }
+    const buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf });
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
-      commander, name: view.title, todos: view.tree.map(todoOf),
+      commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: timelineRows(folder.state, view.timeline),
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: sessions.filter(session => !isSelf(session, self)).length,
       sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,

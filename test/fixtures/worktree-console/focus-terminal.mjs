@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { taskBoardModel } from "../../../skills/worktree-console/scripts/task-view.mjs";
+import { forkTaskStateView } from "../../../skills/worktree-console/scripts/task-generated.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -21,7 +23,7 @@ export function focusFixture(counts, summaries = []) {
 }
 
 // `config` is the console's config.json as written; without an `appearance` in it the session tabs draw the fork look.
-export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, commander, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", config = { appearance, motion: false }, source = process.env.WTC_FOCUS_SOURCE } = {}) {
+export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, columns = 120, taskBoard, commander, socket = `wtc-focus-test-${process.pid}`, appearance = "refined", config = { appearance, motion: false }, source = process.env.WTC_FOCUS_SOURCE, motion } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-focus-"));
   fs.mkdirSync(path.join(home, ".claude"));
   fs.writeFileSync(path.join(home, ".claude/.claude.json"), JSON.stringify({
@@ -49,7 +51,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   // Every poll reads what the console answers from this file, so a test can change it while the panel is open.
   const answer = path.join(fs.realpathSync(home), "focus.json");
   const serve = focus => fs.writeFileSync(answer, JSON.stringify(focus));
-  serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}), ...(commander ? { commander } : {}) });
+  serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}), ...(commander ? { commander } : {}), ...(motion === false ? { motion: false } : {}) });
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
   on('fs.read', async (_$, e, next) => e.path === ${JSON.stringify(answer)} ? next(e) : ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
@@ -77,6 +79,8 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
     const text = lines.map(plain);
     const prompt = text.find(line => line.startsWith("❯"));
     if (!prompt || !/^❯\s*(?:│|$)/.test(prompt) || !text.some(line => line.includes(taskBoard ? "工作線" : "│q:"))) return false;
+    // The task panel selects no row by a marker; it is ready once its tabs show and the prompt is empty.
+    if (taskBoard) return true;
     return lines.some((line, i) => {
       const at = text[i].indexOf("│", 40);
       if (at < 0 || !text[i].slice(at + 1).startsWith(forkLook ? "▌" : "║")) return false;
@@ -177,5 +181,73 @@ export function uiBoard({ commander = true } = {}) {
       todos, timeline: [],
     },
     ...(commander ? { commander: { pin: false, pingUntil: "15:01", pingBlocked: null, handoffBlocked: "這輪結束後可操作", handoff: null, lastAction: null } } : {}),
+  };
+}
+
+// The approved demo's sample task, built as a canonical task state and run through the real view model, so a capture of the panel
+// can be set beside the demo's own rendering: same name, groups, items, sessions, runs, question, timeline and clock (2026-10-07 16:35).
+// Tomorrow's titles and statuses live here, not in the tests, so one place says what the demo showed.
+export function demoBoard({ commander = true, empty = false } = {}) {
+  const at = (hour, minute) => new Date(2026, 9, 7, hour, minute).getTime();
+  const now = at(16, 35);
+  const iso = (ms) => new Date(ms).toISOString();
+  const ago = (minutes) => iso(now - minutes * 60_000);
+  const items = [];
+  const attempt = (id) => `attempt-${id}`;
+  const item = (id, title, status, extra = {}) => items.push({ id, title, status, kind: extra.parentId ? "leaf" : "group", order: items.length, nextAction: "依完成條件執行", blockedBy: [], attemptId: attempt(id), specRevision: 1, ...extra });
+  item("m0", "M0 格式與驗證器", "done");
+  item("tidy", "Herdr tidy", "done", { parentId: "m0" });
+  item("keymap", "Herdr keymap", "done", { parentId: "m0" });
+  item("panel", "fork panel v2", "waiting");
+  item("panel-a", "面板配色", "done", { parentId: "panel" });
+  item("panel-b", "外觀整併", "done", { parentId: "panel" });
+  item("ghostty", "Ghostty 實機檢查", "waiting", { parentId: "panel" });
+  item("m1", "task-state M1", "doing", { nextAction: "完成傳播 · ETA 20 分" });
+  item("store", "store 交易", "done", { parentId: "m1" });
+  item("propagate", "完成傳播", "doing", { parentId: "m1" });
+  item("smoke", "整合檢查", "queued", { parentId: "m1", blockedBy: ["propagate"] });
+  item("m2", "M2 在途與交接", "queued", { nextAction: "M1 驗收後" });
+  item("claim", "單次交接 claim", "queued", { parentId: "m2", blockedBy: ["runner"] });
+  item("runner", "durable runner", "queued", { parentId: "m2", blockedBy: ["smoke"] });
+  item("writeback", "交接回寫", "queued", { parentId: "m2" });
+  item("herdr", "Herdr 收線", "queued", { parentId: "m2" });
+  item("regression", "回歸測試", "queued", { parentId: "m2" });
+  item("retro", "retro · 10-08", "parked");
+  item("review-retro", "工作流複盤", "parked", { parentId: "retro" });
+  items.forEach((entry, index) => { entry.order = index; });
+  const report = (id, itemId, extra) => ({ id, itemId, attemptId: attempt(itemId), specRevision: 1, outcome: "success", evidence: [], ack: true, acceptance: { status: "accepted" }, unmetCriteria: [], ...extra });
+  const reports = [
+    report("r-tidy", "tidy"), report("r-keymap", "keymap"),
+    report("r-store", "store", { ack: false, acceptance: { status: "pending" } }),
+    report("r-ghostty", "ghostty", { ack: true, acceptance: { status: "pending" } }),
+  ];
+  const run = (id, itemId, label, status, startedMinutes, extra = {}) => ({ id, itemId, label, launchLabel: label, status, attemptId: attempt(itemId), specRevision: 1, executor: { host: "local", id: "Codex" }, mode: "independent", startedAt: ago(startedMinutes), endedAt: null, resultRef: null, ...extra });
+  const runs = [
+    run("r-M1-03", "propagate", "結果提交（D3）", "running", 8),
+    run("r-M1-02", "smoke", "整合 smoke（D2）", "interrupted", 12, { nextAction: "host 中斷 · 待續跑" }),
+    run("r-M2-04", "claim", "claim 核對（D4）", "queued", 0, { nextAction: "待啟動", startedAt: undefined }),
+  ];
+  const event = (id, minutes, command, resultId) => ({ id, revision: 1, occurredAt: typeof minutes === "number" ? ago(minutes) : iso(at(...minutes)), command, result: { id: resultId }, entity: { type: "task", id: "demo" } });
+  const events = [
+    event("e1", [13, 10], "report accept", "r-tidy"),
+    event("e2", [13, 25], "report submit", "r-store"),
+    event("e3", [13, 30], "run start", "r-M1-03"),
+    event("e4", [13, 35], "report submit", "r-ghostty"),
+    event("e5", [15, 22], "report accept", "r-keymap"),
+    event("e6", 12, "item update", "review-retro"),
+    event("e7", 3, "item update", "ghostty"),
+    event("e8", 3, "item update", "propagate"),
+  ];
+  const questions = [{ id: "q-panel", text: "fork panel v2", status: "open", options: [], recommendation: "", sourceRef: "", affectedItemIds: [] }];
+  const state = { taskId: "demo", revision: 8, title: "acme-storefront｜魔改版收尾", createdAt: iso(at(9, 0)), items, reports, events, questions, decisions: [], authorizations: [], lines: [], runs, claims: [] };
+  const session = (paneKey, branch, kind, raw, minutes) => ({ handle: paneKey, paneKey, cwd: `/work/${paneKey}`, branch, status: { kind, raw }, agent: { sessionId: `s-${paneKey}`, stateStartedAt: now - minutes * 60_000 } });
+  const sessions = [session("install", "Ghostty 安裝版更新", "permission", "", 6), session("reviewer", "reviewer（S3）", "idle", "D3 未回", 3), session("observer", "observer（S5）", "unknown", "狀態讀不到", 5)];
+  const folder = { dir: "/demo", name: state.title, lines: [], view: forkTaskStateView(state), state, problems: [] };
+  const model = taskBoardModel({ folder, sessions, self: { handle: "console" }, now });
+  const board = { ...model, freshness: { observedAt: now, observedAgoMs: 0, boardEditedAt: null, boardAgoMs: null, unacked: model.unacked, stale: false } };
+  if (empty) board.buckets = { attention: [], lines: [], sessions: [], runs: [] };
+  return {
+    taskBoard: board,
+    ...(commander ? { commander: { pin: false, pingUntil: "16:50", pingBlocked: null, handoffBlocked: null, handoff: null, lastAction: null } } : {}),
   };
 }
