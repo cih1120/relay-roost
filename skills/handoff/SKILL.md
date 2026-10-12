@@ -26,8 +26,20 @@ description: 立刻把目前的 Claude Code session 交棒給新 session：先�
 
 - 門檻照 session 實際的 context 上限算：200k 的模型 40% 是 80k，1M 的模型是 400k。
 - 單一 session 不想參與：啟動前設環境變數 `AUTO_HANDOFF_OFF=1`（只擋自動觸發，手動交棒照樣可用）。
-- 交棒說明寫在 `~/.config/claude-handoff/notes/<session id>.md`。
+- 交棒說明預設寫在 `~/.config/claude-handoff/notes/<session id>.md`；session 綁了任務時改在 `~/.config/claude-handoff/scopes/<任務雜湊>/notes/<session id>.md`（sessions、events 同理）。
 - 另有 context 用量通知（預設關閉）：`node <root>/hooks/context-notice.mjs enable`，用量跨過 30%／50%／70% 時各告知 session 一次（`bands 20,40,60` 改門檻、`disable` 關閉、`show` 看目前用量）；`AUTO_HANDOFF_OFF=1` 同樣不通知。
+
+## 進階設定（都是選填，不設就跟沒有這些鍵時完全一樣）
+
+寫在同一個 `config.json`：
+
+| 鍵 | 型別 | 作用 |
+| --- | --- | --- |
+| `claudeArgs` | 字串陣列，例如 `["--model", "opus[1m]", "--effort", "medium"]` | 接手的新 `claude` 多帶這些參數（herdr 放在 `--` 之後、`-n` 之前；Orca 放在 `claude` 之後）。環境變數 `AUTO_HANDOFF_CLAUDE_ARGS`（shell 規則切字，如 `--model opus`）設了就蓋過設定檔。不是字串陣列、或引號沒成對時忽略，並把原因記在 event 的 `claudeArgsIgnored`。 |
+| `afterNote` | 指令字串 | 交棒說明與 hook 附錄寫完後執行（`sh -c`，工作目錄是 session 的 cwd），環境變數 `HANDOFF_NOTE`（說明路徑）、`HANDOFF_SESSION`、`HANDOFF_CWD`、`HANDOFF_TASK`（綁定的任務資料夾，沒有則空字串）。結束碼 0 且只印出一行、已存在的絕對路徑時，給新 session 的接手指令改用那個路徑（例如把說明複製到專案自己的資料夾）。其他結果（非零、逾時、空輸出、相對路徑、檔案不存在、多行）都退回原說明路徑，並記在 event 的 `afterNote.outcome`；逾時預設 15 秒（`AUTO_HANDOFF_AFTER_NOTE_MS` 可改），不會卡住交棒。 |
+| `noteInstructions` | 文字，或一個可讀檔案的絕對路徑（可用 `~/`） | 接在「請模型寫交棒說明」那段話的最後，用來要求自己的說明格式。是路徑但讀不到時什麼都不加。 |
+
+`status` 會列出已設定的這幾個鍵。
 
 ## 交棒時會發生什麼
 
