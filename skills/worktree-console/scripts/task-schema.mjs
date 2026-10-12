@@ -1,7 +1,11 @@
-import { validateTaskState as validateCore } from "./task-core-schema.mjs";
+import { validateTaskState as validateCore, ITEM_STATUSES } from "./task-core-schema.mjs";
 export { SCHEMA_VERSION, ITEM_STATUSES, ITEM_KINDS, computeProgress } from "./task-core-schema.mjs";
 export const QUESTION_STATUSES = Object.freeze(["open", "answered", "withdrawn"]);
 export const RUN_MODES = Object.freeze(["independent", "session-bound"]);
+// running/unknown/interrupted can still deliver (see activeRun); completed and aborted are final.
+export const RUN_STATUSES = Object.freeze(["running", "unknown", "interrupted", "completed", "aborted"]);
+export const TERMINAL_RUN_STATUSES = Object.freeze(["completed", "aborted"]);
+export const AUTHORIZATION_STATUSES = Object.freeze(["active", "used", "revoked"]);
 
 export function validateTaskState(state) {
   return validateCore(state, {
@@ -11,7 +15,7 @@ export function validateTaskState(state) {
       const { rows, indexes, each, reference, references, string, displayText, time, number, identity, enumValue, record, array, strings, error, datetime, integer, text, requireValue } = context;
       const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   each("questions", (question, path) => {
-    for (const key of ["recommendation", "sourceRef"]) string(question[key], `${path}.${key}`);
+    for (const key of ["recommendation", "sourceRef"]) if (question[key] !== undefined) string(question[key], `${path}.${key}`);
     displayText(question.text, `${path}.text`, 28);
     array(question.options, `${path}.options`).forEach((option, i) => displayText(option, `${path}.options[${i}]`, 24));
     enumValue(question.status, `${path}.status`, QUESTION_STATUSES);
@@ -25,15 +29,26 @@ export function validateTaskState(state) {
     references(entry.supersedes, `${path}.supersedes`, name);
     if (Array.isArray(entry.supersedes) && entry.supersedes.includes(entry.id)) error(`${path}.supersedes`, "self_reference", "不可取代自己");
     references(entry.affectedItemIds, `${path}.affectedItemIds`, "items");
-    if (name === "authorizations") string(entry.scope, `${path}.scope`);
+    if (name === "authorizations") {
+      string(entry.scope, `${path}.scope`);
+      if (entry.status !== undefined) enumValue(entry.status, `${path}.status`, AUTHORIZATION_STATUSES);
+      for (const key of ["expiresAt", "closedAt"]) if (entry[key] !== undefined) time(entry[key], `${path}.${key}`);
+      if (entry.closedReason !== undefined) string(entry.closedReason, `${path}.closedReason`);
+      if (["used", "revoked"].includes(entry.status)) time(entry.closedAt, `${path}.closedAt`);
+    }
   });
   each("lines", (line, path) => {
     displayText(line.label, `${path}.label`, 12);
-    for (const key of ["worktree", "ownerRole"]) string(line[key], `${path}.${key}`);
+    for (const key of ["worktree", "ownerRole"]) if (line[key] !== undefined) string(line[key], `${path}.${key}`);
   });
   each("runs", (run, path) => {
     reference(run.itemId, `${path}.itemId`, "items");
-    for (const key of ["attemptId", "status"]) string(run[key], `${path}.${key}`);
+    string(run.attemptId, `${path}.attemptId`);
+    enumValue(run.status, `${path}.status`, RUN_STATUSES);
+    if (run.label !== undefined) displayText(run.label, `${path}.label`, 12);
+    if (run.previousStatus !== undefined) enumValue(run.previousStatus, `${path}.previousStatus`, ITEM_STATUSES);
+    if (run.previousNextAction !== undefined) string(run.previousNextAction, `${path}.previousNextAction`);
+    if (run.status === "aborted" || run.abortReason !== undefined) string(run.abortReason, `${path}.abortReason`);
     number(run.specRevision, `${path}.specRevision`);
     identity(run.executor, `${path}.executor`);
     enumValue(run.mode, `${path}.mode`, RUN_MODES);

@@ -120,7 +120,8 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
   }
   if (command === "task" || command === "task-todos") {
     let parsed;
-    try { parsed = parseCoreTaskArgs(rest); }
+    const { FORK_FLAG_OPTIONS, needsUpgrade, upgradeMessage } = await import("./task-fork-commands.mjs");
+    try { parsed = parseCoreTaskArgs(rest, FORK_FLAG_OPTIONS); }
     catch { process.exit(await coreTaskMain(command, rest)); }
     // A Herdr pane acts only on its own binding; the global selection belongs to whichever pane chose last.
     if (process.env.HERDR_PANE_ID && !parsed.values.dir) {
@@ -144,6 +145,8 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
           const { taskMain } = await import("./task-commands.mjs");
           process.exit(await taskMain(rest, { parsed }));
         }
+        const operation = parsed.positionals.join(" ");
+        if (needsUpgrade(operation, parsed.values)) { console.log(JSON.stringify({ ok: false, code: "UPGRADE_REQUIRED", message: upgradeMessage(operation) })); process.exit(1); }
         process.exit(await coreTaskMain(command, rest, { parsed }));
       }
       let execute, view;

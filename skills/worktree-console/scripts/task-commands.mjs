@@ -9,6 +9,7 @@ import { activeRun, launchTaskRun } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -68,11 +69,12 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       return add(state, "decisions", { ...data, id: data.id ?? randomUUID(), decidedAt: now, supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
     }
     case "run start": {
-      keys(data, ["id", "itemId", "executor", "mode", "owner", "hostIds", "launch"]);
+      keys(data, ["id", "itemId", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);
       const item = find(state, "items", data.itemId);
       if (item.kind !== "leaf" || ["done", "cancelled", "review"].includes(item.status)) fail("RUN_STATE", "只有未完成小項可啟動 run");
       if (state.runs.some((run) => run.itemId === item.id && run.attemptId === item.attemptId && activeRun(run))) fail("RUN_ACTIVE", "目前 attempt 已有未收回 run");
-      const run = { ...data, owner: data.owner ?? actor, hostIds: data.hostIds ?? (process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, session: actor.id, socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION ?? "" } : {}), id: data.id ?? randomUUID(), attemptId: item.attemptId, specRevision: item.specRevision, startedAt: now, endedAt: null, resultRef: null, status: "running" };
+      const { next: startNext, ...runData } = data;
+      const run = { ...runData, previousStatus: item.status, previousNextAction: item.nextAction, owner: data.owner ?? actor, hostIds: data.hostIds ?? (process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, session: actor.id, socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION ?? "" } : {}), id: data.id ?? randomUUID(), attemptId: item.attemptId, specRevision: item.specRevision, startedAt: now, endedAt: null, resultRef: null, status: "running" };
       if (run.launch) {
         keys(run.launch, ["argv", "cwd", "report"]);
         keys(run.launch.report, ["evidence", "review"]);
@@ -84,7 +86,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       add(state, "runs", run);
       checked(state, validateTaskState);
       atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
-      item.status = "doing"; item.nextAction = "等待 run 交付結果";
+      item.status = "doing"; item.nextAction = startNext ?? "等待 run 交付結果";
       return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision };
     }
     case "run submit": {
@@ -108,6 +110,8 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       return { id: report.id, history: report.history, status: item.status };
     }
     default:
+      if (FORK_COMMANDS.includes(command)) return forkOperation(root, state, command, data, now);
+      if (command === "item update" && data?.changes && "lineId" in data.changes) return bindItemLine(root, state, data, now);
       if (command === "item reopen" && data.attemptId && state.runs.some((run) => run.itemId === data.id && run.attemptId === data.attemptId)) fail("REUSED_ATTEMPT", "重開不可重用 attempt");
       return applyTaskOperation(root, state, command, data, now);
   }
@@ -158,7 +162,7 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
   return commitTask(root, transaction(root, command, envelope, options));
 }
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);

@@ -96,10 +96,10 @@ test("所有 root 與各類實體必要欄位不可缺少", () => {
   const fields = {
     root: ["schemaVersion", "taskId", "revision", "title", "timezone", "createdAt", "updatedAt", "items", "questions", "decisions", "authorizations", "lines", "runs", "reports", "claims", "events"],
     items: ["id", "kind", "title", "order", "status", "nextAction", "sourceRef", "attemptId", "specRevision", "blockedBy"],
-    questions: ["id", "text", "options", "recommendation", "status", "sourceRef", "affectedItemIds"],
+    questions: ["id", "text", "options", "status", "affectedItemIds"],
     decisions: ["id", "text", "decidedAt", "sourceRef", "supersedes", "affectedItemIds"],
     authorizations: ["id", "text", "decidedAt", "sourceRef", "supersedes", "affectedItemIds", "scope"],
-    lines: ["id", "label", "worktree", "ownerRole"],
+    lines: ["id", "label"],
     runs: ["id", "itemId", "attemptId", "specRevision", "executor", "mode", "startedAt", "endedAt", "resultRef", "status"],
     reports: ["id", "itemId", "attemptId", "specRevision", "outcome", "evidence", "acceptance", "ack"],
     claims: ["id", "role", "owner", "generation", "handoffRequest", "successor", "phase"],
