@@ -174,7 +174,7 @@ for (;;) {
       if (fields.status !== prev.status || fields.question !== prev.question) logEvent("stop", stopEvent(row, x));
     }
   }
-  const focused = modsActive(loadFocus());
+  const focused = modsActive(loadFocus(scope));
   if (baseline) {
     const changed = [];
     for (const row of data.rows) {

@@ -304,8 +304,8 @@ function afterSend() {
   if (positionals.length === 0) fail("缺少剛送出的票號");
   const data = load({ withTitles: true });
   const hits = positionals.flatMap((q) => matchSessions(data.rows, q)).filter((h) => h.session);
-  if (modsActive(loadFocus())) {
-    const view = syncFocus(data.rows, { change: (state, entries, now) => focusReplied(state, entries, hits.map(focusSession), now) });
+  if (modsActive(loadFocus(data.scope))) {
+    const view = syncFocus(data.rows, { scope: data.scope, change: (state, entries, now) => focusReplied(state, entries, hits.map(focusSession), now) });
     for (const line of [waitLine(view), ...nameLines(data.rows)]) console.log(line);
     return;
   }
@@ -342,10 +342,11 @@ const focusSession = ({ row, session }) => ({ paneKey: session.paneKey, handle: 
 
 // Remembers a reply for the focus band, whether the console or a band button sent it; `at` is when it was sent, so a stop after that is not taken as answered. A failure here never fails the send.
 function noteReply(session) {
-  if (!modsActive(loadFocus())) return;
+  const scope = readCommanderScope();
+  if (!modsActive(loadFocus(scope))) return;
   try {
     const { rows } = collect(repoArg(), { withStage: true });
-    syncFocus(rows, { change: (state, entries, now) => focusReplied(state, entries, [session], now) });
+    syncFocus(rows, { scope, change: (state, entries, now) => focusReplied(state, entries, [session], now) });
   } catch {}
 }
 
@@ -398,7 +399,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
   // Task boards need the self session to label 本視窗; the band must never announce its own command turns.
   const rows = data.rows.map(row => ({ ...row, sessions: row.sessions.filter(session => !(self.handle && session.handle === self.handle || self.paneKey && session.paneKey === self.paneKey)) }));
   const now = Date.now();
-  const view = syncFocus(rows, { now, change, heartbeat: true });
+  const view = syncFocus(rows, { now, change, heartbeat: true, scope: data.scope });
   const fresh = view.current && !view.state.reported.includes(view.current.key);
   const announced = view.current && (show || fresh) ? view.current : null;
   const { payload, titles, firsts } = focusPayload(rows, view, { now, keys, announce: announced?.item.tag ?? null, announceKey: announced?.key ?? null });
@@ -420,7 +421,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
     const { ok, reason, ...status } = commander;
     payload.commander = status;
   }
-  saveTitles(titles, firsts);
+  saveTitles(titles, firsts, data.scope);
   console.log(JSON.stringify(payload));
 }
 
@@ -443,8 +444,9 @@ async function commanderCommand() {
 // The mod ran /focus-show; it printed only if the question was still on the band, so one that left waits to be printed when it is back.
 function focusShown() {
   if (!positionals[0]) fail("缺少題目代號");
-  const state = loadFocus();
-  if (state.current === positionals[0]) saveFocus(markReported(state, positionals[0]));
+  const scope = readCommanderScope();
+  const state = loadFocus(scope);
+  if (state.current === positionals[0]) saveFocus(markReported(state, positionals[0]), scope);
 }
 
 // A queue button, or a card picked on the pane's 待回覆 tab: that question goes on screen.

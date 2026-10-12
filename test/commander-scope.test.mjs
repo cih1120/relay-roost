@@ -698,3 +698,29 @@ test("registry 讀不到時取暱稱被拒", (t) => {
   assert.deepEqual(namesOf(g), {});
   assert.ok(workC);
 });
+
+test("console.mjs focus：綁任務的中控台把 focus 狀態寫進自己範圍的資料夾，global 檔不動", (t) => {
+  const g = globalConsole(t);
+  const home = g.f.env.WORKTREE_CONSOLE_HOME;
+  const skillLoad = JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /plugin/skills/worktree-console\n\nbody" }] } }) + "\n";
+  fs.appendFileSync(path.join(g.f.env.CLAUDE_PROJECTS_DIR, "fixture", "self.jsonl"), skillLoad);
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(g.consolesFile, JSON.stringify(["w1:p1", "w3:p1"]));
+  const read = (env) => {
+    const res = g.w.run(consoleScript, ["focus"], { timeout: 30000, env: { ...g.f.env, ...env } });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(JSON.parse(res.stdout).active, true, res.stdout);
+  };
+  read({ HERDR_PANE_ID: "w1:p1", CLAUDE_CODE_SESSION_ID: "self" });
+  const scoped = scopeStatePath(home, "focus.json", g.f.scope({ selfHandle: "w1:p1", sessionId: "self" }));
+  assert.ok(scoped.includes(`${path.sep}scopes${path.sep}`));
+  assert.ok(JSON.parse(fs.readFileSync(scoped, "utf8")).modsAt > 0);
+  const globalFile = path.join(home, "focus.json");
+  const afterScoped = fs.existsSync(globalFile) ? JSON.parse(fs.readFileSync(globalFile, "utf8")) : {};
+  assert.equal(afterScoped.modsAt ?? 0, 0, "任務範圍的輪詢不蓋 global 的 mods 心跳（global 檔只留 console session 快取）");
+  assert.deepEqual(afterScoped.consoleSessions, ["self"]);
+  read({ HERDR_PANE_ID: "w3:p1", CLAUDE_CODE_SESSION_ID: "gcons" });
+  const global = JSON.parse(fs.readFileSync(path.join(home, "focus.json"), "utf8"));
+  assert.ok(global.modsAt > 0);
+  assert.ok(JSON.parse(fs.readFileSync(scoped, "utf8")).modsAt > 0, "global 的輪詢也不動任務範圍的檔");
+});
