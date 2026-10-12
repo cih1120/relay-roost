@@ -233,7 +233,7 @@ function trailingStep(dir: number, atLast: boolean): boolean {
   return true
 }
 function selectionInWindow(): boolean {
-  if (!taskWindow || legendReading || (tab !== 'task' && tab !== 'todo')) return false
+  if (!taskWindow || (tab !== 'task' && tab !== 'todo')) return false
   const { heights, avail, target } = taskWindow
   return target !== undefined && target >= 0 && inViewport(target, windowEnd(heights, top, avail) - top, top)
 }
@@ -262,31 +262,17 @@ let dense = false
 let legendOpen = false
 // The task panel's legend is a page of its own and never persists; the session tabs keep the persisted legendOpen.
 let legendOverlay = false
-// Set when `l` opens the legend; a short pane that carries the legend in its scrolled content jumps to it once.
-let legendJump = false
-// While set, ↓ reads on through a legend carried in the content and ↑ goes back to the selected row; the selection
-// itself never moves.
-let legendReading = false
 
-// The one way out of legend reading, for every path (l, ↑, a click, a tab, d, a vanished selection, a new task);
-// `reveal` brings the selected row back into view, except where a fresh task opens on its first screen.
+// Every path that leaves the legend page (l, a click, a tab, d, a vanished selection, a new task) brings the selected row back into view,
+// except where a fresh task opens on its first screen.
 function leaveLegend(reveal = true) {
-  legendReading = false
   if (reveal) follow = true
-}
-
-function legendStep(dir: number): boolean {
-  if (!legendReading || dir === 0 || !taskWindow) return false
-  if (dir === -1) leaveLegend()
-  else if (windowEnd(taskWindow.heights, top, taskWindow.avail) < taskWindow.heights.length) top += 1
-  return true
 }
 let preferencesLoaded = false
 let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
 const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
 const warned = new Set<string>()
-let doneOpen = false
 let timelineOpen = false
 let taskSel: string | null = null
 let todoSel: string | null = null
@@ -402,7 +388,6 @@ const eventFor = (key: string) => {
 let commanderSending = false
 let commanderFailure: string | null = null
 let commanderToastVersion = ''
-let commanderOutcome: string | null = null
 let commanderFailureVersion = ''
 const commanderVersion = (c?: Commander) => JSON.stringify([c?.lastAction, c?.handoff])
 
@@ -720,7 +705,6 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
     events.clear()
     taskSel = null
     legendOverlay = false
-    doneOpen = false
     timelineOpen = false
     todoSel = null
     todoCompletedOpen = false
@@ -876,9 +860,7 @@ export const register: Register = on => {
     visibleTasks = []
     paneOpen = false
     commanderVisible = false
-    commanderOutcome = null
     preferencesLoaded = false
-    doneOpen = false
     timelineOpen = false
     taskSel = null
     todoSel = null
@@ -939,7 +921,7 @@ export const register: Register = on => {
       const from = held ?? -1
       const dir = e.origin.kind !== 'person' || to < 0 || from < 0 ? 0 : to === (from + 1) % n ? 1 : to === (from - 1 + n) % n ? -1 : 0
       const i = keys.indexOf(todoSel ?? '')
-      if (i >= 0 && keys.includes(heldKey() ?? '') && (legendStep(dir) || trailingStep(dir, i === keys.length - 1))) {
+      if (i >= 0 && keys.includes(heldKey() ?? '') && trailingStep(dir, i === keys.length - 1)) {
         $.ui.invalidate('ui.render')
         const stay = keys[i]!
         const res = await next({ ...e, element: stay })
@@ -977,10 +959,9 @@ export const register: Register = on => {
     // A selected card taller than the window is read row by row before ↑↓ leave it, and the last card also reads
     // what trails it, before any move on to the commander buttons.
     const span = onCard && taskWindow?.span ? taskWindow.span : null
-    const legendMove = onCard && legendStep(dir)
-    const reading = !legendMove && span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])
+    const reading = span && taskWindow && (dir === 1 ? windowEnd(taskWindow.heights, top, taskWindow.avail) <= span[1] : top > span[0])
     if (reading) top += dir
-    if (legendMove || reading || onCard && trailingStep(dir, i === rows.length - 1)) {
+    if (reading || onCard && trailingStep(dir, i === rows.length - 1)) {
       $.ui.invalidate('ui.render')
       const stay = `name:${chosen}`
       const res = await next({ ...e, element: stay })
@@ -1228,9 +1209,7 @@ export const register: Register = on => {
     const bodyRows = e.props.scroll.bodyRows
     const taskPanel = (tab === 'task' || tab === 'todo') && !!focus.taskBoard
     const denseRows = taskPanel ? 0 : dense && byKey(chosen) ? denseHeight : 0
-    // Below 80 cells the strip takes two rows; when that would leave the window fewer than 3, it keeps only its buttons.
-    const stripCollapsed = false
-    const stripRows = !focus.commander ? 0 : cols >= 80 || stripCollapsed ? 1 : 2
+    const stripRows = !focus.commander ? 0 : cols >= 80 ? 1 : 2
     const baseAvail = Math.max(0, bodyRows - CHROME - 1 - stripRows - (detailNavigation ? 1 : 0) - denseRows)
     frame = dock && tab !== 'task' && tab !== 'todo' ? { cols, avail: baseAvail } : null
     if (chosen !== sel) (sel = chosen), (follow = true)
@@ -1355,7 +1334,6 @@ export const register: Register = on => {
       else if (tab === 'task' || tab === 'todo') legendOverlay = !legendOverlay
       else {
         legendOpen = !legendOpen
-        legendJump = legendOpen
       }
       leaveLegend()
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
@@ -1391,7 +1369,7 @@ export const register: Register = on => {
     const commanderStrip = () => {
       const c = focus.commander
       if (!c) return null
-      const cap = cols >= 46 && !stripCollapsed ? 1 : 0
+      const cap = cols >= 46 ? 1 : 0
       // The task panel pads a chip only on the side where its label ends in a narrow character, as the demo does; a wide one already fills its cell.
       // The session tabs keep the uniform one cell on each side.
       const padOf = (label: string) => taskPanel ? [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const : [1, 1] as const
@@ -1428,23 +1406,19 @@ export const register: Register = on => {
         line = cut(prefix, Math.max(0, room - width(suffix))) + suffix
       } else line = cut(raw, room)
       const color = raw.startsWith('!') ? BOARD_THEME.error : raw.startsWith('?') ? BOARD_THEME.blocked : raw.startsWith('✓') ? BOARD_THEME.busy : raw.includes('handoff 撰寫中') || raw.startsWith('› 已送出 Ping') ? BOARD_THEME.self : BOARD_THEME.text2
-      if (!stripCollapsed && raw.startsWith('! 失敗：') && width(raw) > room) {
+      if (raw.startsWith('! 失敗：') && width(raw) > room) {
         const version = `${commanderVersion(c)}:${commanderFailure}`
         if (version !== commanderToastVersion) {
           commanderToastVersion = version
           $.ui.toast(raw.slice(2))
         }
       }
-      // A collapsed strip has no room to say what happened, so each outcome goes through a toast instead.
-      const outcome = `${commanderVersion(c)}:${commanderSending}:${commanderFailure}`
-      if (stripCollapsed && commanderOutcome !== null && commanderOutcome !== outcome && (commanderSending || commanderFailure || c.lastAction)) $.ui.toast(raw.replace(/^! /, ''))
-      commanderOutcome = outcome
       return <Box key="commander-strip" flexDirection="column" height={stripRows} flexShrink={0}>
         <Box key="commander-controls" flexDirection={cols >= 80 ? 'row' : 'column'} height={stripRows} flexShrink={0}>
-          {!stripCollapsed && <Box key="commander-left" flexDirection="row" width={cols >= 80 ? cols - buttonsWidth : cols} height={1} flexShrink={0}>
+          <Box key="commander-left" flexDirection="row" width={cols >= 80 ? cols - buttonsWidth : cols} height={1} flexShrink={0}>
             <Text color={BOARD_THEME.self}>{label + '  '}</Text>
             <Box key="commander-status" width={room} height={1} flexShrink={0}><Text color={color} wrap="truncate-end">{line}</Text></Box>
-          </Box>}
+          </Box>
           <Box key="commander-buttons" width={buttonsWidth} height={1} flexDirection="row" columnGap={1} flexShrink={0}>
             {button('pin', chipLabels[0]!, commanderSending, ['commander-pin', c.pin ? 'off' : 'on'])}
             {button('ping', chipLabels[1]!, commanderSending || !!c.pingBlocked, ['commander-ping'])}
@@ -1458,9 +1432,7 @@ export const register: Register = on => {
       ...[...meanings].map(([glyph, meaning]) => ({ key: `legend:${glyph}`, text: glyph.includes('＝') ? glyph : `${glyph} ${meaning}` })),
       ...(focus.commander ? ['Pin 保溫：持續保溫，不保證擋住自動交棒', 'Ping：只送一次，快取到期時間往後延'].map((text, i) => ({ key: `commander-help:${i}`, text })) : []),
     ]
-    // A short task pane carries the legend at the end of its scrolled content instead of under it.
-    let legendInline = false
-    const legend = () => legendOpen && !legendInline && <Box key="legend-body" flexDirection="column" flexShrink={0}>
+    const legend = () => legendOpen && <Box key="legend-body" flexDirection="column" flexShrink={0}>
       {legendLines().map(line => <Text key={line.key} color={BOARD_THEME.text3} wrap="truncate-end">{cut(line.text, cols)}</Text>)}
     </Box>
     const badges = ({ star, done, event, time, stale }: { star?: number; done: boolean; event: StatusGlyph | null; time: string; stale: string }) => <Box flexDirection="row" flexShrink={0}>
