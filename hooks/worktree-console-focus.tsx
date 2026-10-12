@@ -124,28 +124,6 @@ const TODO_LABEL: Record<string, string> = { waiting: '待回答', blocked: '受
 const FINISHED = new Set(['done', 'cancelled', 'dropped'])
 const ATTENTION = new Set(['waiting', 'blocked', 'review'])
 
-// task-core-cli fills this in when an item is added without --next; it only restates the completion criterion, so an
-// item row leaves it out (the selected card's details still list it).
-const DEFAULT_NEXT_ACTION = '依完成條件執行'
-// task-completion writes these onto a group when its children change; they restate the 「n/m 項」 the row already shows.
-const GENERATED_NEXT_ACTIONS = ['完成剩餘有效子項', '所有有效子項已完成']
-const withoutNext = (detail: string, phrase: string) => detail === phrase ? '' : detail.endsWith(`：${phrase}`) ? detail.slice(0, -phrase.length - 1) : detail
-const shownDetail = (card: TaskCard) => !card.status ? card.detail
-  : [DEFAULT_NEXT_ACTION, ...GENERATED_NEXT_ACTIONS].reduce(withoutNext, card.detail)
-// A note the row already says another way: = marks a parked item, and 已取消 reads inline after the title.
-const BARE_NOTES = new Set(['停泊', '已取消'])
-// What a card's reason line says: no CLI default, no bare status note, and no 「等待授權：」 the section already says.
-const reasonOf = (card: TaskCard, own: TaskState) => {
-  const detail = shownDetail(card)
-  if (own === 'permission') return detail.replace(/^等待授權：?\s*/, '')
-  return BARE_NOTES.has(detail) ? '' : detail
-}
-// Every place a 工作線 card's details show (normal rows, the dense box, their heights and pages) reads this one list:
-// the reason as above, and no empty worktree or session line.
-const taskDetailRows = (session: Session | null, card: TaskCard, own: TaskState) =>
-  detailRows(session, { ...card, detail: reasonOf(card, own) }).filter(value => value !== 'worktree：—' && value !== 'session：未連')
-const inlineNote = (card: TaskCard) => card.status && shownDetail(card) === '已取消' ? '已取消' : ''
-
 const ANIMATION_MS = 150
 const EMPTY = '目前沒有符合條件的 session'
 
@@ -416,11 +394,6 @@ const iconFor = (status: IconStatus, key: string, still?: StatusGlyph) => {
   if (focus.motion !== false && arrival?.kind === 'arrival' && key === eventKey && arrival.tick <= 12) return eventIcon('arrival', arrival.tick, base)
   return still ?? statusIcon(status, animationTick, { primary: key === primaryKey(), animated: focus.motion !== false })
 }
-// A waiting item shares the session's ◊ motion; every other item keeps its static todo glyph.
-const cardIcon = (card: TaskCard, section: TaskState) => {
-  const own = card.state ?? section
-  return iconFor(taskStatus(own), card.key, card.status && own !== 'waiting' ? todoIcon(card.status) : undefined)
-}
 const eventFor = (key: string) => {
   const event = events.get(key)
   if (!event || event.kind === 'arrival') return null
@@ -469,7 +442,6 @@ async function commanderPress($: EngineInterface, args: string[]) {
   }
 }
 
-const taskColor = (state: TaskState) => statusIcon(taskStatus(state), 0, { animated: false }).color
 const elapsed = (at: number | null, now: number) => {
   if (at === null) return ''
   const minutes = Math.max(0, Math.floor((now - at) / 60000))
@@ -1395,15 +1367,6 @@ export const register: Register = on => {
       }} />,
     ]
     const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
-    // On the task tabs the controls sit on the window's bottom rule, so the rule and the keys share one row.
-    const controlsRule = (below: RuleMark) => {
-      const controlsWidth = [densityLabel, '圖例', ...(actionable ? [modeLabel] : [])].reduce((n, label) => n + width(`x: ${label}`), 0) + 2 * (actionable ? 2 : 1)
-      return <Box key="panel-controls" height={1} width={cols} flexDirection="row" flexShrink={0}>
-        <Box key="panel-buttons" flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
-        <Text color={BOARD_THEME.text3}> </Text>
-        {ruleTail(Math.max(0, cols - controlsWidth - 1), below)}
-      </Box>
-    }
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
         ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
@@ -1488,13 +1451,13 @@ export const register: Register = on => {
       {!!time && <Text color={BOARD_THEME.text3}>{` ${time}`}</Text>}
       {!!stale && <Text color={BOARD_THEME.blocked}>{` ${stale}`}</Text>}
     </Box>
-    const details = (s: Session | null, card?: TaskCard) => {
-      const key = card?.key ?? s!.key
+    const details = (s: Session) => {
+      const key = s.key
       if (detailIdentity !== key) {
         detailIdentity = key
         detailOffset = 0
       }
-      const lines = (card ? taskDetailRows(s, card, cardState(card)) : detailRows(s)).flatMap(value => wrapCells(value, Math.max(1, cols - 2)))
+      const lines = detailRows(s).flatMap(value => wrapCells(value, Math.max(1, cols - 2)))
       const pageSize = Math.max(1, denseHeight - 3)
       const last = Math.max(0, Math.ceil(lines.length / pageSize) - 1) * pageSize
       detailOffset = Math.min(detailOffset, last)

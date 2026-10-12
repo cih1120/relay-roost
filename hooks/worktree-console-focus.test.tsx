@@ -2675,10 +2675,10 @@ const demoPanel = (extra: object = {}) => ({
 const panelFocus = (extra: object = {}, board: object = {}) => focusOf('perm', [], { sessions: [card('perm')], taskBoard: demoPanel(board), commander: commander({ pingUntil: '16:50' }), motion: false, ...extra })
 async function demoUi($: Engine, on: On, cols: number, rows: number, extra: object = {}, board: object = {}) {
   const w = world(panelFocus(extra, board))
-  await start($, on, w)
+  const clock = await start($, on, w)
   await openPane($)
   const ui = await $.ui.mount({ ...pane(cols, rows), surface: 'terminal' })
-  return { w, ui }
+  return { w, ui, clock }
 }
 const rowText = async (ui: Mounted, key: string) => (await ui.find({ key }))!.text.trimEnd()
 const textNode = async (ui: Mounted, value: string, within?: string) => (await ui.findAll({ type: 'Text' })).find(node => node.text === value)!
@@ -2900,4 +2900,210 @@ test('v 操作：有 session 的卡進操作頁，只列已有處理常式的「
   expect(await rowText(ui, 'action-hint')).toBe('↑↓ 選操作 · Enter 執行 · Esc 返回')
   expect((await ui.find({ key: 'show:reviewer@1' }))!.props.label).toBe('查看問題')
   await ui.unmount()
+})
+
+test('動畫：待決框首要的待回答 ◊／⋄ 交替、待授權 ⊛ 明暗呼吸、外派中的進度條滑動；motion false 全部靜止', async ($, on) => {
+  const { ui, clock } = await demoUi($, on, 46, 40, { motion: true, current: null, sessions: [], queue: [] })
+  const glyphs = async () => (await ui.findAll({ type: 'Text' })).filter(node => /^[◊⋄] $/.test(node.text)).map(node => node.text)
+  const permission = async () => (await ui.findAll({ type: 'Text' })).find(node => node.text === '⊛ ')!.props.color
+  const bar = async () => (await ui.find({ key: 'task-bar:runs:0' }))!.text
+  expect(await glyphs()).toEqual(['◊ '])
+  expect(await permission()).toBe(BOARD_THEME.blocked)
+  const first = await bar()
+  await clock.advance(150)
+  expect(await bar()).not.toBe(first)
+  await clock.advance(900 - 150)
+  expect(await glyphs()).toEqual(['⋄ '])
+  await clock.advance(600)
+  expect(await permission()).toBe(BOARD_THEME.text3)
+  await ui.unmount()
+})
+
+test('動畫：motion false 時待回答、待授權與外派進度條都停在第一格', async ($, on) => {
+  const { ui, clock } = await demoUi($, on, 46, 40, { current: null, sessions: [], queue: [] })
+  const first = (await ui.find({ key: 'task-bar:runs:0' }))!.text
+  await clock.advance(3000)
+  expect((await ui.find({ key: 'task-bar:runs:0' }))!.text).toBe(first)
+  expect((await ui.findAll({ type: 'Text' })).filter(node => /^[◊⋄] $/.test(node.text)).map(node => node.text)).toEqual(['◊ '])
+  expect((await ui.findAll({ type: 'Text' })).find(node => node.text === '⊛ ')!.props.color).toBe(BOARD_THEME.blocked)
+  await ui.unmount()
+})
+
+// The session tabs (no bound task) draw exactly what they drew at 4ea46f0; PINNED was captured from that commit.
+const SESSION_TAB_ROWS: Record<string, string[]> = {
+  "46:q": [
+    "▌",
+    "⊛ ",
+    " 等待授權",
+    "   等待授權：Bash rm -rf build",
+    "Bash rm -rf build",
+    "階段：實作中",
+    "repo：hours-dashboard",
+    "worktree：—",
+    "session：perm@1",
+    " ",
+    "◊ ",
+    "   展示 mod 的樣式要套在哪裡？",
+    " ",
+    "◊ ",
+    "   照建議在真實中控台驗過了嗎？",
+    " ",
+    "◊ ",
+    "   你要 A、A＋另開後端票做 B，還是其他做法？",
+    " ",
+    "↩ ",
+    "   頁面目前是私人的。",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "46:w": [
+    "── agent-skills ────────────────────── 共 2 個",
+    "▌",
+    "◊ ",
+    "   展示 mod 的樣式要套在哪裡？",
+    "展示 mod 的樣式要套在哪裡？",
+    "a. 只套面板　b. 橫條也改清單　c. 都套",
+    "階段：規劃中",
+    "repo：agent-skills",
+    "worktree：—",
+    "session：focusui@1",
+    " ",
+    "◊ ",
+    "   照建議在真實中控台驗過了嗎？",
+    "── proj-agents-configuration ───────── 共 1 個",
+    " ",
+    "✳ ",
+    "   /goal 本次任務…",
+    "── proj-v2-frontend ────────────────── 共 3 個",
+    " ",
+    "◊ ",
+    "   你要 A、A＋另開後端票做 B，還是其他做法？",
+    " ",
+    "↩ ",
+    "   頁面目前是私人的。",
+    "── hours-dashboard ─────────────────── 共 2 個",
+    " ",
+    "⊛ ",
+    " 等待授權",
+    "   等待授權：Bash rm -rf build",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "46:e": [
+    "── proj-v2-frontend ────────────────── 共 3 個",
+    "▌",
+    "↩ ",
+    "   PROJ-6650 要怎麼做？",
+    "PROJ-6650 要怎麼做？",
+    "階段：已推送",
+    "repo：proj-v2-frontend",
+    "worktree：—",
+    "session：PROJ-6650@1",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "46:r": [
+    "── hours-dashboard ─────────────────── 共 2 個",
+    "▌",
+    "- ",
+    "   （閒置）",
+    "（閒置）",
+    "階段：已推送",
+    "repo：hours-dashboard",
+    "worktree：—",
+    "session：chart@1",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "80:q": [
+    "▌",
+    "⊛ ",
+    " 等待授權",
+    "   等待授權：Bash rm -rf build",
+    "Bash rm -rf build",
+    "階段：實作中",
+    "repo：hours-dashboard",
+    "worktree：—",
+    "session：perm@1",
+    " ",
+    "◊ ",
+    "   展示 mod 的樣式要套在哪裡？",
+    " ",
+    "◊ ",
+    "   照建議在真實中控台驗過了嗎？",
+    " ",
+    "◊ ",
+    "   你要 A、A＋另開後端票做 B，還是其他做法？",
+    " ",
+    "↩ ",
+    "   頁面目前是私人的。",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "80:w": [
+    "── agent-skills ──────────────────────────────────────────────────────── 共 2 個",
+    "▌",
+    "◊ ",
+    "   展示 mod 的樣式要套在哪裡？",
+    "展示 mod 的樣式要套在哪裡？",
+    "a. 只套面板　b. 橫條也改清單　c. 都套",
+    "階段：規劃中",
+    "repo：agent-skills",
+    "worktree：—",
+    "session：focusui@1",
+    " ",
+    "◊ ",
+    "   照建議在真實中控台驗過了嗎？",
+    "── proj-agents-configuration ─────────────────────────────────────────── 共 1 個",
+    " ",
+    "✳ ",
+    "   /goal 本次任務…",
+    "── proj-v2-frontend ──────────────────────────────────────────────────── 共 3 個",
+    " ",
+    "◊ ",
+    "   你要 A、A＋另開後端票做 B，還是其他做法？",
+    " ",
+    "↩ ",
+    "   頁面目前是私人的。",
+    "── hours-dashboard ───────────────────────────────────────────────────── 共 2 個",
+    " ",
+    "⊛ ",
+    " 等待授權",
+    "   等待授權：Bash rm -rf build",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "80:e": [
+    "── proj-v2-frontend ──────────────────────────────────────────────────── 共 3 個",
+    "▌",
+    "↩ ",
+    "   PROJ-6650 要怎麼做？",
+    "PROJ-6650 要怎麼做？",
+    "階段：已推送",
+    "repo：proj-v2-frontend",
+    "worktree：—",
+    "session：PROJ-6650@1",
+    "qwer 分頁　↑↓ 選取"
+  ],
+  "80:r": [
+    "── hours-dashboard ───────────────────────────────────────────────────── 共 2 個",
+    "▌",
+    "- ",
+    "   （閒置）",
+    "（閒置）",
+    "階段：已推送",
+    "repo：hours-dashboard",
+    "worktree：—",
+    "session：chart@1",
+    "qwer 分頁　↑↓ 選取"
+  ]
+}
+test('未綁任務的 session 分頁：四個分頁在 46 與 80 欄的文字列與 4ea46f0 完全相同', async ($, on) => {
+  const w = world(pending())
+  await start($, on, w)
+  await openPane($)
+  const seen: Record<string, string[]> = {}
+  for (const cols of [46, 80]) {
+    const ui = await $.ui.mount({ ...pane(cols, 40), surface: 'terminal' })
+    for (const key of ['q', 'w', 'e', 'r']) {
+      await hotkey(ui, key)
+      seen[`${cols}:${key}`] = await texts(ui)
+    }
+    await ui.unmount()
+  }
+  expect(seen).toEqual(SESSION_TAB_ROWS)
 })
