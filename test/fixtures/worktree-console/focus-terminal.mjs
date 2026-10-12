@@ -238,10 +238,10 @@ export function demoBoard({ commander = true, empty = false } = {}) {
     event("e7", 3, "item update", "ghostty"),
     event("e8", 3, "item update", "propagate"),
   ];
-  const questions = [{ id: "q-panel", text: "fork panel v2", status: "open", options: [], recommendation: "", sourceRef: "", affectedItemIds: [] }];
+  const questions = [];
   const state = { taskId: "demo", revision: 8, title: "acme-storefront｜魔改版收尾", createdAt: iso(at(9, 0)), items, reports, events, questions, decisions: [], authorizations: [], lines: [], runs, claims: [] };
   const session = (paneKey, branch, kind, raw, minutes) => ({ handle: paneKey, paneKey, cwd: `/work/${paneKey}`, branch, status: { kind, raw }, agent: { sessionId: `s-${paneKey}`, stateStartedAt: now - minutes * 60_000 } });
-  const sessions = [session("install", "Ghostty 安裝版更新", "permission", "", 6), session("reviewer", "reviewer（S3）", "idle", "D3 未回", 3), session("observer", "observer（S5）", "unknown", "狀態讀不到", 5)];
+  const sessions = [session("panel", "fork panel v2", "waiting", "", 3), session("install", "Ghostty 安裝版更新", "permission", "", 6), session("reviewer", "reviewer（S3）", "idle", "D3 未回", 3), session("observer", "observer（S5）", "unknown", "狀態讀不到", 5)];
   const folder = { dir: "/demo", name: state.title, lines: [], view: forkTaskStateView(state), state, problems: [] };
   const model = taskBoardModel({ folder, sessions, self: { handle: "console" }, now });
   const board = { ...model, freshness: { observedAt: now, observedAgoMs: 0, boardEditedAt: null, boardAgoMs: null, unacked: model.unacked, stale: false } };

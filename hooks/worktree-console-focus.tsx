@@ -1374,6 +1374,12 @@ export const register: Register = on => {
       leaveLegend()
       await $.store.set('panel-v2', { dense, legendOpen, used: true })
       $.ui.invalidate('ui.render')
+      // The overlay takes the selected row away, so the keys (Esc included) follow it to its own button and back.
+      if (kind === 'legend' && (tab === 'task' || tab === 'todo')) {
+        const back = tab === 'task' ? taskSel && `name:${taskSel}` : todoSel
+        const target = legendOverlay ? 'legend' : back
+        if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
+      }
     }
     const densityLabel = dense ? '一般' : '密集'
     const modeLabel = detailNavigation ? '回清單' : '操作'
