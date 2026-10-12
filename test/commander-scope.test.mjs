@@ -341,6 +341,109 @@ test("本任務 watcher 授權的快取交棒照原策略完成，說明與事�
   assert.ok(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w2:p1"), "B 不受交棒影響");
 });
 
+// The commander pane w1:p1 (bound to task A in the fixture) hands off by hand.
+function consoleHandoff(f, w, { consoles }) {
+  f.env.HERDR_PANE_ID = "w1:p1";
+  f.env.CLAUDE_CODE_SESSION_ID = "self";
+  f.env.FAKE_HERDR_TRANSCRIPTS = f.env.CLAUDE_PROJECTS_DIR;
+  f.env.AUTO_HANDOFF_POLL_MS = "10";
+  f.env.AUTO_HANDOFF_DELIVER_MS = "1000";
+  fs.mkdirSync(f.env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  const consolesFile = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  fs.writeFileSync(consolesFile, JSON.stringify(consoles));
+  const transcript = path.join(f.root, "console-handoff.jsonl");
+  fs.writeFileSync(transcript, [
+    { type: "user", uuid: "m1", entrypoint: "cli", message: { role: "user", content: "<command-name>/handoff</command-name>" } },
+    { type: "assistant", uuid: "m2", message: { role: "assistant", content: [{ type: "text", text: "好。" }] } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  const input = { session_id: "self", cwd: w.app, transcript_path: transcript };
+  const scope = f.scope({ selfHandle: "w1:p1", sessionId: "self" });
+  const stop = () => w.run(hook, ["stop"], { input: JSON.stringify(input) });
+  const registryHandles = () => fs.readdirSync(f.registry).map((n) => JSON.parse(fs.readFileSync(path.join(f.registry, n), "utf8")).handle);
+  const panes = () => JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.map((p) => p.pane_id);
+  const event = () => JSON.parse(fs.readFileSync(scopeStatePath(f.env.AUTO_HANDOFF_HOME, "events/self.json", scope), "utf8"));
+  const prompts = () => fs.readFileSync(path.join(f.env.FAKE_HERDR_DIR, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse).filter((s) => s.via === "prompt");
+  function run() {
+    assert.equal(JSON.parse(stop().stdout).decision, "block");
+    const note = scopeStatePath(f.env.AUTO_HANDOFF_HOME, "notes/self.md", scope);
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    fs.writeFileSync(note, "# 交棒說明\n");
+    const done = stop();
+    assert.equal(done.status, 0, done.stderr);
+  }
+  const taskOf = (pane) => f.scope({ selfHandle: pane, sessionId: null }).task;
+  return { run, event, prompts, registryHandles, panes, taskOf, consolesFile, consoles: () => JSON.parse(fs.readFileSync(consolesFile, "utf8")) };
+}
+
+test("綁定任務且登記過的中控台交棒：新 pane 在送出接手指令前已綁到同一任務，consoles.json 換成新 pane", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1", "w9:p9"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.equal(prompt.pane, ev.newHandle);
+  assert.ok(prompt.registryHandles.includes(ev.newHandle), "送出接手指令時新 pane 已在 registry");
+  assert.equal(h.taskOf(ev.newHandle), f.taskA);
+  assert.match(prompt.text, new RegExp(`你是任務 .*任務 A.* 的 worktree-console 中控台`));
+  assert.match(prompt.text, /task-bind[\s\S]*載入 worktree-console:worktree-console skill[\s\S]*--takeover/);
+  assert.deepEqual(h.consoles().sort(), ["w9:p9", ev.newHandle].sort());
+  assert.equal(ev.isConsole, true);
+});
+
+test("綁定任務但沒登記中控台的總指揮交棒：新 pane 一樣先綁定，指令沒有中控台段落", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w9:p9"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.ok(prompt.registryHandles.includes(ev.newHandle));
+  assert.equal(h.taskOf(ev.newHandle), f.taskA);
+  assert.doesNotMatch(prompt.text, /中控台|--takeover/);
+  assert.deepEqual(h.consoles(), ["w9:p9"]);
+  assert.equal(ev.isConsole, false);
+});
+
+test("舊 Markdown 任務（只有 board.md）的中控台交棒：新 pane 綁到同一資料夾", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  assert.equal(fs.existsSync(path.join(f.taskA, "task-state.json")), false);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  h.run();
+  assert.equal(h.taskOf(h.event().newHandle), fs.realpathSync(f.taskA));
+});
+
+test("預先綁定後交棒失敗：新 pane 的登記被移除，舊 pane 保留", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  f.env.FAKE_HERDR_START_FAIL = "1";
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "failed");
+  assert.ok(ev.newHandle);
+  assert.equal(h.registryHandles().includes(ev.newHandle), false, "失敗後新 pane 不留登記");
+  assert.ok(h.registryHandles().includes("w1:p1"), "舊 pane 的登記還在");
+  assert.ok(h.panes().includes("w1:p1"));
+  assert.deepEqual(h.consoles(), ["w1:p1"]);
+});
+
+test("預先綁定失敗時交棒照常完成", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  fs.rmSync(path.join(f.taskA, "board.md"));
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.equal(h.registryHandles().includes(ev.newHandle), false, "資料夾讀不到所以沒綁成");
+  assert.match(prompt.text, /task-bind/, "指令仍要求新 session 自己 task-bind");
+});
+
 test("交棒新 pane 被其他任務認領時，不啟動、不送接手指令、不關舊 pane", (t) => {
   const f = fixture(t);
   const w = world(f);

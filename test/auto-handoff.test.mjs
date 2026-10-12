@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CACHE_HANDOFF_TEXT, KEEPALIVE_REPLY, KEEPALIVE_TEXT, TAKEOVER_HEAD, cacheTrigger } from "../hooks/auto-handoff.mjs";
+import { CACHE_HANDOFF_TEXT, KEEPALIVE_REPLY, KEEPALIVE_TEXT, TAKEOVER_HEAD, cacheTrigger, takeoverInstruction } from "../hooks/auto-handoff.mjs";
+import { consoleRoleFor } from "../hooks/console-handoff-role.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hook = path.join(root, "hooks", "auto-handoff.mjs");
@@ -349,15 +350,90 @@ test("Orca 外：只寫交棒說明並提示一次（附路徑與 /goal 原文�
   assert.deepEqual(s.calls(), []);
 });
 
-test("中控台自己交棒：接手指令要求重啟中控台並 --takeover，consoles.json 只剩新分頁的登記", async () => {
+// The wording before roles existed; a pane that was never a console must keep getting exactly this.
+function legacyInstruction({ note, question, goal, cache = false }) {
+  if (cache && question && !goal) return `${TAKEOVER_HEAD}先完整讀 ${note} 。讀完後第一則回覆只原樣貼出交棒說明最後〈待答問題（原文）〉那段，不加任何前言、說明或結語，貼完就停下等使用者回答，回答後再照交棒說明接著做。`;
+  const parts = [`${TAKEOVER_HEAD}先完整讀 ${note} ，第一則回覆先用兩三句引用交棒說明裡的進度與下一步（標明「依交棒說明」），不要回頭問說明裡已經講清楚的事。`];
+  if (question) parts.push("交棒說明最後有〈待答問題（原文）〉：引用完先把那段原文原樣重問使用者，等使用者回答再繼續，不要自己往下做。");
+  if (goal) parts.push(question ? "之後會收到 /goal 指令，照它做，但先等使用者回答這題。" : "引用完就停下，接著會收到 /goal 指令，收到後照它做。");
+  else parts.push("引用完照交棒說明的下一步接著做。");
+  return parts.join("");
+}
+
+const NOTE = "/tmp/notes/x.md";
+const TASK = "/tasks/任務 A";
+const SCRIPT = "/plugin/skills/worktree-console/scripts/console.mjs";
+
+test("takeoverInstruction：role none 與現行文字逐字相同", () => {
+  for (const args of [{}, { question: "選哪個？" }, { goal: GOAL }, { question: "選哪個？", goal: GOAL }, { cache: true, question: "選哪個？" }, { cache: true }]) {
+    assert.equal(takeoverInstruction({ note: NOTE, role: { kind: "none" }, ...args }), legacyInstruction({ note: NOTE, ...args }));
+    assert.equal(takeoverInstruction({ note: NOTE, ...args }), legacyInstruction({ note: NOTE, ...args }), "沒給 role 等於 none");
+  }
+});
+
+test("takeoverInstruction：bound 寫出 task-bind 絕對指令與任務路徑，task-bind 排在載入 skill 之前，含 --takeover", () => {
+  const text = takeoverInstruction({ note: NOTE, role: { kind: "bound", task: TASK }, consoleScript: SCRIPT });
+  assert.ok(text.startsWith(TAKEOVER_HEAD) && text.includes(NOTE));
+  assert.ok(text.includes(`你是任務 ${TASK} 的 worktree-console 中控台`));
+  assert.ok(text.includes(`node ${SCRIPT} task-bind '${TASK}'`), "絕對路徑的 task-bind 指令（任務路徑含空白所以加引號）");
+  assert.ok(text.indexOf("task-bind") < text.indexOf("載入 worktree-console:worktree-console skill"));
+  assert.match(text, /失敗或不同就停下回報，不要啟動中控台/);
+  assert.match(text, /第 6 步掛 watcher 時直接加 --takeover/);
+  assert.doesNotMatch(text, /引用完照交棒說明的下一步接著做/, "中控台接手後不再要求照下一步做事");
+  const withGoal = takeoverInstruction({ note: NOTE, goal: GOAL, role: { kind: "bound", task: TASK }, consoleScript: SCRIPT });
+  assert.match(withGoal, /接著會收到 \/goal 指令/);
+});
+
+test("takeoverInstruction：登記過但沒綁任務 → 沒有『你是 worktree-console 中控台』、沒有 --takeover，結尾是照交棒說明接著做", () => {
+  const text = takeoverInstruction({ note: NOTE, role: { kind: "global", task: null }, consoleScript: SCRIPT });
+  assert.doesNotMatch(text, /你是.*中控台/);
+  assert.doesNotMatch(text, /--takeover|task-bind/);
+  assert.match(text, /舊 session 登記過 worktree-console 中控台但沒有綁任務，這次交棒不自動接手中控台/);
+  assert.match(text, /不要載入 worktree-console skill、不要掛 watcher/);
+  assert.ok(text.endsWith("引用完照交棒說明的下一步接著做。"));
+});
+
+test("takeoverInstruction：登記過但沒綁任務＋cache＋待答問題 → 只重貼原題", () => {
+  const args = { note: NOTE, cache: true, question: "選哪個？" };
+  assert.equal(takeoverInstruction({ ...args, role: { kind: "global", task: null } }), legacyInstruction(args));
+});
+
+test("consoleRoleFor：沒登記是 none，登記且綁任務是 bound，登記沒綁或 registry 讀不到是 global", (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "role-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const registry = path.join(root, "registry");
+  const home = path.join(root, "console");
+  fs.mkdirSync(registry);
+  fs.mkdirSync(home);
+  const task = path.join(root, "task");
+  fs.mkdirSync(task);
+  fs.writeFileSync(path.join(registry, "a.json"), JSON.stringify({ host: "herdr", handle: "w1:p1", task, scope: { socket_path: "/fixture/herdr.sock", session: "" }, session_id: null, at: "2026-10-07T00:00:00Z" }));
+  const env = (pane, extra = {}) => ({ COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "r"), WORKTREE_CONSOLE_HOME: home, HERDR_ENV: "1", HERDR_PANE_ID: pane, HERDR_SOCKET_PATH: "/fixture/herdr.sock", ...extra });
+  fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["w1:p1", "w1:p2"]));
+  assert.deepEqual(consoleRoleFor({ handle: "w1:p1", env: env("w1:p1") }), { kind: "bound", task });
+  assert.deepEqual(consoleRoleFor({ handle: "w1:p2", env: env("w1:p2") }), { kind: "global", task: null });
+  assert.deepEqual(consoleRoleFor({ handle: "w1:p3", env: env("w1:p3") }), { kind: "none", task: null });
+  fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["w1:p2"]));
+  assert.deepEqual(consoleRoleFor({ handle: "w1:p1", env: env("w1:p1") }), { kind: "none", task }, "綁了任務但沒登記：不是中控台，task 照給");
+  fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["w1:p1"]));
+  const broken = env("w1:p1", { COMMANDER_REGISTRY_DIR: path.join(root, "afile") });
+  fs.writeFileSync(broken.COMMANDER_REGISTRY_DIR, "not a directory");
+  const role = consoleRoleFor({ handle: "w1:p1", env: broken });
+  assert.deepEqual(role, { kind: "global", task: null }, "registry 讀不到：當成沒綁任務");
+  assert.doesNotMatch(takeoverInstruction({ note: NOTE, role }), /你是.*中控台|--takeover/);
+});
+
+test("登記過但沒綁任務的中控台交棒：接手指令不叫它當中控台，consoles.json 不換手，事件 isConsole=false", async () => {
   const s = scenario([user("開中控台"), reply(HAIKU, 90_000)], { config: ON, registry: ["term_old", "term_other"] });
   s.run("stop");
   writeNote(s);
   s.run("stop");
   assert.ok(await closed(s));
-  assert.match(s.sends()[0].text, /worktree-console[\s\S]*--takeover/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "console", "consoles.json"), "utf8")).sort(), ["term_new", "term_other"]);
-  assert.deepEqual([s.event().isConsole, s.event().newHandle], [true, "term_new"], "交棒事件記下舊分頁是中控台，換手後登記表已換掉也查得到");
+  const text = s.sends()[0].text;
+  assert.doesNotMatch(text, /你是.*中控台|--takeover/);
+  assert.match(text, /這次交棒不自動接手中控台/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "console", "consoles.json"), "utf8")).sort(), ["term_old", "term_other"]);
+  assert.deepEqual([s.event().isConsole, s.event().newHandle], [false, "term_new"]);
 });
 
 test("寫交棒說明檔自動放行，其他 Write 不干涉", () => {

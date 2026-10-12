@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { cacheHandoffActor, checkMutation, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
+import { bindTask, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
+import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -346,12 +348,16 @@ function remindReason(p) {
   return `自動交棒：還沒看到交棒說明 ${p.note}。請現在用 Write 寫好（內容要求同上一則），寫完就結束這一輪；再停一次仍沒有檔案，hook 會自己擷取一份並照樣交棒。`;
 }
 
-export function takeoverInstruction({ note, question, goal, isConsole, cache = false }) {
+const CONSOLE_SCRIPT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "skills", "worktree-console", "scripts", "console.mjs");
+
+export function takeoverInstruction({ note, question, goal, role = { kind: "none" }, consoleScript = CONSOLE_SCRIPT, cache = false }) {
+  const isConsole = role.kind === "bound";
   if (cache && question && !goal && !isConsole) {
     return `${TAKEOVER_HEAD}先完整讀 ${note} 。讀完後第一則回覆只原樣貼出交棒說明最後〈待答問題（原文）〉那段，不加任何前言、說明或結語，貼完就停下等使用者回答，回答後再照交棒說明接著做。`;
   }
   const parts = [`${TAKEOVER_HEAD}先完整讀 ${note} ，第一則回覆先用兩三句引用交棒說明裡的進度與下一步（標明「依交棒說明」），不要回頭問說明裡已經講清楚的事。`];
-  if (isConsole) parts.push("你是 worktree-console 中控台：讀完後載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。");
+  if (isConsole) parts.push(boundConsoleText(role.task, consoleScript));
+  else if (role.kind === "global") parts.push(GLOBAL_CONSOLE_TEXT);
   if (question) parts.push("交棒說明最後有〈待答問題（原文）〉：引用完先把那段原文原樣重問使用者，等使用者回答再繼續，不要自己往下做。");
   if (goal) parts.push(question ? "之後會收到 /goal 指令，照它做，但先等使用者回答這題。" : "引用完就停下，接著會收到 /goal 指令，收到後照它做。");
   else if (!isConsole) parts.push("引用完照交棒說明的下一步接著做。");
@@ -433,11 +439,6 @@ function updateEvent(id, patch) {
   writeJson(file, { ...readJson(file, {}), ...patch, updatedAt: Date.now() });
 }
 
-function isRegisteredConsole(handle) {
-  const list = readJson(consoleRegistry(), []);
-  return Array.isArray(list) && list.includes(handle);
-}
-
 function swapConsole(oldHandle, newHandle) {
   const list = readJson(consoleRegistry(), []);
   const next = [...new Set([...(Array.isArray(list) ? list : []).filter((h) => h !== oldHandle), newHandle])];
@@ -447,6 +448,7 @@ function swapConsole(oldHandle, newHandle) {
 function failer(ctx) {
   const { session, note, goal } = ctx;
   return (step, detail) => {
+    if (ctx.preBound && ctx.newHandle) { try { unbindTask({ ...process.env, HERDR_PANE_ID: ctx.newHandle }); } catch {} }
     try { markTaskHandoffUnknown(ctx.taskHandoff); } catch (error) { detail = `${detail ?? ""}；${error.message}`; }
     updateEvent(session, { status: "failed", step, detail });
     tellUser(
@@ -479,7 +481,7 @@ function namingError(ctx, step, result) {
 
 // Every step must succeed before the old tab closes; on failure the old tab stays and the step is named.
 async function orcaHandoff(ctx) {
-  const { session, oldHandle, cwd, mode, note, goal, question, isConsole, cache } = ctx;
+  const { session, oldHandle, cwd, mode, note, goal, question, role, cache } = ctx;
   const steps = [];
   const fail = failer(ctx);
   const allowed = (destination = false) => {
@@ -505,7 +507,7 @@ async function orcaHandoff(ctx) {
   const ready = orca(["terminal", "wait", "--terminal", newTerm.handle, "--for", "tui-idle", "--timeout-ms", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000))]);
   if (!ready.ok || JSON.stringify(ready.result).includes('"satisfied":false')) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
-  const instruction = takeoverInstruction({ note, question, goal, isConsole, cache });
+  const instruction = takeoverInstruction({ note, question, goal, role, cache });
   if (!allowed(true)) return;
   const sent = orca(["terminal", "send", "--terminal", newTerm.handle, "--text", instruction, "--enter"]);
   if (!sent.ok || sent.result?.send?.accepted === false) return fail("送出接手指令", sent.error?.code ?? "not-accepted");
@@ -530,7 +532,7 @@ async function orcaHandoff(ctx) {
   }
 
   if (!allowed()) return;
-  if (isConsole) swapConsole(oldHandle, newTerm.handle);
+  if (role.kind === "bound") swapConsole(oldHandle, newTerm.handle);
   updateEvent(session, { status: "done" });
   const closer = spawn(orcaBin(), ["terminal", "close", "--terminal", oldHandle, "--tab", "--json"], { detached: true, stdio: "ignore" });
   closer.unref();
@@ -603,7 +605,7 @@ function renameHandoffTab(ctx, pane, name, step) {
 
 // herdr's version of the same steps: a tab in this workspace, claude started in it, prompts through `agent prompt`.
 async function herdrHandoff(ctx) {
-  const { session, oldHandle, cwd, mode, note, goal, question, isConsole, cache } = ctx;
+  const { session, oldHandle, cwd, mode, note, goal, question, role, cache } = ctx;
   const fail = failer(ctx);
   const allowed = (destination = false) => {
     const decision = handoffDecision(ctx, destination);
@@ -617,7 +619,7 @@ async function herdrHandoff(ctx) {
   namingError(ctx, "讀取舊分頁名稱", label);
   const { oldName, newName } = handoffNames(ctx, label.result?.tab?.label);
   if (!allowed()) return;
-  const instruction = takeoverInstruction({ note, question, goal, isConsole, cache });
+  const instruction = takeoverInstruction({ note, question, goal, role, cache });
   let taskHandoff;
   try {
     taskHandoff = beginTaskHandoff(currentScope().task, { host: "herdr", id: session }, `handoff:${session}`, {
@@ -650,6 +652,10 @@ async function herdrHandoff(ctx) {
   if (!pane) return fail("開新分頁", tab.error?.code);
   ctx.newHandle = pane;
   recordTaskPane(taskHandoff, pane);
+  // Binding follows the handoff, so the successor is scoped before it reads a word; a failed bind is left to the instruction.
+  if (role.task) {
+    try { bindTask(role.task, { ...process.env, HERDR_PANE_ID: pane, CLAUDE_CODE_SESSION_ID: "" }); ctx.preBound = true; } catch {}
+  }
   updateEvent(session, { status: "switching", newHandle: pane, newPaneKey: pane });
   if (!allowed(true)) return;
 
@@ -687,9 +693,10 @@ async function herdrHandoff(ctx) {
   if (!recovering) {
     if (!allowed(true)) return;
     if (!allowed()) return;
+    ctx.preBound = false;
     renameHandoffTab(ctx, pane, newName, "命名新分頁");
     renameHandoffTab(ctx, oldHandle, `${oldName}（已交接）`, "標記舊分頁已交接");
-    if (isConsole) swapConsole(oldHandle, pane);
+    if (role.kind === "bound") swapConsole(oldHandle, pane);
   }
   const notifications = [];
   try {
@@ -772,7 +779,7 @@ async function stop(input) {
         cwd: input.cwd,
         percent: st.pending.percent,
         cache,
-        isConsole: isRegisteredConsole(term.handle),
+        isConsole: consoleRoleFor({ handle: term.handle, sessionId: session }).kind === "bound",
       });
     }
     return block(askReason({ ...st.pending, note: notePath(session) }));
@@ -823,7 +830,7 @@ async function stop(input) {
     note,
     goal: p.goal,
     question: p.question,
-    isConsole: isRegisteredConsole(oldHandle),
+    role: consoleRoleFor({ handle: oldHandle, sessionId: session }),
     cache: !!p.cache,
   });
 }
