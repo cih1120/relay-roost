@@ -90,3 +90,17 @@ test("configured view names cannot point at the state, the readme or each other"
   setConfig(task, { pendingPath: "same.md", decisionsPath: "same.md" });
   assert.equal(cli(task, ["read"]).status, 2);
 });
+
+test("an empty or BOM-prefixed generated file is regenerated, hand-written content is not", (t) => {
+  const task = makeTask(t);
+  fs.writeFileSync(file(task, "decisions.md"), "");
+  fs.writeFileSync(file(task, "pending-hannah.md"), "  \n");
+  assert.equal(cli(task, ["read"]).status, 0);
+  assert.match(read(file(task, "decisions.md")), /^<!-- GENERATED \//);
+  assert.match(read(file(task, "pending-hannah.md")), /^<!-- GENERATED \//);
+  fs.writeFileSync(file(task, "decisions.md"), "\uFEFF" + read(file(task, "decisions.md")));
+  assert.equal(cli(task, ["read"]).status, 0);
+  fs.writeFileSync(file(task, "decisions.md"), "手寫\n");
+  assert.equal(cli(task, ["read"]).status, 2);
+  assert.equal(read(file(task, "decisions.md")), "手寫\n");
+});

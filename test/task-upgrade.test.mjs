@@ -44,7 +44,7 @@ test("reduced → full 成功且 revision 只加一次，產出任務視圖", (t
   assert.equal(after.revision, before.revision + 1);
   for (const name of ["questions", "decisions", "authorizations", "lines", "runs", "claims"]) assert.deepEqual(after[name], []);
   const event = after.events.at(-1);
-  assert.equal(event.commandId, `task-upgrade:${before.taskId}`);
+  assert.equal(event.commandId, `task-upgrade:${before.taskId}:${before.revision}`);
   assert.deepEqual(event.actor, { host: "local", id: "task-upgrade" });
   assert.ok(fs.existsSync(path.join(root, "pending-hannah.md")) && fs.existsSync(path.join(root, "decisions.md")));
   assert.deepEqual(validateTaskState(after), { ok: true, errors: [] });
@@ -145,4 +145,45 @@ test("30 格標題在 46 欄的文字圖安全截斷，不超出欄寬", () => {
   const narrow = renderTodos([{ ...long(THIRTY), children: [long(THIRTY)] }], { columns: 30, expand: true });
   for (const line of narrow.split("\n")) assert.ok(displayWidth(line) <= 30, line);
   assert.ok(narrow.includes("…"));
+});
+
+function editState(root, edit) {
+  const file = path.join(root, "task-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  edit(state);
+  fs.writeFileSync(file, JSON.stringify(state, null, 2) + "\n");
+}
+
+test("a previously upgraded task that lost a collection is upgraded again for real, not reported as replay", (t) => {
+  const { root, env } = reducedTask(t);
+  assert.equal(upgrade(env, ["--dir", root]).status, 0);
+  editState(root, (state) => { delete state.claims; });
+  const revision = readTask(root).revision;
+  const again = upgrade(env, ["--dir", root]);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  const out = JSON.parse(again.stdout);
+  assert.equal(out.upgraded, true);
+  assert.notEqual(out.replay, true);
+  const state = readTask(root, validateTaskState);
+  assert.deepEqual(state.claims, []);
+  assert.equal(state.revision, revision + 1);
+});
+
+test("a partial state with only some fork collections is upgraded", (t) => {
+  const { root, env } = reducedTask(t);
+  editState(root, (state) => { state.questions = []; state.runs = []; });
+  const run = upgrade(env, ["--dir", root]);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(JSON.parse(run.stdout).upgraded, true);
+  assert.deepEqual(validateTaskState(readTask(root, validateTaskState)), { ok: true, errors: [] });
+});
+
+test("a view that cannot be written after the upgrade is described as view-only", (t) => {
+  const { root, env } = reducedTask(t);
+  fs.writeFileSync(path.join(root, "decisions.md"), "手寫決策\n");
+  const run = upgrade(env, ["--dir", root]);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /state upgraded; only the view failed: .*decisions\.md/);
+  assert.deepEqual(readTask(root, validateTaskState).claims, []);
+  assert.equal(fs.readFileSync(path.join(root, "decisions.md"), "utf8"), "手寫決策\n");
 });

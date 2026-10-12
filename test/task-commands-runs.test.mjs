@@ -17,7 +17,7 @@ test("run start by flags then submit by flags", (t) => {
   assert.deepEqual([item.status, item.nextAction], ["doing", "等 worker-1 回報"]);
   assert.deepEqual(state.runs[0].executor, { host: "codex", id: "worker-1" });
   assert.equal(state.runs[0].label, "子任務一");
-  const submitted = cli(task, ["run", "submit", "--id", "run-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan"]);
+  const submitted = cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan"]);
   assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
   state = task.state();
   assert.equal(state.runs[0].status, "completed");
@@ -93,4 +93,71 @@ test("run commands refuse on a reduced state and name task-upgrade", (t) => {
     assert.match(result.json.message, /task-upgrade/);
   }
   assert.equal(task.state().revision, before);
+});
+
+test("flag submit of a run started with a custom executor needs the matching --executor", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "r1"]).status, 0);
+  const before = task.state().revision;
+  const refused = cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "Morgan"]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.json.code, "EXECUTOR_MISMATCH");
+  assert.equal(task.state().revision, before);
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w2", "--evidence", "x", "--reviewer", "Morgan"]).json.code, "EXECUTOR_MISMATCH");
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w1", "--evidence", "x", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(task.state().runs[0].status, "completed");
+});
+
+test("flag submit defaults the executor only for runs started as the CLI default", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "Morgan"]).status, 0);
+});
+
+test("run submit by --file with a wrong actor is still EXECUTOR_MISMATCH", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "r1"]).status, 0);
+  const file = path.join(task.home, "submit.json");
+  fs.writeFileSync(file, JSON.stringify({ commandId: "s1", expectedRevision: task.state().revision, actor: { host: "x", id: "y" }, data: { id: "r1", outcome: "success", evidence: [] } }));
+  assert.equal(cli(task, ["run", "submit", "--file", file]).json.code, "EXECUTOR_MISMATCH");
+});
+
+test("run start with an over-limit --next leaves no revision and no orphan request file", (t) => {
+  const task = makeTask(t);
+  const before = task.state().revision;
+  const result = cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-bad", "--next", "中".repeat(14)]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "INVALID_STATE");
+  assert.equal(task.state().revision, before);
+  assert.equal(fs.existsSync(path.join(task.root, "runs", "r-bad")), false);
+});
+
+test("abort after the item was reopened leaves the item alone", (t) => {
+  const task = makeTask(t);
+  cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]);
+  cli(task, ["item", "cancel", "--id", "leaf-a", "--reason", "x"]);
+  cli(task, ["item", "reopen", "--id", "leaf-a", "--reason", "重來"]);
+  const item = task.state().items[0];
+  assert.equal(cli(task, ["run", "abort", "--id", "r1", "--reason", "舊的"]).status, 0);
+  assert.deepEqual(task.state().items[0], item);
+});
+
+test("abort after a report was submitted leaves the item alone", (t) => {
+  const task = makeTask(t);
+  cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]);
+  cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "x", "--reviewer", "Morgan"]);
+  const item = task.state().items[0];
+  assert.equal(item.status, "review");
+  assert.equal(cli(task, ["run", "abort", "--id", "r1", "--reason", "晚了"]).status, 0);
+  assert.deepEqual(task.state().items[0], item);
+});
+
+test("abort then start again works and restores from the item's current state", (t) => {
+  const task = makeTask(t);
+  cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]);
+  cli(task, ["run", "abort", "--id", "r1", "--reason", "a"]);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r2"]).status, 0);
+  assert.equal(task.state().runs[1].previousStatus, "queued");
+  assert.equal(cli(task, ["run", "abort", "--id", "r2", "--reason", "b"]).status, 0);
+  assert.equal(task.state().items[0].status, "queued");
 });

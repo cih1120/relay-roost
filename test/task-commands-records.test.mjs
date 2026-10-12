@@ -68,11 +68,15 @@ test("authorization record, use and revoke", (t) => {
   assert.equal(cli(task, ["authorization", "use", "--id", "a1"]).status, 0);
   assert.equal(task.state().authorizations[0].status, "used");
   assert.equal(cli(task, ["authorization", "revoke", "--id", "a1"]).json.code, "AUTH_CLOSED");
+  assert.equal(cli(task, ["authorization", "use", "--id", "a1"]).json.code, "AUTH_CLOSED");
   assert.equal(cli(task, ["authorization", "record", "--text", "可以 push", "--source", "chat", "--id", "a2"]).status, 0);
   assert.equal(cli(task, ["authorization", "revoke", "--id", "a2", "--reason", "改變主意"]).status, 0);
   auth = task.state().authorizations[1];
   assert.deepEqual([auth.status, auth.closedReason], ["revoked", "改變主意"]);
   assert.ok(auth.closedAt);
+  const before = task.state().revision;
+  assert.equal(cli(task, ["authorization", "use", "--id", "a2"]).json.code, "AUTH_CLOSED");
+  assert.equal(task.state().revision, before);
 });
 
 test("an expired authorization cannot be used", (t) => {

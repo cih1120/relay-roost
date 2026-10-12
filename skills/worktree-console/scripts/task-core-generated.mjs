@@ -66,7 +66,8 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
       // A file that does not start with the marker is somebody's own; only an absent or generated file is written.
       let existing = null;
       try { existing = fs.readFileSync(file, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
-      if (existing !== null && !existing.startsWith(GENERATED_MARKER)) { errors.push(`${relative}：既有檔案沒有生成標記，不覆寫；請改名、移走，或在 .console/config.json 改生成檔名`); continue; }
+      if (existing !== null) existing = existing.replace(/^\uFEFF/, "");
+      if (existing !== null && existing.trim() !== "" && !existing.startsWith(GENERATED_MARKER)) { errors.push(`${relative}：既有檔案沒有生成標記，不覆寫；請改名、移走，或在 .console/config.json 改生成檔名`); continue; }
       writeIfChanged(file, header + body, fault);
     } catch (error) { errors.push(`${relative}：${error.message}`); }
   }

@@ -37,9 +37,12 @@ export function upgradeTask(root) {
     const next = filled(state);
     const verdict = validateFork(next);
     if (!verdict.ok) return { ok: false, violations: verdict.errors.map((error) => describe(next, error)) };
-    const commandId = `task-upgrade:${state.taskId}`;
-    const replayable = state.events.some((event) => event.commandId === commandId && event.result !== undefined);
-    if (isFull(state) && !replayable) return { ok: true, upgraded: false, needed: false, revision: state.revision };
+    // A stored receipt is only a replay once the state is already full; a state that lost a collection is upgraded for real.
+    if (isFull(state)) {
+      const replay = state.events.some((event) => event.commandId.startsWith(`task-upgrade:${state.taskId}`) && event.result !== undefined);
+      return { ok: true, upgraded: false, needed: false, ...(replay ? { replay: true } : {}), revision: state.revision };
+    }
+    const commandId = `task-upgrade:${state.taskId}:${state.revision}`;
     const committed = commit({
       commandId, command: "task upgrade", expectedRevision: state.revision, actor: { host: "local", id: "task-upgrade" },
       requestHash: createHash("sha256").update(commandId).digest("hex"),
@@ -63,7 +66,7 @@ export function taskUpgradeMain(args, env = process.env) {
       return 1;
     }
     console.log(JSON.stringify({ ok: true, task: root, ...result, viewErrors: undefined }));
-    for (const message of result.viewErrors ?? []) console.error(message);
+    if (result.viewErrors?.length) console.error(`state upgraded; only the view failed: ${result.viewErrors.join("; ")}`);
     return result.viewErrors?.length ? 2 : 0;
   } catch (error) {
     console.log(JSON.stringify({ ok: false, code: error.code ?? "ERROR", message: error.message, errors: error.errors }));

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { fail } from "./task-store.mjs";
+import { sameIdentity } from "./task-claims.mjs";
 import { applyTaskOperation } from "./task-core-commands.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
@@ -51,7 +52,7 @@ export function forkFlagEnvelope(operation, v, state) {
       const run = state.runs?.find((entry) => entry.id === v.id);
       const data = { id: v.id, outcome: v.outcome ?? "success", evidence: v.evidence ? [v.evidence] : [] };
       if (v.reviewer) data.review = { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" };
-      return { data, actor: v.executor !== undefined ? identity(v.executor) : run?.executor };
+      return { data, actor: v.executor !== undefined ? identity(v.executor) : (run && sameIdentity(run.executor, CLI_ACTOR) ? run.executor : CLI_ACTOR) };
     }
     case "run abort": return { data: { id: v.id, reason: v.reason } };
     case "rename": return { data: { title: v.title } };

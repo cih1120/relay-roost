@@ -128,6 +128,8 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
 
+`run abort` 不會停止已啟動的 runner，也不檢查是誰在中止。CLI exit code 2 表示「已提交、但某個視圖寫失敗」，不要重送該指令（重送會多出一筆重複紀錄）；用 `read` 重試生成。`run submit` flags 只有在 run 的 executor 是 CLI 預設（local:task-cli）時才可省略 `--executor`。
+
 Run 狀態：`running`、`unknown`、`interrupted` 仍可交付或中止（非終態，`activeRun`）；`completed`、`aborted` 是終態。上列新指令都需要完整 fork 狀態；reduced 狀態回 `UPGRADE_REQUIRED` 並要求先 `task-upgrade`。
 
 ### 完成規則
