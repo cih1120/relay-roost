@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { taskBoardModel, taskBoardText } from "../skills/worktree-console/scripts/task-view.mjs";
+import { taskBoardModel, taskBoardText, rekeyBuckets } from "../skills/worktree-console/scripts/task-view.mjs";
 
 const now = new Date(2026, 9, 7, 14, 6).getTime();
 const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
@@ -429,4 +429,15 @@ test("時間線只列交付、驗收通過、退回、開始、取消、重開�
   const rows = bucketsOf(state).timelineRows;
   assert.deepEqual(rows.map((row) => row.text), ["子項 A · 交付", "子項 A · 驗收通過", "子項 A · 退回", "子項 A · 取消", "子項 A · 重開"]);
   assert.ok(rows.every((row) => /^\d\d:\d\d$/.test(row.time)));
+});
+
+test("buckets 的 session 列改用 focus 的 paneKey@… 鍵，題目與線的鍵不動", () => {
+  const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { questions: [{ id: "q1", text: "要不要？", status: "open" }] });
+  const session = (handle, kind) => ({ handle, paneKey: handle, cwd: `/w/${handle}`, branch: handle, status: { kind, raw: "" }, agent: { sessionId: `s-${handle}`, stateStartedAt: 0 } });
+  const { buckets } = bucketsOf(state, [session("wait1", "waiting"), session("perm1", "permission"), session("idle1", "idle"), session("busy1", "busy")]);
+  const keyed = rekeyBuckets(buckets, new Map([["wait1", "wait1@9"], ["idle1", "idle1@kind:q"]]));
+  assert.deepEqual(keyed.attention.map((row) => row.key), ["wait1@9", "perm1", "question:q1"]);
+  assert.deepEqual(keyed.sessions.map((row) => row.key), ["idle1@kind:q", "busy1"]);
+  assert.deepEqual(keyed.lines, buckets.lines);
+  assert.deepEqual(keyed.runs, buckets.runs);
 });

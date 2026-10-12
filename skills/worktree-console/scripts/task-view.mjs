@@ -96,6 +96,12 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   return { attention, lines, sessions: sessionCards, runs: runCards };
 }
 
+// The focus payload names a session `paneKey@<since|kind:question>`; the panel matches its rows against those keys, so session rows take them too.
+export function rekeyBuckets(buckets, sessionKeys) {
+  const rekey = (rows) => rows.map((row) => ({ ...row, key: sessionKeys.get(row.key) ?? row.key }));
+  return { ...buckets, attention: rekey(buckets.attention), sessions: rekey(buckets.sessions) };
+}
+
 const TIMELINE_VERB = { "report submit": "交付", "report accept": "驗收通過", "report reject": "退回", "run start": "開始", "item cancel": "取消", "item reopen": "重開" };
 // 「HH:MM 項目名 · 動作」 for the events a reader cares about; add, update and move are bookkeeping and stay out.
 function timelineRows(state, events) {

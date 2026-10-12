@@ -3107,3 +3107,64 @@ test('未綁任務的 session 分頁：四個分頁在 46 與 80 欄的文字列
   }
   expect(seen).toEqual(SESSION_TAB_ROWS)
 })
+
+// ---- Review fixes. Live payloads key every session `paneKey@…`, and the buckets carry those same keys (console.mjs rekeys them). ----
+const liveBuckets = (extra: object = {}) => ({ attention: [], lines: [], sessions: [], runs: [], ...extra })
+const liveFocus = (current: string | null, sessions: any[], buckets: object, extra: object = {}) =>
+  focusOf(current ?? 'perm', [], { current: current ? keyOf(current) : null, sessions, taskBoard: demoPanel({ buckets: liveBuckets(buckets) }), commander: commander({ pingUntil: '16:50' }), motion: false, ...extra })
+async function liveUi($: Engine, on: On, focus: object, cols = 46, rows = 40) {
+  const w = world(focus)
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(cols, rows), surface: 'terminal' })
+  return { w, ui, clock }
+}
+const glyphsOf = async (ui: Mounted) => (await ui.findAll({ type: 'Text' })).filter(node => /^[◊⋄] $/.test(node.text)).map(node => node.text)
+
+test('live 鍵（paneKey@…）：待決框首要的待回答 ◊／⋄ 交替', async ($, on) => {
+  const focus = liveFocus('panel', [card('panel'), card('install', { status: '等待授權' })], {
+    attention: [{ key: 'panel@1', kind: 'waiting', name: 'fork panel v2', sessionId: null }, { key: 'install@1', kind: 'permission', name: 'Ghostty 安裝', sessionId: null }],
+  }, { motion: true })
+  const { ui, clock } = await liveUi($, on, focus)
+  expect(await glyphsOf(ui)).toEqual(['◊ '])
+  await clock.advance(900)
+  expect(await glyphsOf(ui)).toEqual(['⋄ '])
+  await ui.unmount()
+})
+
+test('live 鍵：會話裡的異常 session 可選、v 進操作頁、列出查看問題', async ($, on) => {
+  const anomaly = card('anom', { status: 'session 異常，需手動排程' })
+  const focus = liveFocus('perm', [card('perm'), anomaly], { sessions: [{ key: anomaly.key, name: 'anom', state: 'anomaly', detail: '異常', at: null }] })
+  const { ui } = await liveUi($, on, focus)
+  await ui.press({ key: `name:${anomaly.key}` })
+  await hotkey(ui, 'v')
+  expect(await rowText(ui, 'action-hint')).toBe('↑↓ 選操作 · Enter 執行 · Esc 返回')
+  expect((await ui.find({ key: `show:${anomaly.key}` }))!.props.label).toBe('查看問題')
+  await ui.unmount()
+})
+
+test('live 鍵：新到的 session 在會話卡上閃一次，之後回到原圖標；任務切換不算新到', async ($, on) => {
+  const first = { ...card('舊', { status: '回覆完畢', pending: false }), at: 100 }
+  const arrived = { ...card('新', { status: '回覆完畢', pending: false }), at: 200 }
+  const late = { ...card('遲', { status: '回覆完畢', pending: false }), at: 300 }
+  const row = (key: string) => `task-row:sessions:${key}`
+  const sessionsOf = (...cards: any[]) => cards.map(c => ({ key: c.key, name: c.tag, state: 'idle', detail: '', at: null }))
+  const focus = liveFocus('舊', [first], { sessions: sessionsOf(first) }, { motion: true })
+  const { w, ui, clock } = await liveUi($, on, focus)
+  const rest = (await rowText(ui, row('0')))
+  w.focus = { ...w.focus, sessions: [first, arrived], taskBoard: demoPanel({ buckets: liveBuckets({ sessions: sessionsOf(first, arrived) }) }) }
+  await clock.advance(5000)
+  const restingNew = (await rowText(ui, row('0'))).replace('舊', '新')
+  expect(await rowText(ui, row('1'))).toBe(restingNew)
+  await clock.advance(300)
+  expect(await rowText(ui, row('1'))).toBe(restingNew.replace('-', '·'))
+  await clock.advance(1800)
+  expect(await rowText(ui, row('1'))).toBe(restingNew)
+  expect(await rowText(ui, row('0'))).toBe(rest)
+  // The same console binding another task is a first load, not an arrival.
+  w.focus = { ...w.focus, taskBoard: demoPanel({ key: '/other', buckets: liveBuckets({ sessions: sessionsOf(first, arrived, late) }) }), sessions: [first, arrived, late] }
+  await clock.advance(5000)
+  await clock.advance(300)
+  expect(await rowText(ui, row('2'))).toBe(restingNew.replace('新', '遲'))
+  await ui.unmount()
+})

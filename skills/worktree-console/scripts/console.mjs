@@ -57,7 +57,7 @@ import { maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mj
 import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
-import { taskBoardModel, taskBoardText } from "./task-view.mjs";
+import { taskBoardModel, taskBoardText, rekeyBuckets } from "./task-view.mjs";
 import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro } from "./task-home.mjs";
 import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
@@ -409,7 +409,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
   if (model) {
     const { facts, ...board } = model;
     const sessionKeys = new Map([view.current, ...view.queue].filter(Boolean).map(entry => [entry.item.session.paneKey, entry.key]));
-    payload.taskBoard = { ...board, sections: board.sections.map((section) => ({ ...section, cards: section.cards.map(({ session, ...card }) => ({ ...card, key: sessionKeys.get(session?.paneKey) ?? card.key })) })) };
+    payload.taskBoard = { ...board, buckets: board.buckets && rekeyBuckets(board.buckets, sessionKeys), sections: board.sections.map((section) => ({ ...section, cards: section.cards.map(({ session, ...card }) => ({ ...card, key: sessionKeys.get(session?.paneKey) ?? card.key })) })) };
   }
   const commander = await commanderAction(manager(), "poll", { deliver });
   if (commander.ok || commander.lastAction) {
