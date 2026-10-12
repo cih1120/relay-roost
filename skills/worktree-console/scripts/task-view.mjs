@@ -131,6 +131,11 @@ function timelineRows(state, events) {
   });
 }
 
+// Like the buckets, the timeline is extra to the board: a malformed event leaves it empty instead of failing the board.
+function safeTimelineRows(state, events) {
+  try { return timelineRows(state, events); } catch { return []; }
+}
+
 export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessions = [], terminals = sessions.map(s => ({ handle: s.handle, sessionId: s.agent?.sessionId, agentAlive: !!s.agent })), self, scope, now = Date.now() }) {
   const unread = new Set(unackedPaths);
   const used = new Set();
@@ -208,7 +213,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
-      commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: timelineRows(folder.state, view.timeline),
+      commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: sessions.filter(session => !isSelf(session, self)).length,
       sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,

@@ -492,3 +492,14 @@ test("一筆讀不懂的記錄只讓工作線 buckets 變空，文字看板與�
   assert.equal(model.todos.length, 1);
   assert.ok(taskBoardText(model, 46).length > 0);
 });
+
+test("時間線讀不懂一筆記錄（狀態裡的 reports 有 null）時，時間線變空，看板其他欄位照常", () => {
+  const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { lines: [], questions: [], runs: [] });
+  const view = forkTaskStateView(state);
+  view.timeline = [{ id: "e1", revision: 1, command: "report submit", result: { id: "r1" }, entity: { type: "task", id: "t" }, occurredAt: "2026-10-07T02:00:00Z" }];
+  state.reports = [null];
+  const model = taskBoardModel({ folder: { dir: "/demo", name: "任務", lines: [], view, state, problems: [] }, sessions: [], self: { handle: "console" }, now });
+  assert.deepEqual(model.timelineRows, []);
+  assert.equal(model.buckets.lines.length, 1);
+  assert.ok(taskBoardText(model, 46).length > 0);
+});

@@ -1384,15 +1384,23 @@ export const register: Register = on => {
             {!!cap && <Text color={BOARD_THEME.S0}>▐</Text>}
             <Text color={BOARD_THEME.text3}>{`${' '.repeat(left)}${label}${' '.repeat(right)}`}</Text>
             {!!cap && <Text color={BOARD_THEME.S0}>▌</Text>}
-          </Box> : <Text color={BOARD_THEME.text3}>{`${' '.repeat(cap)} ${label} ${' '.repeat(cap)}`}</Text>) : <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
-            {!!cap && <Text color={BOARD_THEME.button} hover={taskPanel ? undefined : { color: BOARD_THEME.buttonHover }}>▐</Text>}
+          </Box> : <Text color={BOARD_THEME.text3}>{`${' '.repeat(cap)} ${label} ${' '.repeat(cap)}`}</Text>) : taskPanel ? <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
+            {!!cap && <Text color={BOARD_THEME.button}>▐</Text>}
             <Box key={`commander-fill:${key}`} backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexDirection="row">
               {!!left && <Text color={BOARD_THEME.text1}> </Text>}
               <Button key={`commander:${key}`} label={label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={() => commanderPress($, args)} />
               {!!right && <Text color={BOARD_THEME.text1}> </Text>}
             </Box>
-            {!!cap && <Text color={BOARD_THEME.button} hover={taskPanel ? undefined : { color: BOARD_THEME.buttonHover }}>▌</Text>}
-          </Box>}
+            {!!cap && <Text color={BOARD_THEME.button}>▌</Text>}
+          </Box> : <>
+            {!!cap && <Text color={BOARD_THEME.button} hover={{ color: BOARD_THEME.buttonHover }}>▐</Text>}
+            <Box key={`commander-fill:${key}`} backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexDirection="row">
+              <Text color={BOARD_THEME.text1}> </Text>
+              <Button key={`commander:${key}`} label={label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={() => commanderPress($, args)} />
+              <Text color={BOARD_THEME.text1}> </Text>
+            </Box>
+            {!!cap && <Text color={BOARD_THEME.button} hover={{ color: BOARD_THEME.buttonHover }}>▌</Text>}
+          </>}
         </Box>
         )
       }
@@ -1481,7 +1489,7 @@ export const register: Register = on => {
     if ((tab === 'task' || tab === 'todo') && focus.taskBoard) {
       const model = focus.taskBoard
       const buckets = panelBuckets()
-      // Header, blank, tabs and rule, blank above; the ↓ row, the strip and the two key rows below; and one two-row card in between.
+      // Header, blank, tabs and rule, blank above; the ↓ row, the strip and the two key rows below; and two content rows in between (room for a card's name and detail, not a guarantee that a whole card fits).
       const minRows = 5 + 1 + stripRows + 2 + 2
       if (cols < 36) {
         ring = []

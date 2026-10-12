@@ -156,6 +156,8 @@ for (const name of [
   "輪詢拿掉選取的列後，選取交給第一張卡",
   "v 操作：選取的 session 被輪詢拿掉後自動退出操作頁，回到清單",
   "同一個 session 換 stop 身分（paneKey@新值）不冒充新到",
+  "總指揮按鈕的元素結構：未綁任務沿用 4ea46f0 的裸片段（沒有 commander-chip 外框），任務面板才有外框",
+  "總指揮按鈕的元素結構：任務面板保留 commander-chip 外框",
 ]) {
   test(`focus pane mod test passes: ${name}`, () => {
     assert.ok(out.includes(`(pass) ${name}`), out);

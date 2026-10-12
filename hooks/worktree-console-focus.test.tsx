@@ -3724,3 +3724,23 @@ test('同一個 session 換 stop 身分（paneKey@新值）不冒充新到', asy
   expect(await rowText(ui, 'task-row:sessions:0')).toBe(rest)
   await ui.unmount()
 })
+
+test('總指揮按鈕的元素結構：未綁任務沿用 4ea46f0 的裸片段（沒有 commander-chip 外框），任務面板才有外框', async ($, on) => {
+  const w = world({ ...pending(), commander: commanderVariants.blocked })
+  await start($, on, w)
+  await openPane($)
+  const unbound = await $.ui.mount({ ...pane(46, 40), surface: 'terminal' })
+  for (const key of ['pin', 'ping', 'handoff']) {
+    expect(await unbound.find({ key: `commander-box:${key}` })).toBeDefined()
+    expect(await unbound.find({ key: `commander-chip:${key}` })).toBeUndefined()
+  }
+  expect((await unbound.find({ key: 'commander-fill:pin' }))).toBeDefined()
+  await unbound.unmount()
+})
+
+test('總指揮按鈕的元素結構：任務面板保留 commander-chip 外框', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect(await ui.find({ key: 'commander-chip:pin' })).toBeDefined()
+  expect(await ui.find({ key: 'commander-chip:ping' })).toBeDefined()
+  await ui.unmount()
+})
