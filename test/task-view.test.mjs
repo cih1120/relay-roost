@@ -375,7 +375,35 @@ test("只有 items／reports／events 的精簡狀態：每個頂層群組當一
   // No ETA and no filler: the line says its group's own next action, else its current leaf.
   assert.deepEqual(buckets.lines.map((line) => line.detail), ["w1", "M1 驗收後", "b1"]);
   assert.deepEqual(buckets.lines.map((line) => line.executor), [null, null, null]);
-  assert.deepEqual([buckets.attention, buckets.sessions, buckets.runs], [[], [], []]);
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["question", "waiting"]]);
+  assert.deepEqual([buckets.sessions, buckets.runs], [[], []]);
+});
+
+test("等你的葉子不藏住整條線：混合群組依其他葉子的狀態列在進行中，不重複進待決", () => {
+  const state = reduced([group("mix", "doing"), leaf("m1", "mix", "waiting"), leaf("m2", "mix", "doing"), leaf("m3", "mix", "done")]);
+  const { buckets } = bucketsOf(state);
+  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.detail, line.progress]), [["mix", "working", "m2", { done: 1, total: 3 }]]);
+  assert.deepEqual(buckets.attention, []);
+});
+
+test("整組都在等你的群組自成一列「待回答 群組名」，排在 session 之後、狀態題之前；已有題目或 session 在等的不重複", () => {
+  const state = reduced([
+    group("only", "waiting", { order: 0 }), leaf("o1", "only", "waiting"), leaf("o2", "only", "waiting"),
+    group("asked", "waiting", { order: 1 }), leaf("k1", "asked", "waiting"),
+    group("work", "doing", { order: 2 }), leaf("w1", "work", "doing"),
+  ], { lines: [], questions: [{ id: "q1", text: "問題一", status: "open", affectedItemIds: ["k1"] }, { id: "q2", text: "問題二", status: "open", affectedItemIds: [] }] });
+  const session = { handle: "w", paneKey: "w", cwd: "/w/w", branch: "wait-session", status: { kind: "waiting", raw: "" }, agent: { sessionId: "s-w", stateStartedAt: 0 } };
+  const { buckets } = bucketsOf(state, [session]);
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["waiting", "wait-session"], ["question", "only"], ["question", "問題一"], ["question", "問題二"]]);
+  assert.equal(buckets.attention[1].sessionId, null);
+  assert.deepEqual(buckets.lines.map((line) => line.name), ["work"]);
+});
+
+test("子項全部取消的群組不是一條線，也不進待決", () => {
+  const state = reduced([group("dead", "queued"), leaf("d1", "dead", "cancelled"), leaf("d2", "dead", "cancelled"), group("work", "doing", { order: 1 }), leaf("w1", "work", "doing")]);
+  const { buckets } = bucketsOf(state);
+  assert.deepEqual(buckets.lines.map((line) => line.name), ["work"]);
+  assert.deepEqual(buckets.attention, []);
 });
 
 test("完整狀態有 lines 時用線：項目靠 lineId 綁線，沒綁線的群組不列；run 的 executor 掛在線上", () => {

@@ -42,23 +42,18 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   const others = sessions.filter((session) => !isSelf(session, self));
   const kindOf = (session) => session.status?.kind;
   const nameOf = (session, line) => session.branch ?? line?.["白話任務名"] ?? "session";
-  const attention = [
-    ...others.filter((session) => kindOf(session) === "waiting").map((session) => ({ key: session.paneKey, kind: "waiting", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
-    ...others.filter((session) => kindOf(session) === "permission").map((session) => ({ key: session.paneKey, kind: "permission", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
-    ...list(state.questions).filter((question) => question.status === "open").map((question) => ({ key: `question:${question.id}`, kind: "question", name: String(question.text ?? "").replace(/[\r\n\t]/g, " "), sessionId: null })),
-  ];
   const runs = list(state.runs);
   const activeRunOf = (nodes) => {
     const ids = new Set(nodes.flatMap(nodesOf).map((node) => node.id));
     return runs.find((run) => ids.has(run.itemId) && ["running", "unknown", "interrupted"].includes(run.status));
   };
   const lineCard = (key, name, nodes, line, progress) => {
-    const members = nodes.flatMap(nodesOf);
-    const statuses = new Set(members.map((node) => node.status));
-    const status = ["waiting", "blocked", "review", "doing", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
+    const leaves = nodes.flatMap(leavesOf);
+    // A waiting leaf does not hide its line: the line takes the state of the leaves that are not waiting, and one with none is not a line.
+    const statuses = new Set(leaves.map((leaf) => leaf.status));
+    const status = ["blocked", "review", "doing", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
     const state = LINE_STATE[status];
     if (!state) return null;
-    const leaves = nodes.flatMap(leavesOf);
     const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
     const current = leaves.find((leaf) => ["doing", "review"].includes(leaf.status)) ?? leaves.find((leaf) => leaf.status === "blocked") ?? leaves.find((leaf) => ["queued", "todo"].includes(leaf.status));
     const next = nodes.length === 1 ? nodes[0].nextAction : undefined;
@@ -72,13 +67,28 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     };
   };
   const stateLines = list(state.lines);
-  const lines = (stateLines.length
-    ? stateLines.map((line) => {
+  const candidates = stateLines.length
+    ? stateLines.flatMap((line) => {
       const bound = view.tree.flatMap(nodesOf).filter((node) => node.lineId === line.id);
-      return bound.length ? lineCard(`line:${line.id}`, line.label ?? line.id, bound, { line: line.id }) : null;
+      return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound, line: { line: line.id } }] : [];
     })
-    : view.tree.map((node) => lineCard(`${view.taskId}:item:${node.id}`, node.title, [node], null, node.progress ? { done: node.progress.done, total: node.progress.total } : undefined))
-  ).filter(Boolean);
+    : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
+  const carded = candidates.map((candidate) => ({ candidate, card: lineCard(candidate.key, candidate.name, candidate.nodes, candidate.line, candidate.progress) }));
+  const lines = carded.flatMap(({ card }) => card ? [card] : []);
+  // A group that waits on the owner and has no line card, waiting session or open question behind it would otherwise appear nowhere.
+  const asked = new Set(list(state.questions).filter((question) => question.status === "open").flatMap((question) => list(question.affectedItemIds)));
+  const waitingGroups = carded.filter(({ candidate, card }) => {
+    return !card && candidate.nodes.flatMap(leavesOf).some((leaf) => leaf.status === "waiting")
+      && !candidate.nodes.flatMap(nodesOf).some((node) => asked.has(node.id))
+      // Without state lines a session cannot be tied to a group, so one that carries the group's name counts as the group asking.
+      && !others.some((session) => ["waiting", "permission"].includes(kindOf(session)) && (candidate.line ? lineOf(session)?.line === candidate.line.line : nameOf(session, lineOf(session)) === candidate.name));
+  }).map(({ candidate }) => ({ key: `group:${candidate.key}`, kind: "question", name: candidate.name, sessionId: null }));
+  const attention = [
+    ...others.filter((session) => kindOf(session) === "waiting").map((session) => ({ key: session.paneKey, kind: "waiting", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
+    ...others.filter((session) => kindOf(session) === "permission").map((session) => ({ key: session.paneKey, kind: "permission", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
+    ...waitingGroups,
+    ...list(state.questions).filter((question) => question.status === "open").map((question) => ({ key: `question:${question.id}`, kind: "question", name: String(question.text ?? "").replace(/[\r\n\t]/g, " "), sessionId: null })),
+  ];
   const shown = new Set([...attention.map((row) => row.key), ...others.filter((session) => stateLines.some((line) => lineOf(session)?.line === line.id)).map((session) => session.paneKey)]);
   const sessionCards = others.filter((session) => !shown.has(session.paneKey)).map((session) => ({
     key: session.paneKey, name: nameOf(session, lineOf(session)), state: SESSION_STATE[kindOf(session)] ?? "unknown",
