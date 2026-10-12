@@ -1379,8 +1379,9 @@ export const register: Register = on => {
       const c = focus.commander
       if (!c) return null
       const cap = cols >= 46 && !stripCollapsed ? 1 : 0
-      // The demo pads a chip only on the side where its label ends in a narrow character; a wide one already fills its cell.
-      const padOf = (label: string) => [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const
+      // The task panel pads a chip only on the side where its label ends in a narrow character, as the demo does; a wide one already fills its cell.
+      // The session tabs keep the uniform one cell on each side.
+      const padOf = (label: string) => taskPanel ? [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const : [1, 1] as const
       const chipLabels = [`Pin${cap ? ' 保溫' : ''}：${c.pin ? '開' : '關'}`, 'Ping', '留下 handoff']
       const chipWidth = (label: string) => width(label) + padOf(label)[0] + padOf(label)[1] + cap * 2
       const buttonsWidth = cap ? 42 : 31
@@ -1388,18 +1389,18 @@ export const register: Register = on => {
         const [left, right] = padOf(label)
         return (
         <Box key={`commander-box:${key}`} width={chipWidth(label)} height={1} flexDirection="row" flexShrink={0}>
-          {disabled ? <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
+          {disabled ? (taskPanel ? <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
             {!!cap && <Text color={BOARD_THEME.S0}>▐</Text>}
             <Text color={BOARD_THEME.text3}>{`${' '.repeat(left)}${label}${' '.repeat(right)}`}</Text>
             {!!cap && <Text color={BOARD_THEME.S0}>▌</Text>}
-          </Box> : <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
-            {!!cap && <Text color={BOARD_THEME.button}>▐</Text>}
+          </Box> : <Text color={BOARD_THEME.text3}>{`${' '.repeat(cap)} ${label} ${' '.repeat(cap)}`}</Text>) : <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
+            {!!cap && <Text color={BOARD_THEME.button} hover={taskPanel ? undefined : { color: BOARD_THEME.buttonHover }}>▐</Text>}
             <Box key={`commander-fill:${key}`} backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexDirection="row">
               {!!left && <Text color={BOARD_THEME.text1}> </Text>}
               <Button key={`commander:${key}`} label={label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={() => commanderPress($, args)} />
               {!!right && <Text color={BOARD_THEME.text1}> </Text>}
             </Box>
-            {!!cap && <Text color={BOARD_THEME.button}>▌</Text>}
+            {!!cap && <Text color={BOARD_THEME.button} hover={taskPanel ? undefined : { color: BOARD_THEME.buttonHover }}>▌</Text>}
           </Box>}
         </Box>
         )
