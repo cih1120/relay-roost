@@ -14,7 +14,7 @@ A field is one logical line. Expanded details may wrap.
 
 | Field | Max cells | Required content |
 |---|---:|---|
-| title | 16 | Task/group: concrete scope; leaf: verb + object. |
+| title | 30 | Task/group: concrete scope; leaf: verb + object. |
 | line label | 12 | Stable subject; no progress, executor, or generation. |
 | nextAction | 26 | One executable verb + object; the next step only. |
 | waitingOn | 26 | Named person/role/system + missing action or condition. |

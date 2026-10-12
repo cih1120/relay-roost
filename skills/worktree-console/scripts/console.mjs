@@ -84,6 +84,7 @@ import {
 } from "./log.mjs";
 
 const [command, ...rest] = process.argv.slice(2);
+if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
   const { readTaskMode } = await import("./task-core-home.mjs");

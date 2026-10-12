@@ -6,7 +6,7 @@ export const RUN_MODES = Object.freeze(["independent", "session-bound"]);
 export function validateTaskState(state) {
   return validateCore(state, {
     extraCollections: ["questions", "decisions", "authorizations", "lines", "runs", "claims"],
-    displayLimit: (path) => ({ title: 16, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, text: 28, reason: 28, launchLabel: 12 })[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? 24 : Infinity),
+    displayLimit: (path) => ({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, text: 28, reason: 28, launchLabel: 12 })[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? 24 : Infinity),
     validateFields(context) {
       const { rows, indexes, each, reference, references, string, displayText, time, number, identity, enumValue, record, array, strings, error, datetime, integer, text, requireValue } = context;
       const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);

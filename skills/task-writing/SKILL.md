@@ -10,6 +10,7 @@ description: Create and update worktree-console tasks, completion criteria, repo
 1. When asked to enable todo graphs, run `console.mjs task-mode enable --todo-graph`.
 2. Create the requested task with `task-new <title>`. Add items with `task item add --title <verb + object> --criterion <observable completion condition>`; use a group only when it has children (`--parent <group-id>`). Write purpose, scope and specification links in README, not progress.
 3. Run `task-todos`. Show the actual task folder, leaf progress and committed timeline. No manual JSON editing or session registry is needed.
+4. `task-new` creates a reduced state; before runs, questions or claims, convert it once with `task-upgrade [--dir <folder>]` (`--check` only lists fork-limit violations; titles allow 30 cells).
 
 Commands use `node <plugin>/skills/worktree-console/scripts/console.mjs`.
 For a known existing state folder, use `task-bind <folder>`; Markdown-only folders need a separately previewed import, not an overwrite.
