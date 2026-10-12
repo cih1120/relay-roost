@@ -390,7 +390,9 @@ function archived() {
 // The focus band's data for the mod, as JSON; only the console's own screen gets it, and each poll marks the band as drawn.
 // `announce` names the question to print in the conversation: a new one on screen, or the one a press just put there; it counts as shown only after `focus-shown`.
 async function focusOut(data, { change = null, show = false } = {}) {
-  const { rows, keys } = data;
+  const { keys, self } = data;
+  // Task boards need the self session to label 本視窗; the band must never announce its own command turns.
+  const rows = data.rows.map(row => ({ ...row, sessions: row.sessions.filter(session => !(self.handle && session.handle === self.handle || self.paneKey && session.paneKey === self.paneKey)) }));
   const now = Date.now();
   const view = syncFocus(rows, { now, change, heartbeat: true });
   const fresh = view.current && !view.state.reported.includes(view.current.key);
@@ -401,7 +403,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
     const live = liveSessions.get(card.key.split("@")[0]);
     return { ...card, at: live?.session.agent?.stateStartedAt ?? null, activityAt: live?.session.agent?.stateStartedAt ?? null, sessionId: live?.session.agent?.sessionId ?? null, worktree: live?.worktree ?? "" };
   });
-  if (rows.scopeReason) payload.scopeReason = `任務範圍：${rows.scopeReason}；不顯示其他 session。`;
+  if (data.rows.scopeReason) payload.scopeReason = `任務範圍：${data.rows.scopeReason}；不顯示其他 session。`;
   const model = taskModel(data);
   // facts feed live-state.json only; the pane never reads them.
   if (model) {
