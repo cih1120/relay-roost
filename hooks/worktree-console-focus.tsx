@@ -1387,7 +1387,11 @@ export const register: Register = on => {
         const [left, right] = padOf(label)
         return (
         <Box key={`commander-box:${key}`} width={chipWidth(label)} height={1} flexDirection="row" flexShrink={0}>
-          {disabled ? <Text color={BOARD_THEME.text3}>{`${' '.repeat(cap)}${' '.repeat(left)}${label}${' '.repeat(right)}${' '.repeat(cap)}`}</Text> : <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
+          {disabled ? <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
+            {!!cap && <Text color={BOARD_THEME.S0}>▐</Text>}
+            <Text color={BOARD_THEME.text3}>{`${' '.repeat(left)}${label}${' '.repeat(right)}`}</Text>
+            {!!cap && <Text color={BOARD_THEME.S0}>▌</Text>}
+          </Box> : <Box key={`commander-chip:${key}`} flexDirection="row" height={1} flexShrink={0}>
             {!!cap && <Text color={BOARD_THEME.button}>▐</Text>}
             <Box key={`commander-fill:${key}`} backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexDirection="row">
               {!!left && <Text color={BOARD_THEME.text1}> </Text>}
