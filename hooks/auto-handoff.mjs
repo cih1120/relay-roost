@@ -351,12 +351,14 @@ function remindReason(p) {
 const CONSOLE_SCRIPT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "skills", "worktree-console", "scripts", "console.mjs");
 
 export function takeoverInstruction({ note, question, goal, role = { kind: "none" }, consoleScript = CONSOLE_SCRIPT, cache = false }) {
-  const isConsole = role.kind === "bound";
+  const legacy = role.kind === "legacy" && role.console;
+  const isConsole = role.kind === "bound" || legacy;
   if (cache && question && !goal && !isConsole) {
     return `${TAKEOVER_HEAD}先完整讀 ${note} 。讀完後第一則回覆只原樣貼出交棒說明最後〈待答問題（原文）〉那段，不加任何前言、說明或結語，貼完就停下等使用者回答，回答後再照交棒說明接著做。`;
   }
   const parts = [`${TAKEOVER_HEAD}先完整讀 ${note} ，第一則回覆先用兩三句引用交棒說明裡的進度與下一步（標明「依交棒說明」），不要回頭問說明裡已經講清楚的事。`];
-  if (isConsole) parts.push(boundConsoleText(role.task, consoleScript));
+  if (legacy) parts.push("你是 worktree-console 中控台：讀完後載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。");
+  else if (isConsole) parts.push(boundConsoleText(role.task, consoleScript));
   else if (role.kind === "global") parts.push(GLOBAL_CONSOLE_TEXT);
   if (question) parts.push("交棒說明最後有〈待答問題（原文）〉：引用完先把那段原文原樣重問使用者，等使用者回答再繼續，不要自己往下做。");
   if (goal) parts.push(question ? "之後會收到 /goal 指令，照它做，但先等使用者回答這題。" : "引用完就停下，接著會收到 /goal 指令，收到後照它做。");
@@ -438,6 +440,17 @@ function updateEvent(id, patch) {
   const file = eventFile(id);
   writeJson(file, { ...readJson(file, {}), ...patch, updatedAt: Date.now() });
 }
+
+function isRegisteredConsole(handle) {
+  const list = readJson(consoleRegistry(), []);
+  return Array.isArray(list) && list.includes(handle);
+}
+
+// Binding is herdr-only, so the task-bound roles apply to herdr; Orca keeps the upstream registered-console handling.
+function roleOf(term, session) {
+  return term.kind === "herdr" ? consoleRoleFor({ handle: term.handle, sessionId: session }) : { kind: "legacy", console: isRegisteredConsole(term.handle), task: null };
+}
+const continuesAsConsole = (role) => role.kind === "bound" || (role.kind === "legacy" && role.console);
 
 function swapConsole(oldHandle, newHandle) {
   const list = readJson(consoleRegistry(), []);
@@ -532,7 +545,7 @@ async function orcaHandoff(ctx) {
   }
 
   if (!allowed()) return;
-  if (role.kind === "bound") swapConsole(oldHandle, newTerm.handle);
+  if (role.console) swapConsole(oldHandle, newTerm.handle);
   updateEvent(session, { status: "done" });
   const closer = spawn(orcaBin(), ["terminal", "close", "--terminal", oldHandle, "--tab", "--json"], { detached: true, stdio: "ignore" });
   closer.unref();
@@ -653,8 +666,12 @@ async function herdrHandoff(ctx) {
   ctx.newHandle = pane;
   recordTaskPane(taskHandoff, pane);
   // Binding follows the handoff, so the successor is scoped before it reads a word; a failed bind is left to the instruction.
+  // An entry already on this pane's key (a stale one, or a reused pane id) is not ours to overwrite or to delete on failure.
   if (role.task) {
-    try { bindTask(role.task, { ...process.env, HERDR_PANE_ID: pane, CLAUDE_CODE_SESSION_ID: "" }); ctx.preBound = true; } catch {}
+    const paneEnv = { ...process.env, HERDR_PANE_ID: pane, CLAUDE_CODE_SESSION_ID: "" };
+    try {
+      if (!readCommanderScope({ env: paneEnv, sessionId: "" }).task) { bindTask(role.task, paneEnv); ctx.preBound = true; }
+    } catch {}
   }
   updateEvent(session, { status: "switching", newHandle: pane, newPaneKey: pane });
   if (!allowed(true)) return;
@@ -696,7 +713,7 @@ async function herdrHandoff(ctx) {
     ctx.preBound = false;
     renameHandoffTab(ctx, pane, newName, "命名新分頁");
     renameHandoffTab(ctx, oldHandle, `${oldName}（已交接）`, "標記舊分頁已交接");
-    if (role.kind === "bound") swapConsole(oldHandle, pane);
+    if (continuesAsConsole(role)) swapConsole(oldHandle, pane);
   }
   const notifications = [];
   try {
@@ -779,7 +796,7 @@ async function stop(input) {
         cwd: input.cwd,
         percent: st.pending.percent,
         cache,
-        isConsole: consoleRoleFor({ handle: term.handle, sessionId: session }).kind === "bound",
+        isConsole: continuesAsConsole(roleOf(term, session)),
       });
     }
     return block(askReason({ ...st.pending, note: notePath(session) }));
@@ -830,7 +847,7 @@ async function stop(input) {
     note,
     goal: p.goal,
     question: p.question,
-    role: consoleRoleFor({ handle: oldHandle, sessionId: session }),
+    role: roleOf(term, session),
     cache: !!p.cache,
   });
 }

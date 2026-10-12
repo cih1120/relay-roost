@@ -961,7 +961,7 @@ async function sendText(handle, tag, text) {
 async function reply() {
   const text = positionals.join(" ").trim();
   if (!text) fail("用法：console.mjs reply --repo R -- <整則訊息>");
-  const { rows } = load({}, { repoOptional: true });
+  const { rows, scope } = load({}, { repoOptional: true });
   const head = text.split(/\s+/)[0];
   const rest = text.slice(head.length).trim();
   const sessions = matchSessions(rows, head).map((h) => h.session);
@@ -969,7 +969,7 @@ async function reply() {
   if (named.length > 1) fail(`「${head}」對應到 ${named.length} 個在等你的 session，請加 #n`);
   let item = named[0] ?? null;
   if (!item) {
-    item = syncFocus(rows).current?.item ?? null;
+    item = syncFocus(rows, { scope }).current?.item ?? null;
     if (!item) fail("橫條上目前沒有題目：請在開頭寫代號");
   }
   const said = childAnswer(item, item === named[0] ? rest : text);

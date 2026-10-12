@@ -398,6 +398,14 @@ test("takeoverInstruction：登記過但沒綁任務＋cache＋待答問題 → 
   assert.equal(takeoverInstruction({ ...args, role: { kind: "global", task: null } }), legacyInstruction(args));
 });
 
+test("takeoverInstruction：Orca 的 legacy 中控台角色與上游文字逐字相同，沒登記的 legacy 等於 none", () => {
+  const upstream = `${legacyInstruction({ note: NOTE }).replace("引用完照交棒說明的下一步接著做。", "")}`.replace(/(依交棒說明」[^。]*。)$/, "$1");
+  const text = takeoverInstruction({ note: NOTE, role: { kind: "legacy", console: true } });
+  assert.ok(text.endsWith("你是 worktree-console 中控台：讀完後載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。"));
+  assert.ok(text.startsWith(upstream));
+  assert.equal(takeoverInstruction({ note: NOTE, role: { kind: "legacy", console: false } }), legacyInstruction({ note: NOTE }));
+});
+
 test("consoleRoleFor：沒登記是 none，登記且綁任務是 bound，登記沒綁或 registry 讀不到是 global", (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "role-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -423,17 +431,15 @@ test("consoleRoleFor：沒登記是 none，登記且綁任務是 bound，登記�
   assert.doesNotMatch(takeoverInstruction({ note: NOTE, role }), /你是.*中控台|--takeover/);
 });
 
-test("登記過但沒綁任務的中控台交棒：接手指令不叫它當中控台，consoles.json 不換手，事件 isConsole=false", async () => {
+test("Orca 的中控台自己交棒（沿用上游行為）：接手指令要求重啟中控台並 --takeover，consoles.json 只剩新分頁的登記", async () => {
   const s = scenario([user("開中控台"), reply(HAIKU, 90_000)], { config: ON, registry: ["term_old", "term_other"] });
   s.run("stop");
   writeNote(s);
   s.run("stop");
   assert.ok(await closed(s));
-  const text = s.sends()[0].text;
-  assert.doesNotMatch(text, /你是.*中控台|--takeover/);
-  assert.match(text, /這次交棒不自動接手中控台/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "console", "consoles.json"), "utf8")).sort(), ["term_old", "term_other"]);
-  assert.deepEqual([s.event().isConsole, s.event().newHandle], [false, "term_new"]);
+  assert.match(s.sends()[0].text, /worktree-console[\s\S]*--takeover/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dir, "console", "consoles.json"), "utf8")).sort(), ["term_new", "term_other"]);
+  assert.deepEqual([s.event().isConsole, s.event().newHandle], [true, "term_new"], "交棒事件記下舊分頁是中控台，換手後登記表已換掉也查得到");
 });
 
 test("寫交棒說明檔自動放行，其他 Write 不干涉", () => {

@@ -72,7 +72,7 @@ for (;;) {
   if (!scope) {
     scope = data.scope;
     if (scope.key === "global" && values.takeover && !values["takeover-global"]) {
-      console.log("[watch] 拒絕接手：這個分頁沒有綁定任務，--takeover 只接手自己任務的 watcher。這個分頁是某個任務的總指揮就先 console.mjs task-bind <資料夾>；確定要接手全機中控台才用 --takeover-global（使用者明說才用）");
+      console.log(scope.reason ? `[watch] 拒絕接手：無法確認這個分頁的任務範圍（${scope.reason}），--takeover 不接手 global 範圍的 watcher。先修好任務登記再試；確定要接手全機中控台才用 --takeover-global（使用者明說才用）` : "[watch] 拒絕接手：這個分頁沒有綁定任務，--takeover 只接手自己任務的 watcher。這個分頁是某個任務的總指揮就先 console.mjs task-bind <資料夾>；確定要接手全機中控台才用 --takeover-global（使用者明說才用）");
       process.exit(1);
     }
     const lock = acquireWatcher(consoleHome(), scope, { takeover: values.takeover || values["takeover-global"] });
