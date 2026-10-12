@@ -247,6 +247,11 @@ function trailingStep(dir: number, atLast: boolean): boolean {
   else return false
   return true
 }
+function selectionInWindow(): boolean {
+  if (!taskWindow || legendReading || (tab !== 'task' && tab !== 'todo')) return false
+  const { heights, avail, target } = taskWindow
+  return target !== undefined && target >= 0 && inViewport(target, windowEnd(heights, top, avail) - top, top)
+}
 let ring: string[] = []
 let held: number | null = null
 const heldKey = () => held === null ? null : ring[held] ?? null
@@ -650,7 +655,11 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
     for (const k of misses.keys()) if (k !== next.current) misses.delete(k)
   }
   if (commanderFailure && next.commander && commanderVersion(next.commander) !== commanderFailureVersion) commanderFailure = null
-  if ((focus.taskBoard?.key ?? 'global') !== (next.taskBoard?.key ?? 'global')) {
+  const sameBoard = (focus.taskBoard?.key ?? 'global') === (next.taskBoard?.key ?? 'global')
+  // The window keeps its block offset across a poll while rows inserted above push the selection down, out of the list.
+  // A selection that was inside the window stays there; one the wheel scrolled out of view is left where it was.
+  if (sameBoard && selectionInWindow()) follow = true
+  if (!sameBoard) {
     previousSessions = null
     previousCards = null
     events.clear()

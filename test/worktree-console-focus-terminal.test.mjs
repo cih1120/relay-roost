@@ -291,8 +291,8 @@ function taskSelection(terminal) {
   const text = parts.map(plain);
   const tab = text.find(line => line.includes("│ ⋄ 工作線 ⋄ │")) ? "task"
     : text.find(line => line.includes("│ ⋄ 待辦")) ? "todo" : null;
-  const selected = tab === "task" ? text.find(line => line.startsWith("▌"))?.match(/group\d/)?.[0]
-    : parts.find(line => /48;2;68;71;90/.test(line) && /group\d/.test(plain(line)))?.match(/group\d/)?.[0];
+  const selected = tab === "task" ? text.find(line => /^\s*│?▌/.test(line))?.match(/group\d+/)?.[0]
+    : parts.find(line => /48;2;68;71;90/.test(line) && /group\d+/.test(plain(line)))?.match(/group\d+/)?.[0];
   const inverse = parts.filter(part => [...part.matchAll(/\x1b\[7m(.*?)\x1b\[(?:0|27)m/g)].some(match => plain(match[1]).trim())).map(part => plain(part).trim());
   return { tab, selected, inverse, screen: text.join("\n") };
 }
@@ -389,3 +389,24 @@ test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁�
     await taskStep(terminal, "Down", "todo", "group2");
   } finally { await terminal.close(); }
 });
+
+// A poll that adds rows above the selection moves its block down the list while the pane's window keeps its offset:
+// the selected card must stay the same card and stay inside the drawn list.
+for (const [tab, key] of [["task", null], ["todo", "g"]]) {
+  test(`真實終端：輪詢在選中列上方加列，${tab === "task" ? "工作線" : "待辦"}選取仍是同一列且留在可見區`, { timeout: 120_000 }, async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => i);
+    const terminal = await terminalFixture({ taskBoard: taskFixture(ids), columns: 151 });
+    try {
+      await terminal.open();
+      await taskStep(terminal, key, tab, "group0");
+      // Walk down until the window has scrolled, so the selection sits on the bottom visible row.
+      for (let i = 1; i <= 25; i++) await taskStep(terminal, "Down", tab, `group${i}`);
+      terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([100, 101, 102, ...ids]) });
+      await new Promise(resolve => setTimeout(resolve, 6_000));
+      const state = taskSelection(terminal);
+      assert.equal(state.selected, "group25", `選取應仍是 group25 且看得見：${state.screen}`);
+      assert.ok(state.inverse.length > 0 && state.inverse.every(label => label.includes("group25")), JSON.stringify(state));
+      await taskStep(terminal, "Down", tab, "group26");
+    } finally { await terminal.close(); }
+  });
+}
