@@ -60,7 +60,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     if (!state) return null;
     const leaves = nodes.flatMap(leavesOf);
     const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
-    const current = leaves.find((leaf) => ["doing", "review"].includes(leaf.status)) ?? leaves.find((leaf) => ["queued", "todo"].includes(leaf.status));
+    const current = leaves.find((leaf) => ["doing", "review"].includes(leaf.status)) ?? leaves.find((leaf) => leaf.status === "blocked") ?? leaves.find((leaf) => ["queued", "todo"].includes(leaf.status));
     const next = nodes.length === 1 ? nodes[0].nextAction : undefined;
     const run = activeRunOf(nodes);
     const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
@@ -74,7 +74,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   const stateLines = list(state.lines);
   const lines = (stateLines.length
     ? stateLines.map((line) => {
-      const bound = view.tree.filter((node) => node.lineId === line.id);
+      const bound = view.tree.flatMap(nodesOf).filter((node) => node.lineId === line.id);
       return bound.length ? lineCard(`line:${line.id}`, line.label ?? line.id, bound, { line: line.id }) : null;
     })
     : view.tree.map((node) => lineCard(`${view.taskId}:item:${node.id}`, node.title, [node], null, node.progress ? { done: node.progress.done, total: node.progress.total } : undefined))
