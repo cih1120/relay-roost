@@ -9,7 +9,7 @@ import { activeRun, launchTaskRun } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -65,8 +65,9 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       return { id: question.id, operations: results };
     }
     case "decision record": {
-      keys(data, ["id", "text", "sourceRef", "supersedes", "affectedItemIds"]);
-      return add(state, "decisions", { ...data, id: data.id ?? randomUUID(), decidedAt: now, supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
+      const { at, ...decision } = data;
+      keys(decision, ["id", "text", "sourceRef", "supersedes", "affectedItemIds"]);
+      return add(state, "decisions", { ...decision, id: data.id ?? randomUUID(), decidedAt: recordedAt(at, now), supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
     }
     case "run start": {
       keys(data, ["id", "itemId", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);

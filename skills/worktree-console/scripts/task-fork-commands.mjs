@@ -1,16 +1,17 @@
-import { randomUUID } from "node:crypto";
-import { fail } from "./task-store.mjs";
+import { randomUUID, createHash } from "node:crypto";
+import { fail, commitTask } from "./task-store.mjs";
+import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
-import { applyTaskOperation } from "./task-core-commands.mjs";
+import { applyTaskOperation, executeCoreCommand } from "./task-core-commands.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
 export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add"]);
 export const FORK_FLAG_OPTIONS = Object.freeze({
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
-  answer: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
+  answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
   option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
 });
-const FORK_ONLY = new Set([...FORK_COMMANDS, "run start", "run submit", "question answer", "decision record"]);
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
 export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"]));
 export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
@@ -35,6 +36,14 @@ const identity = (value, fallback) => {
   const at = value.indexOf(":");
   return at > 0 && at < value.length - 1 ? { host: value.slice(0, at), id: value.slice(at + 1) } : { host: "local", id: text(value, "executor") };
 };
+/** --at: when a past decision was made; default now, never in the future. */
+export function recordedAt(at, now) {
+  if (at === undefined) return now;
+  const ms = Date.parse(at);
+  if (typeof at !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(at) || !Number.isFinite(ms)) fail("INVALID_COMMAND", "--at 必須是含時區的 ISO 時間");
+  if (ms > Date.parse(now)) fail("INVALID_COMMAND", "--at 不可是未來時間");
+  return new Date(ms).toISOString();
+}
 const CLI_ACTOR = { host: "local", id: "task-cli" };
 
 /** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
@@ -58,8 +67,8 @@ export function forkFlagEnvelope(operation, v, state) {
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "question answer": return { data: { id: v.id, answer: v.answer } };
-    case "decision record": return { data: { text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
-    case "authorization record": return { data: { text: v.text, sourceRef: v.source, ...one("scope"), ...(v.expires !== undefined ? { expiresAt: v.expires } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "decision record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "authorization record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...one("scope"), ...(v.expires !== undefined ? { expiresAt: v.expires } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "authorization use": return { data: { id: v.id } };
     case "authorization revoke": return { data: { id: v.id, ...(v.reason !== undefined ? { reason: v.reason } : {}) } };
     case "line add": return { data: { label: v.label, ...(v.worktree !== undefined ? { worktree: v.worktree } : {}), ...(v.id ? { id: v.id } : {}) } };
@@ -113,9 +122,9 @@ export function forkOperation(root, state, command, data, now) {
         ...(data.recommendation !== undefined ? { recommendation: data.recommendation } : {}), ...(data.sourceRef !== undefined ? { sourceRef: data.sourceRef } : {}) });
     }
     case "authorization record": {
-      keys(data, ["id", "text", "sourceRef", "scope", "expiresAt", "supersedes", "affectedItemIds"]);
+      keys(data, ["id", "text", "sourceRef", "scope", "expiresAt", "supersedes", "affectedItemIds", "at"]);
       return add(state, "authorizations", { id: data.id ?? randomUUID(), text: text(data.text, "text"), sourceRef: text(data.sourceRef, "sourceRef"), scope: data.scope ?? "task", status: "active",
-        decidedAt: now, supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [], ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}) });
+        decidedAt: recordedAt(data.at, now), supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [], ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}) });
     }
     case "authorization use":
     case "authorization revoke": {
@@ -134,4 +143,13 @@ export function forkOperation(root, state, command, data, now) {
     }
     default: return fail("UNKNOWN_COMMAND", "不支援的 task 指令");
   }
+}
+
+/** Reduced (core) states only know the title change among the fork commands; the title is a core field. */
+export function executeCoreOrRename(root, command, envelope = {}, options = {}) {
+  if (command !== "rename") return executeCoreCommand(root, command, envelope, options);
+  keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
+  const requestHash = createHash("sha256").update(JSON.stringify({ command, actor: envelope.actor, data: envelope.data })).digest("hex");
+  return commitTask(root, { ...envelope, command, requestHash, fault: options.fault, generate: (state) => generateCoreViews(root, state, options.viewFault),
+    apply: (state, now) => forkOperation(root, state, "rename", envelope.data, now) });
 }

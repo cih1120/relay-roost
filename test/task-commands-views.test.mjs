@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { effectiveLineId } from "../skills/worktree-console/scripts/task-fork-lines.mjs";
 import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
 
 const file = (task, name) => path.join(task.root, name);
@@ -103,4 +104,61 @@ test("an empty or BOM-prefixed generated file is regenerated, hand-written conte
   fs.writeFileSync(file(task, "decisions.md"), "手寫\n");
   assert.equal(cli(task, ["read"]).status, 2);
   assert.equal(read(file(task, "decisions.md")), "手寫\n");
+});
+
+test("the board lists each line with bound leaves done/total and the current leaf's next action", (t) => {
+  const task = makeTask(t);
+  assert.doesNotMatch(read(file(task, "board.md")), /工作線/);
+  cli(task, ["line", "add", "--label", "登入線", "--worktree", "/tmp/wt-login", "--id", "l1"]);
+  cli(task, ["line", "add", "--label", "空線", "--id", "l2"]);
+  cli(task, ["item", "update", "--id", "leaf-a", "--line", "l1"]);
+  cli(task, ["item", "update", "--id", "leaf-b", "--line", "l1", "--next", "接著做 B"]);
+  const board = read(file(task, "board.md"));
+  assert.match(board, /## 工作線\n\n- 登入線｜\/tmp\/wt-login｜0\/2｜下一步：執行工作\n- 空線｜0\/0\n/);
+  cli(task, ["run", "start", "--item", "leaf-b", "--executor", "w", "--next", "B 跑中"]);
+  assert.match(read(file(task, "board.md")), /登入線｜\/tmp\/wt-login｜0\/2｜下一步：B 跑中/);
+});
+
+test("a line bound on a group counts the group's leaves on the board", (t) => {
+  const task = makeTask(t, { leaves: [] });
+  cli(task, ["item", "add", "--id", "g", "--title", "群組"]);
+  cli(task, ["item", "add", "--id", "c1", "--title", "子一", "--parent", "g", "--criterion", "ok"]);
+  cli(task, ["item", "add", "--id", "c2", "--title", "子二", "--parent", "g", "--criterion", "ok"]);
+  cli(task, ["line", "add", "--label", "群線", "--id", "l1"]);
+  assert.equal(cli(task, ["item", "update", "--id", "g", "--line", "l1"]).status, 0);
+  assert.match(read(file(task, "board.md")), /群線｜0\/2｜下一步：依完成條件執行/);
+});
+
+test("effectiveLineId prefers the item's own line, else the nearest ancestor's", () => {
+  const state = { items: [{ id: "g", lineId: "lg" }, { id: "a", parentId: "g" }, { id: "b", parentId: "g", lineId: "lb" }, { id: "c" }, { id: "loop1", parentId: "loop2" }, { id: "loop2", parentId: "loop1" }] };
+  const of = (id) => effectiveLineId(state, state.items.find((item) => item.id === id));
+  assert.deepEqual([of("g"), of("a"), of("b"), of("c"), of("loop1")], ["lg", "lg", "lb", undefined, undefined]);
+});
+
+test("the decisions view lists active authorizations and counts used and revoked ones", (t) => {
+  const task = makeTask(t);
+  assert.doesNotMatch(read(file(task, "decisions.md")), /有效授權/);
+  cli(task, ["authorization", "record", "--text", "可以 commit", "--source", "chat 10-12", "--expires", "2099-01-02T00:00:00Z", "--id", "a1"]);
+  cli(task, ["authorization", "record", "--text", "可以 push", "--source", "chat 10-13", "--id", "a2"]);
+  cli(task, ["authorization", "record", "--text", "可以刪", "--source", "chat", "--id", "a3"]);
+  let view = read(file(task, "decisions.md"));
+  assert.match(view, /## 有效授權\n\n- 可以 commit — 來源 chat 10-12；到期 2099-01-02\n- 可以 push — 來源 chat 10-13；無期限\n- 可以刪/);
+  assert.doesNotMatch(view, /已使用/);
+  cli(task, ["authorization", "use", "--id", "a1"]);
+  cli(task, ["authorization", "revoke", "--id", "a3"]);
+  view = read(file(task, "decisions.md"));
+  assert.doesNotMatch(view, /可以 commit/);
+  assert.doesNotMatch(view, /可以刪/);
+  assert.match(view, /可以 push/);
+  assert.match(view, /另有 1 項已使用、1 項已撤銷。/);
+});
+
+test("the decisions view shows the date only, in the task timezone", (t) => {
+  const task = makeTask(t);
+  const stateFile = file(task, "task-state.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(read(stateFile)), timezone: "Asia/Taipei" }));
+  cli(task, ["decision", "record", "--text", "舊決策", "--source", "chat", "--at", "2026-10-01T17:30:00Z"]);
+  const view = read(file(task, "decisions.md"));
+  assert.match(view, /舊決策 — 2026-10-02；來源 chat/);
+  assert.doesNotMatch(view, /T17:30/);
 });

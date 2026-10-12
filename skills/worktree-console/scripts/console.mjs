@@ -147,7 +147,8 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
         }
         const operation = parsed.positionals.join(" ");
         if (needsUpgrade(operation, parsed.values)) { console.log(JSON.stringify({ ok: false, code: "UPGRADE_REQUIRED", message: upgradeMessage(operation) })); process.exit(1); }
-        process.exit(await coreTaskMain(command, rest, { parsed }));
+        const { executeCoreOrRename, forkFlagEnvelope } = await import("./task-fork-commands.mjs");
+        process.exit(await coreTaskMain(command, rest, { parsed, execute: executeCoreOrRename, flagEnvelope: (op, v, state) => (op === "rename" ? forkFlagEnvelope(op, v, state) : null) }));
       }
       let execute, view;
       const { renderForkTaskGraph: render, forkTaskStateView } = await import("./task-generated.mjs");

@@ -17,7 +17,7 @@ const fields = [
   ["$.items[0].review.nextAction", 26, s => (s.items[0].review = { reviewer: "Morgan", requestedAt: s.createdAt, revisitAt: s.updatedAt }), "nextAction"],
   ["$.items[0].waitingOn", 26, s => s.items[0], "waitingOn"],
   ["$.reports[0].outcome", 22, s => s.reports[0], "outcome"],
-  ["$.decisions[0].text", 28, s => s.decisions[0], "text"],
+  ["$.decisions[0].text", 60, s => s.decisions[0], "text"],
   ["$.questions[0].text", 28, s => s.questions[0], "text"],
   ["$.questions[0].options[0]", 24, s => s.questions[0].options, 0],
   ["$.claims[0].handoffRequest.reason", 28, s => (s.claims[0].handoffRequest = { id: "交接", requestedAt: s.updatedAt, sourceGeneration: 1 }), "reason"],

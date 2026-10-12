@@ -34,10 +34,10 @@ Acceptance does not grant commit, deployment or cleanup permission.
 Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state-format.md](../worktree-console/references/task-state-format.md).
 
 - `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
-- `task rename --title <≤30 cells>`; `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
+- `task rename --title <≤30 cells>` (also on a reduced task, so an over-long title can be fixed before `task-upgrade`); `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
 - `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
-- `task decision record --text <≤28> --source <ref> [--supersedes <id>]`; the decisions view shows only decisions in force.
-- `task authorization record --text <…> --source <ref> [--expires <ISO>]`; `task authorization use|revoke --id <a>`.
+- `task decision record --text <≤60> --source <ref> [--supersedes <id>] [--at <past ISO>]`; the decisions view shows only decisions in force.
+- `task authorization record --text <…> --source <ref> [--at <past ISO>] [--expires <ISO>]`; `task authorization use|revoke --id <a>`.
 - Exit code 2 means "committed, a view failed": do not retry the command (a retry adds a duplicate record). `run abort` does not stop an already-launched runner and does not check who aborts. `run submit` needs `--executor` unless the run was started with the default executor.
 - Generated views never overwrite a file without the `<!-- GENERATED /` first line; rename them with `pendingPath`, `pendingTitle`, `decisionsPath` in `.console/config.json`.
 

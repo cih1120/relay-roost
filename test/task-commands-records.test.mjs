@@ -1,8 +1,10 @@
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
-import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
+import { spawnSync } from "node:child_process";
+import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
 
 const pending = (task) => read(path.join(task.root, "pending-hannah.md"));
 
@@ -104,7 +106,7 @@ test("line add and item bind then unbind", (t) => {
 test("every owner-facing command refuses on a reduced state and names task-upgrade", (t) => {
   const task = makeTask(t, { upgraded: false });
   const before = task.state().revision;
-  const calls = [["rename", "--title", "x"], ["question", "ask", "--text", "x"], ["question", "answer", "--id", "q", "--answer", "x"], ["decision", "record", "--text", "x", "--source", "s"],
+  const calls = [["question", "ask", "--text", "x"], ["question", "answer", "--id", "q", "--answer", "x"], ["decision", "record", "--text", "x", "--source", "s"],
     ["authorization", "record", "--text", "x", "--source", "s"], ["authorization", "use", "--id", "a"], ["authorization", "revoke", "--id", "a"], ["line", "add", "--label", "x"],
     ["item", "update", "--id", "leaf-a", "--line", "l1"], ["item", "update", "--id", "leaf-a", "--no-line"]];
   for (const args of calls) {
@@ -114,4 +116,44 @@ test("every owner-facing command refuses on a reduced state and names task-upgra
     assert.match(result.json.message, /task-upgrade/);
   }
   assert.equal(task.state().revision, before);
+});
+
+test("decision and authorization --at set the recorded time; future and unparsable times are refused", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["decision", "record", "--text", "舊決策", "--source", "chat", "--at", "2026-10-01T09:00:00+08:00", "--id", "d1"]).status, 0);
+  assert.equal(task.state().decisions[0].decidedAt, "2026-10-01T01:00:00.000Z");
+  assert.equal(cli(task, ["authorization", "record", "--text", "舊授權", "--source", "chat", "--at", "2026-10-02T00:00:00Z", "--id", "a1"]).status, 0);
+  assert.equal(task.state().authorizations[0].decidedAt, "2026-10-02T00:00:00.000Z");
+  const before = task.state().revision;
+  for (const args of [["decision", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"], ["decision", "record", "--text", "x", "--source", "s", "--at", "yesterday"], ["authorization", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"]]) {
+    const result = cli(task, args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.json.code, "INVALID_COMMAND");
+  }
+  assert.equal(task.state().revision, before);
+  const now = Date.now();
+  cli(task, ["decision", "record", "--text", "現在", "--source", "chat", "--id", "d2"]);
+  assert.ok(Math.abs(Date.parse(task.state().decisions[1].decidedAt) - now) < 60000);
+});
+
+test("decision text allows 60 cells, question text keeps 28", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(30), "--source", "s"]).status, 0);
+  assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(31), "--source", "s"]).json.code, "INVALID_STATE");
+  assert.equal(cli(task, ["question", "ask", "--text", "中".repeat(15)]).json.code, "INVALID_STATE");
+});
+
+test("a reduced task with a 39-cell title can be renamed, checked and upgraded", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const file = path.join(task.root, "task-state.json");
+  const state = JSON.parse(read(file));
+  state.title = "題".repeat(19) + "a";
+  fs.writeFileSync(file, JSON.stringify(state));
+  const check = (args) => spawnSync(process.execPath, [consoleScript, "task-upgrade", ...args, "--dir", task.root], { encoding: "utf8", env: task.env, timeout: 30000, killSignal: "SIGKILL" });
+  assert.equal(check(["--check"]).status, 1);
+  const renamed = cli(task, ["rename", "--title", "短標題"]);
+  assert.equal(renamed.status, 0, renamed.stdout + renamed.stderr);
+  assert.equal(check(["--check"]).status, 0);
+  assert.equal(check([]).status, 0);
+  assert.equal(task.state().title, "短標題");
 });
