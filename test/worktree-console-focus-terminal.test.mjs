@@ -2,6 +2,8 @@ import "./fixtures/isolate-env.mjs";
 import base from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { focusFixture, terminalFixture } from "./fixtures/worktree-console/focus-terminal.mjs";
 
 // Locally a missing tmux skips these with the reason; on CI it fails, so they are never skipped unnoticed.
@@ -369,3 +371,21 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
     } finally { await terminal.close(); }
   });
 }
+
+test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁與選取留著", { timeout: 60_000 }, async () => {
+  const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+  try {
+    await terminal.open();
+    await taskStep(terminal, "g", "todo", "group0");
+    await taskStep(terminal, "Down", "todo", "group1");
+    // The console command printed nothing usable (e.g. it lost the task's transaction lock to a writer): one poll interval is 5s.
+    fs.writeFileSync(path.join(fs.realpathSync(terminal.home), "focus.json"), "");
+    await new Promise(resolve => setTimeout(resolve, 7_000));
+    const failed = taskSelection(terminal);
+    assert.ok(!failed.screen.includes("中控台沒有在專注模式"), failed.screen);
+    terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture() });
+    await new Promise(resolve => setTimeout(resolve, 6_000));
+    await taskStep(terminal, null, "todo", "group1");
+    await taskStep(terminal, "Down", "todo", "group2");
+  } finally { await terminal.close(); }
+});

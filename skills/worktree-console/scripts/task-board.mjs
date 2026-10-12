@@ -74,10 +74,22 @@ function parseTodos(board) {
   return result;
 }
 
+// A read takes the transaction lock to regenerate the views, and a writer holds it for tens of milliseconds; waiting out a short hold
+// keeps the polled band from failing, while a lock held for seconds still surfaces as an error.
+function readUnderLock(execute, dir) {
+  for (let attempt = 0; ; attempt++) {
+    try { return execute(dir, "read"); }
+    catch (error) {
+      if (error.code !== "LOCKED" || attempt >= 20) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+
 export function readTaskFolder(dir) {
   if (fs.existsSync(path.join(dir, "task-state.json"))) {
     const execute = readTask(dir).runs ? executeTaskCommand : executeCoreCommand;
-    const result = execute(dir, "read");
+    const result = readUnderLock(execute, dir);
     const state = result.state;
     const view = state.runs ? forkTaskStateView(state) : taskStateView(state);
     const alerts = view.runAlerts ?? [];

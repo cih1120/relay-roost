@@ -696,7 +696,10 @@ async function poll($: EngineInterface) {
   let next: Focus = { active: false }
   try {
     next = JSON.parse((await run($, ['focus', ...(sessionId ? ['--session', sessionId] : [])])).stdout)
-  } catch {}
+  } catch {
+    // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
+    if (focus.taskBoard) return
+  }
   await apply($, next)
 }
 
