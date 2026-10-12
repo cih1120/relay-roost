@@ -99,7 +99,7 @@ Snapshot validation cannot prove ID stability across renames/reordering, that a 
 - 原子寫入在目的檔同目錄使用獨立 `.wtc-<pid>-<base64url 啟動身分>-<UUID>.tmp`，名稱長度不隨目的 basename 增加。停用孤兒暫存與 owner 殘檔清理：Node 無可攜的目錄描述符相對刪除 API，根目錄及子目錄均可能被換成 symlink；因此保留殘檔而不冒險刪除任務外文件。交易鎖回收與前版備份保留規則不變；本次寫入自己的暫存檔仍在 finally 清除。
 - 同一 commandId 且相同 command／actor／data 摘要才回傳原 result／revision，不重做操作；不同內容回 `COMMAND_ID_CONFLICT`。摘要不含 expectedRevision。之後其他指令已提交，也不覆寫回舊版；revision 衝突需重讀並以新 commandId 重新判斷。
 - 生成錯誤回傳 `viewErrors`，不撤回已提交事實；`read`／`validate` 與重播會重試生成。三份文件附 GENERATED、taskId、revision、generatedAt（取正本 updatedAt）、離線快照標頭；內容相同不重寫，遺失或損壞才補寫。
-- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生 `pending-hannah.md` 與 `decisions.md`。
+- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生待回答與決策兩份視圖，預設 `pending-hannah.md`（標題「待 Morgan 回答」）與 `decisions.md`（標題「決策」）；`pendingPath`、`pendingTitle`、`decisionsPath`、`decisionsTitle` 可在同一個 config 改，名稱不得與正本、README、policy、看板或彼此相同。每份生成檔第一行是 `<!-- GENERATED /` 標記；既有檔案沒有此標記時不覆寫，改回報 view error（檔案不存在才建立）。決策視圖只列未被取代者，被取代的以「另有 N 項已被取代」一行帶過，正本保留。
 - `runs/<runId>/result.json` 保存完整原始 submission、run／report、submittedAt 與指令摘要。結果落盤後、state 提交前中斷，`read`／`validate` 在同一鎖內驗來源並補收；沿用原 report ID／requestedAt，舊 attempt／spec 只進 history。壞結果回 `collectionErrors`，不隱藏，也不冒充收件成功。
 
 ### CLI
@@ -127,6 +127,8 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
+
+Run 狀態：`running`、`unknown`、`interrupted` 仍可交付或中止（非終態，`activeRun`）；`completed`、`aborted` 是終態。上列新指令都需要完整 fork 狀態；reduced 狀態回 `UPGRADE_REQUIRED` 並要求先 `task-upgrade`。
 
 ### 完成規則
 

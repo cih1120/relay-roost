@@ -27,6 +27,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 
 - 本地試用沿用 README 的 `--plugin-dir` 方式；任務模式預設關閉，以 `task-new`／`task-bind` 明確啟用。Herdr 選取只登記本 pane。
 - Fork 專用 `task-upgrade [--dir <資料夾>] [--check]` 把 `task-new` 建的 reduced 任務一次升為完整 fork 形狀（見 `references/task-state-format.md`）；fork 的標題上限為 30 格。
+- Fork 的 task 指令支援 flags：`run start／submit／abort`、`rename`、`question ask`、`decision record`、`authorization record／use／revoke`、`line add`、`item update --line`（需先 `task-upgrade`）；生成視圖不覆寫沒有 GENERATED 標記的既有檔案，檔名與標題可在 `.console/config.json` 設定（見 `references/task-state-format.md`）。
 - 設定目錄為 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}`。Fork 使用 `fork-task-mode.json`，任務位置依序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`；不讀取 PR #6 的任務選取或預設任務目錄。
 - 首次缺少 fork 設定時，只有含 boolean `enabled` 的舊 `task-mode.json` 會原文複製一次；PR #6 的 `{task,tasksDir}` 格式略過。共用檔不修改、不刪除；遷移保留舊 fork 指定的 task／tasksDir，既有任務不搬移。明確設定目錄時，請選 fork 任務，不選 PR #6 的 v2 資料。
 - `task-mode disable` 關閉全域 fork 任務模式；在 Herdr 也解除本 pane 綁定，不刪任務。停用／移除 plugin 不會刪除設定、任務、commander registry、報告或已啟動的 watcher。

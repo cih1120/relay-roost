@@ -29,6 +29,17 @@ board is a generated offline snapshot with taskId, revision and generation time.
 Use README for human context; do not edit board or duplicate progress in README.
 Acceptance does not grant commit, deployment or cleanup permission.
 
+## Fork-only: record runs and owner-facing facts (after `task-upgrade`)
+
+Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state-format.md](../worktree-console/references/task-state-format.md).
+
+- `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
+- `task rename --title <≤30 cells>`; `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
+- `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
+- `task decision record --text <≤28> --source <ref> [--supersedes <id>]`; the decisions view shows only decisions in force.
+- `task authorization record --text <…> --source <ref> [--expires <ISO>]`; `task authorization use|revoke --id <a>`.
+- Generated views never overwrite a file without the `<!-- GENERATED /` first line; rename them with `pendingPath`, `pendingTitle`, `decisionsPath` in `.console/config.json`.
+
 ## Fork-only text policy
 
 When writing a task with work lines, runner/commander ownership or Herdr session
