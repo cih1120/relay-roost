@@ -831,42 +831,8 @@ const taskBoard = () => ({
   ].map(([key, symbol, label]) => ({ key, symbol, label, cards: [{ key: `line:${key}`, name: `${label}工作線`, line: key, detail: '下一步確認需求', star: 1, at: 5940000 }] })),
 })
 
-test('帶上首要待回答換形時，其他等待與所有工作列保持固定', async ($, on) => {
-  const w = world(focusOf('首要', [], { sessions: [card('首要')], taskBoard: taskBoard() }))
-  const clock = await start($, on, w)
-  const head = await $.ui.mount({ ...band(80), surface: 'terminal' })
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  expect(await statusOf(head)).toBe('◊')
-  expect((await ui.find({ key: 'task-row:waiting:0' }))?.text).toContain('◊ ')
-  await clock.advance(150)
-  expect((await ui.find({ key: 'task-row:busy:0' }))?.text).toContain('✳ ')
-  expect((await ui.find({ key: 'task-row:waiting:0' }))?.text).toContain('◊ ')
-  await clock.advance(750)
-  expect(await statusOf(head)).toBe('⋄')
-  await ui.unmount()
-  await head.unmount()
-})
 
 
-test('帶隱藏後任務分頁仍以目前 B 為首要，不改選第一列 A', async ($, on) => {
-  const model = taskBoard()
-  model.sections = [{ key: 'waiting', symbol: '◆', label: '等你', cards: [
-    { key: keyOf('A'), name: 'A', line: 'A', detail: '', star: 0, at: null },
-    { key: keyOf('B'), name: 'B', line: 'B', detail: '', star: 0, at: null },
-  ] }]
-  const w = world(focusOf('B', ['A'], { sessions: [card('A'), card('B')], taskBoard: model }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const head = await $.ui.mount({ ...band(80), props: { ...band(80).props, hasSurvey: true }, surface: 'terminal' })
-  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  expect((await ui.find({ key: 'task-row:waiting:0' }))?.text).toContain('◊ ')
-  expect((await ui.find({ key: 'task-row:waiting:1' }))?.text).toContain('◊ ')
-  await clock.advance(900)
-  expect((await ui.find({ key: 'task-row:waiting:1' }))?.text).toContain('⋄ ')
-  await ui.unmount()
-  await head.unmount()
-})
 
 const commander = (extra: object = {}) => ({
   pin: false, pingUntil: '15:01', pingBlocked: null, handoffBlocked: null, handoff: null, lastAction: null, ...extra,
@@ -880,9 +846,12 @@ test('總指揮操作只執行本視窗指令，兩行說明只在打開的圖�
   expect((await ui.find({ key: 'commander:pin' }))?.props.label).toBe('Pin 保溫：關')
   expect((await ui.find({ key: 'commander:ping' }))?.props.label).toBe('Ping')
   expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('留下 handoff')
-  expect((await ui.find({ key: 'legend-body' }))?.text).toContain('Pin 保溫：持續保溫，不保證擋住自動交棒')
-  expect((await ui.find({ key: 'legend-body' }))?.text).toContain('Ping：只送一次，快取到期時間往後延')
-  expect((await ui.find({ key: 'legend-body' }))?.text).not.toContain('本視窗的操作只影響本任務')
+  // The two lines live in the legend page, which `l` opens over the panel.
+  expect((await texts(ui)).join('\n')).not.toContain('Pin 保溫＝')
+  await hotkey(ui, 'l')
+  expect((await texts(ui)).join('\n')).toContain('Pin 保溫＝持續保溫，不保證擋住自動交棒')
+  expect((await texts(ui)).join('\n')).toContain('Ping＝只送一次，快取到期時間往後延')
+  await hotkey(ui, 'l')
   await ui.press({ key: 'commander:pin' })
   expect(w.calls.some(args => args[0] === 'commander-pin' && args[1] === 'on')).toBe(true)
   expect((await ui.find({ key: 'commander:pin' }))?.props.label).toBe('Pin 保溫：開')
@@ -913,9 +882,9 @@ test('總指揮實心按鈕在 36、46、80 格同寬占位，窄版移除半格
     const ping = await ui.find({ key: 'commander-box:ping' })
     const handoff = await ui.find({ key: 'commander-box:handoff' })
     expect(ping?.props.width).toBe(cols < 46 ? 6 : 8)
-    expect(handoff?.props.width).toBe(cols < 46 ? 14 : 16)
+    expect(handoff?.props.width).toBe(cols < 46 ? 13 : 15)
     expect(ping?.text).toBe(cols < 46 ? ' Ping ' : '  Ping  ')
-    expect(handoff?.text).toBe(cols < 46 ? ' 留下 handoff ' : '  留下 handoff  ')
+    expect(handoff?.text).toBe(cols < 46 ? '留下 handoff ' : ' 留下 handoff  ')
     expect(ping?.props.backgroundColor).toBeUndefined()
     expect(handoff?.props.backgroundColor).toBeUndefined()
     for (const node of await ui.findAll({ type: 'Text' })) expect(cardWidth(node.text)).toBeLessThanOrEqual(cols)
@@ -985,7 +954,10 @@ test('綁定任務只有工作線與待辦兩分頁：選中分頁以牆與 ⋄ 
     for (const label of ['工作線', '待辦 3']) expect(cardWidth(switched.slice(0, switched.indexOf(label)))).toBe(cardWidth(lines.slice(0, lines.indexOf(label))))
     expect(cardWidth(switched.slice(0, switched.lastIndexOf('│')))).toBe(cardWidth((await rule()).slice(0, (await rule()).indexOf('└'))))
     for (const text of [lines, switched, await rule()]) expect(cardWidth(text)).toBeLessThanOrEqual(cols)
-    expect((await ui.find({ key: 'tab:todo' }))!.props.dimColor).toBe(false)
+    // The selected tab's label is bold fg text beside an empty button; the other is a quiet button.
+    const labelText = (await ui.findAll({ type: 'Text' })).find(node => node.text === '待辦 3')!
+    expect(labelText.props.bold).toBe(true)
+    expect(labelText.props.color).toBe(BOARD_THEME.text1)
     expect((await ui.find({ key: 'tab:task' }))!.props.dimColor).toBe(true)
     await hotkey(ui, 't')
     await ui.unmount()
@@ -1059,35 +1031,6 @@ test('密集清單一列且選取不改列表高度，偏好存在 plugin 而非
   await ui.unmount()
 })
 
-test('任務列保留授權、線完成與過期，完成收合可展開並保留星數', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], notice: '', problems: [], orphanReports: [], freshness: { stale: true, observedAgoMs: 17 * 60000, boardAgoMs: null }, sections: [
-    { key: 'permission', symbol: '!', label: '等待授權', cards: [{ key: 'line:permission', name: '執行命令', line: 'permission', detail: '等待授權：刪除建置檔', star: 1, at: 5940000, lineState: 'done', reportPath: 'lines/permission/report.md' }] },
-    { key: 'done', symbol: '✓', label: '完成／已交接', stars: 1, cards: [{ key: 'line:done', name: '完成項目', line: 'done', detail: '', star: 1, at: null }] },
-  ] }
-  const w = world(focusOf('perm', [], { taskBoard: model }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46, 36]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    expect((await ui.find({ key: 'task-header' }))?.text).toContain('~ 資料 17 分前')
-    // Inside the 等待授權 section the header says it; the row keeps glyph, marks and time.
-    expect((await ui.find({ key: 'task-row:permission:0' }))?.text).toMatch(/⊛ 執行命令.*✶1.*✓.*1m/)
-    expect((await ui.find({ key: 'task-row:permission:0' }))?.text).not.toContain('等待授權')
-    expect((await detailLines(ui, 'line:permission')).join('\n')).toContain('lines/permission/report.md')
-    expect((await ui.find({ key: 'task-label:done' }))?.text).toContain('✶1')
-    expect(await ui.find({ key: 'task-card:done:0' })).toBeUndefined()
-    await ui.press({ key: 'done-toggle' })
-    expect((await ui.find({ key: 'task-card:done:0' }))?.text).toContain('完成項目')
-    await ui.press({ key: 'done-toggle' })
-    await ui.press({ key: 'density' })
-    expect((await ui.find({ key: 'task-card:permission:0' }))?.children).toHaveLength(1)
-    expect((await ui.find({ key: 'task-row:permission:0' }))?.text).not.toContain('等待授權')
-    if (cols >= 80) expect((await ui.find({ key: 'task-row:permission:0' }))?.text).toContain('刪除建置檔')
-    expect(cardWidth((await ui.find({ key: 'task-row:permission:0' }))!.text)).toBeLessThanOrEqual(cols)
-    await ui.press({ key: 'density' })
-    await ui.unmount()
-  }
-})
 
 test('圖例預設收合，按 l 才展開、只列目前狀態族且靜態，收合與密度可從 plugin 保存載入', async ($, on) => {
   const w = world(focusOf('忙', [], { sessions: [card('忙', { status: '執行中' })] }))
@@ -1133,98 +1076,8 @@ test('所有動畫影格一格，事件一次後停格，授權錯誤未連不�
   expect(statusIcon('閒置', 1).glyph).toBe('-')
 })
 
-test('首要待回答與 handoff 可同時動，其他等待和所有工作靜止', async ($, on) => {
-  const items = [card('首要'), card('其他'), { ...card('舊工作', { status: '執行中' }), activityAt: 100 }, { ...card('新工作', { status: '執行中' }), activityAt: 200 }]
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'waiting', symbol: '◆', label: '等你', cards: items.slice(0, 2).map(item => ({ key: item.key, name: item.tag, line: item.tag, detail: '', star: 0, at: null })) },
-    { key: 'busy', symbol: '✳', label: '工作中', cards: items.slice(2).map(item => ({ key: item.key, name: item.tag, line: item.tag, detail: '', star: 0, at: null, activityAt: 'activityAt' in item ? item.activityAt : 0 })) },
-  ] }
-  const w = world(focusOf('首要', ['其他', '舊工作', '新工作'], { sessions: items, taskBoard: model, commander: commander({ lastAction: { kind: 'handoff', at: 100, ok: true }, handoff: { state: 'writing', path: '/task/handoff-v1.md', sentAt: 100 } }) }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const head = await $.ui.mount({ ...band(80), surface: 'terminal' })
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  const polls = w.calls.length
-  expect((await ui.find({ key: 'task-row:waiting:0' }))?.text).toContain('◊ ')
-  expect((await ui.find({ key: 'task-row:busy:0' }))?.text).toContain('✳ ')
-  expect((await ui.find({ key: 'task-row:busy:1' }))?.text).toContain('✳ ')
-  expect((await ui.find({ key: 'commander-status' }))?.text).toContain('⠋ handoff 撰寫中')
-  await clock.advance(150)
-  expect((await ui.find({ key: 'task-row:busy:1' }))?.text).toContain('✳ ')
-  expect((await ui.find({ key: 'task-row:busy:0' }))?.text).toContain('✳ ')
-  expect((await ui.find({ key: 'commander-status' }))?.text).toContain('⠙')
-  await clock.advance(750)
-  expect(await statusOf(head)).toBe('⋄')
-  expect((await ui.find({ key: 'task-row:waiting:1' }))?.text).toContain('◊ ')
-  expect(w.calls.length).toBe(polls)
-  await ui.unmount()
-  await head.unmount()
-})
 
-test('完成事件只在明確報告轉完成播一次，poll 與切頁不重播', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'idle', symbol: '○', label: '閒置', cards: [{ key: 'line:idle', name: '已回覆', line: 'idle', detail: '', star: 0, at: null, lineState: 'busy', reportAt: 100 }] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm', { status: '等待授權' })], taskBoard: model }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  expect((await ui.find({ key: 'task-row:idle:0' }))?.text).not.toMatch(/[◜◝◞◟]/)
-  model.sections[0]!.cards[0]!.lineState = 'done'
-  model.sections[0]!.cards[0]!.reportAt = 200
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'task-row:idle:0' }))?.text).toContain('◜')
-  await clock.advance(150)
-  expect((await ui.find({ key: 'task-row:idle:0' }))?.text).toContain('◝')
-  await clock.advance(450)
-  expect((await ui.find({ key: 'task-row:idle:0' }))?.text).not.toMatch(/[◜◝◞◟]/)
-  await ui.press({ key: 'tab:todo' })
-  await ui.press({ key: 'tab:task' })
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'task-row:idle:0' }))?.text).not.toMatch(/[◜◝◞◟]/)
-  await ui.unmount()
-})
 
-test('80／46／36 欄一般與密集任務列保留星數時間與卡點，列表不超寬', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], notice: '', problems: [], unacked: 2, orphanReports: [], sections: [
-    { key: 'waiting', symbol: '◆', label: '等你', cards: [{ key: 'line:wait', name: '配色試用', line: 'wtc-m1', detail: '是否保留目前配色，還是降低背景對比？', star: 1, at: 5280000 }] },
-    { key: 'busy', symbol: '✳', label: '工作中', cards: [{ key: 'line:busy', name: '提示列改版中文與 English'.repeat(3), line: 'band-redesign', detail: '調整窄版操作列，保留查看／延後／面板', star: 1, at: 5820000 }] },
-    { key: 'permission', symbol: '!', label: '等待授權', cards: [{ key: 'line:permission', name: '範圍檢查', line: 'scope-check', detail: '等待授權：執行命令', star: 0, at: 5520000 }] },
-    { key: 'done', symbol: '✓', label: '完成／已交接', cards: [{ key: 'line:done', name: '完成項', line: 'done', detail: '', star: 1, at: null }] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm', { status: '等待授權' })], taskBoard: model }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46, 36]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    for (const density of [false, true]) {
-      if (density) await ui.press({ key: 'density' })
-      for (const section of model.sections) {
-        if (section.key === 'done') continue
-        const row = (await ui.find({ key: `task-row:${section.key}:0` }))!.text
-        expect(cardWidth(row)).toBeLessThanOrEqual(cols)
-        if (section.key !== 'permission') expect(row).toContain('✶1')
-        expect(row).toMatch(section.key === 'waiting' ? /12m/ : section.key === 'busy' ? /3m/ : /範圍檢查.*8m/)
-        if (section.key === 'permission') expect(row).not.toContain('等待授權')
-        const detail = await ui.find({ key: `task-detail:${section.key}:0` })
-        if (density) expect(detail).toBeUndefined()
-        else if (detail) {
-          expect(cardWidth(detail.text)).toBeLessThanOrEqual(cols)
-        }
-      }
-      // Dense keeps the shared detail box under the list; normal lists the selected card's details as rows under it.
-      const lines = density ? [(await ui.find({ key: 'detail-body' }))!.text] : await detailLines(ui, 'line:wait')
-      expect(lines.join('')).toContain(model.sections[0]!.cards[0]!.detail)
-      if (!density) for (const value of lines) expect(cardWidth(`  ${value}`)).toBeLessThanOrEqual(cols)
-      if (density) for (const node of (await ui.find({ key: 'detail-body' }))!.children) {
-        if (typeof node !== 'object' || node === null || !('children' in node) || !Array.isArray(node.children)) continue
-        for (const value of node.children) if (typeof value === 'string') expect(cardWidth(`  ${value}`)).toBeLessThanOrEqual(cols)
-      }
-      if (density) await ui.press({ key: 'density' })
-    }
-    await ui.unmount()
-  }
-})
 
 test('新到首次載入不播、可見新項播一次，失去名額與切頁不補播', async ($, on) => {
   const initial = { ...card('舊項', { status: '回覆完畢' }), at: 100 }
@@ -1279,33 +1132,6 @@ test('密集共用詳情固定高度，長問題與 options 能翻頁讀完整�
   await ui.unmount()
 })
 
-test('切換實體任務首次載入不冒充新到；同 session 換 stop 身分也不冒充新到', async ($, on) => {
-  const item = { ...card('工作', { status: '回覆完畢' }), sessionId: 'stable-session', at: 100 }
-  const model = { ...taskBoard(), key: '/task-a', pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'idle', symbol: '○', label: '閒置', cards: [{ key: item.key, sessionId: item.sessionId, name: item.tag, detail: '', star: 0, at: 100 }] },
-  ] }
-  const w = world(focusOf('工作', [], { sessions: [item], taskBoard: model }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  w.focus.taskBoard = { ...model, key: '/task-b' }
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'task-row:idle:0' }))!.text).not.toMatch(/[+∘]/)
-  w.focus.taskBoard!.sections[0]!.cards[0] = { ...w.focus.taskBoard!.sections[0]!.cards[0]!, key: '工作@2', at: 200 }
-  w.focus.sessions = [{ ...item, key: '工作@2', at: 200 }]
-  w.focus.current = '工作@2'
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'task-row:idle:0' }))!.text).not.toMatch(/[+∘·]/)
-  w.focus.taskBoard = undefined
-  w.focus.sessions = [{ ...item, key: '工作@2', at: 200 }]
-  w.focus.current = '工作@2'
-  await clock.advance(5000)
-  await ui.press({ key: 'tab:all' })
-  w.focus.sessions = [{ ...item, key: '工作@3', at: 300 }]
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'header:工作@3' }))!.text).not.toMatch(/[+∘]/)
-  await ui.unmount()
-})
 
 // The SDK exposes ring moves and Button presses, not the terminal key dispatcher.
 const personFocus = ($: Engine, element: string) => $.ui.focus({ component: 'Pane', requestId: PANE, plugin: PLUGIN, element, origin: { kind: 'person' } })
@@ -1451,69 +1277,7 @@ test('超過十筆可方向鍵抵達第十一筆並揭露，捲出數字仍註�
   await ui.unmount()
 })
 
-test('任務 viewport 扣除詳情操作列，窗外授權不畫、不佔動畫，捲入才呼吸', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'idle', symbol: '○', label: '閒置', cards: Array.from({ length: 5 }, (_, i) => ({ key: `line:idle${i}`, name: `靜態${i}`, line: `idle${i}`, detail: '', star: 0, at: null })) },
-    { key: 'permission', symbol: '◆', label: '等待授權', cards: [{ key: 'line:permission', name: '被裁授權', line: 'permission', detail: '', star: 0, at: null }] },
-  ] }
-  const w = world(focusOf('不存在', [], { taskBoard: model, sessions: [], waiting: { tag: '總指揮', seconds: 60 }, panelPreferences: { dense: true, legendOpen: false, used: true } }))
-  let invalidations = 0
-  on('ui.invalidate', async (_$, e, next) => { invalidations += 1; return next(e) })
-  const clock = await start($, on, w)
-  await openPane($)
-  // A docked tree is exactly the body, so the wheel reaches the panel's own window, never the host's.
-  const wheelToEnd = () => $.ui.scroll({ component: 'Pane', requestId: PANE, plugin: PLUGIN, by: 1, pointer: true, bodyRows: 14, origin: { kind: 'person' } } as any)
-  const view = pane(46, 14)
-  const ui = await $.ui.mount({ ...view, surface: 'terminal' })
-  expect((await ui.find({ key: 'task-content' }))!.props.height).toBe(10)
-  expect((await ui.find({ key: 'detail:line:idle0' }))!.props.height).toBe(4)
-  expect((await ui.find({ key: 'panel-controls' }))!.props.height).toBe(1)
-  expect(await ui.find({ key: 'task-row:permission:0' })).toBeUndefined()
-  const stopped = invalidations
-  await clock.advance(900)
-  expect(invalidations).toBe(stopped)
-  for (let i = 0; i < 10; i++) await wheelToEnd()
-  await clock.advance(1200)
-  expect((await ui.find({ key: 'task-row:permission:0' }))!.text).toContain('⊛ ')
-  expect((await ui.find({ key: 'panel-controls' }))!.props.height).toBe(1)
-  await hotkey(ui, 'd')
-  await ui.unmount()
-  view.props.scroll.bodyRows = 12
-  const normal = await $.ui.mount({ ...view, surface: 'terminal' })
-  expect((await normal.find({ key: 'task-content' }))!.props.height).toBe(12)
-  const normalStopped = invalidations
-  await clock.advance(900)
-  expect(invalidations).toBe(normalStopped)
-  for (let i = 0; i < 10; i++) await wheelToEnd()
-  await clock.advance(1200)
-  expect((await normal.find({ key: 'task-row:permission:0' }))!.text).toContain('⊛ ')
-  await normal.unmount()
-})
 
-test('同次 poll 線完成且 worker 離線仍播完成，不播新到', async ($, on) => {
-  const item = { ...card('工作', { status: '執行中', pending: false }), sessionId: 'worker-id', at: 100 }
-  const model = { ...taskBoard(), key: '/physical/task', pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'busy', symbol: '✳', label: '工作中', cards: [{ key: item.key, sessionId: item.sessionId, name: '施工', line: 'code', detail: '', star: 0, at: 100, lineState: 'busy', reportAt: 100 }] },
-    { key: 'done', symbol: '✓', label: '完成／已交接', cards: [] },
-  ] }
-  const w = world(focusOf('工作', [], { sessions: [item], taskBoard: model, panelPreferences: legendOn }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  await ui.press({ key: 'done-toggle' })
-  w.focus.sessions = []
-  w.focus.current = null
-  w.focus.taskBoard = { ...model, sections: [{ key: 'done', symbol: '✓', label: '完成／已交接', cards: [{ ...model.sections[0]!.cards[0], key: 'line:code', sessionId: null, lineState: 'done', reportAt: 200 }] }] }
-  await clock.advance(5000)
-  expect((await ui.find({ key: 'task-row:done:0' }))!.text).toContain('◜')
-  expect((await ui.find({ key: 'legend-body' }))!.text).toContain('剛完成')
-  expect((await ui.find({ key: 'legend-body' }))!.text).not.toContain('新到')
-  await clock.advance(600)
-  expect((await ui.find({ key: 'task-row:done:0' }))!.text).not.toMatch(/[◜◝◞◟+∘]/)
-  await clock.advance(4400)
-  expect((await ui.find({ key: 'task-row:done:0' }))!.text).not.toMatch(/[◜◝◞◟+∘]/)
-  await ui.unmount()
-})
 
 test('一般無問題列與詳情保留最後動態，36／46／80 欄所有狀態影格不超寬', async ($, on) => {
   const statuses = ['執行中', '等待回應', '等待授權', '回覆完畢', '閒置', 'session 異常，需手動排程']
@@ -1585,45 +1349,6 @@ test('一般 session 工作列捲動與切頁仍靜止，窄版封存授權仍�
   await hiddenBand.unmount()
 })
 
-test('任務看板有無切換與預設頁，前三題截斷及 notice problems 摘要呈現，切頁停鐘恢復', async ($, on) => {
-  const model = { ...taskBoard(), pending: ['第一個長問題'.repeat(12), '第二題', '第三題', '第四題不應出現'], notice: 'receipt 歸屬不明', problems: ['看板表格欄數不符'], sections: [{ key: 'busy', symbol: '✳', label: '工作中', cards: [{ key: 'line:busy', name: '忙碌工作', line: 'busy', detail: '', star: 0, at: null }] }] }
-  const w = world(focusOf('工作', [], { sessions: [card('工作', { status: '執行中' })], taskBoard: model }))
-  let invalidations = 0
-  on('ui.invalidate', async (_$, e, next) => { invalidations += 1; return next(e) })
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(36), surface: 'terminal' })
-  expect((await ui.find({ key: 'tab:task' }))!.props.dimColor).toBe(false)
-  expect((await ui.find({ key: 'task-header' }))!.text).toContain(model.name)
-  expect((await ui.find({ key: 'task-workers' }))!.text).toContain('worker')
-  expect((await ui.find({ key: 'task-pending' }))!.text).toContain('4')
-  expect(cardWidth((await ui.find({ key: 'task-question:0' }))!.text)).toBeLessThanOrEqual(36)
-  expect((await ui.find({ key: 'task-question:0' }))!.text).toContain('1 第一個長問題')
-  expect((await ui.find({ key: 'task-question:1' }))!.text).toBe('2 第二題')
-  expect((await ui.find({ key: 'task-question:2' }))!.text).toBe('3 第三題')
-  expect((await texts(ui)).join('\n')).not.toContain('第四題不應出現')
-  expect((await ui.find({ key: 'task-notice' }))!.text).toContain('receipt 歸屬不明')
-  expect((await ui.find({ key: 'task-problem:0' }))!.text).toContain('看板表格欄數不符')
-  await clock.advance(150)
-  expect((await ui.find({ key: 'task-row:busy:0' }))!.text).toContain('✳ ')
-  await hotkey(ui, 'g')
-  const stopped = invalidations
-  await clock.advance(900)
-  expect(invalidations).toBe(stopped)
-  await hotkey(ui, 't')
-  await clock.advance(150)
-  expect((await ui.find({ key: 'task-row:busy:0' }))!.text).toContain('✳ ')
-  w.focus.taskBoard = undefined
-  await clock.advance(3950)
-  expect(await ui.find({ key: 'tab:task' })).toBeUndefined()
-  expect((await ui.find({ key: 'tab:pending' }))!.props.dimColor).toBe(false)
-  await ui.unmount()
-  await openPane($)
-  const plain = await $.ui.mount({ ...pane(46), surface: 'terminal' })
-  expect(await plain.find({ key: 'tab:task' })).toBeUndefined()
-  expect((await plain.find({ key: 'tab:pending' }))!.props.dimColor).toBe(false)
-  await plain.unmount()
-})
 
 test('總指揮狀態依送出中、失敗、成功、忙碌、過期、期限排序', async ($, on) => {
   const cases = [
@@ -1812,48 +1537,6 @@ test('首要授權圖標呼吸而詞不變，帶與卡同拍且每週期只重�
   await head.unmount()
 })
 
-test('首要題在畫面外仍讓所有可見授權共拍呼吸，窄版密集與停用動態一致', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'permission', symbol: '◆', label: '等待授權', cards: ['甲', '乙'].map(name => ({ key: `line:${name}`, name, line: name, detail: '等待授權：執行命令', star: 0, at: null })) },
-    { key: 'idle', symbol: '-', label: '閒置', cards: Array.from({ length: 20 }, (_, i) => ({ key: `line:idle${i}`, name: `靜態${i}`, line: null, detail: '', star: 0, at: null })) },
-    { key: 'waiting', symbol: '◆', label: '等你', cards: [{ key: 'line:waiting', name: '畫面外首要題', line: null, detail: '', star: 0, at: null }] },
-  ] }
-  const w = world(focusOf('不存在', [], { current: 'line:waiting', sessions: [], taskBoard: model, waiting: { tag: '總指揮', seconds: 60 }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  const clock = await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46, 36]) {
-    const ui = await $.ui.mount({ ...pane(cols, 30), surface: 'terminal' })
-    for (const density of [false, true]) {
-      if (density) await hotkey(ui, 'd')
-      for (let tick = 0; tick < 12; tick++) {
-        const glyphs = []
-        for (let i = 0; i < 2; i++) {
-          const row = (await ui.find({ key: `task-row:permission:${i}` }))!
-          expect(cardWidth(row.text)).toBeLessThanOrEqual(cols)
-          expect(row.text).not.toContain('等待授權')
-          // The reason stays off an unselected row.
-          if (!density) expect(await ui.find({ key: `task-detail:permission:${i}` })).toBeUndefined()
-          glyphs.push(row.children.filter(node => node.type === 'Text')[1]!.props.color)
-        }
-        expect(glyphs).toEqual([tick < 8 ? BOARD_THEME.blocked : BOARD_THEME.text3, tick < 8 ? BOARD_THEME.blocked : BOARD_THEME.text3])
-        await clock.advance(150)
-      }
-    }
-    await hotkey(ui, 'd')
-    await ui.unmount()
-  }
-  w.focus.motion = false
-  await clock.advance(5000)
-  const stopped = await $.ui.mount({ ...pane(36, 30), surface: 'terminal' })
-  for (let tick = 0; tick < 12; tick++) {
-    for (let i = 0; i < 2; i++) {
-      const row = (await stopped.find({ key: `task-row:permission:${i}` }))!
-      expect(row.children.filter(node => node.type === 'Text')[1]!.props.color).toBe(BOARD_THEME.blocked)
-    }
-    await clock.advance(150)
-  }
-  await stopped.unmount()
-})
 
 test('兩則新到只閃第一則，授權新到結束後從亮拍開始呼吸', async ($, on) => {
   const initial = { ...card('舊工作', { status: '執行中' }), at: 100 }
@@ -1937,34 +1620,6 @@ test('總指揮無 p h 快捷鍵，ring Enter 和點擊可操作且停用不入�
   await ui.unmount()
 })
 
-test('permission 工作線是首要時只有圖標變暗，換到待回答從實心開始', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'permission', symbol: '◆', label: '等待授權', cards: [{ key: 'line:permission', name: '授權', line: 'permission', detail: '等待授權：執行部署', star: 0, at: null }] },
-    { key: 'waiting', symbol: '◆', label: '等你', cards: [{ key: 'line:waiting', name: '回答', line: 'waiting', detail: '', star: 0, at: null }] },
-  ] }
-  const w = world(focusOf('不存在', [], { current: 'line:permission', sessions: [], waiting: { tag: '總指揮', seconds: 60 }, taskBoard: model }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await clock.advance(1200)
-  expect((await ui.find({ key: 'task-row:permission:0' }))!.children.filter(node => node.type === 'Text')[1]!.props.color).toBe(BOARD_THEME.text3)
-  // Inside the 等待授權 section the row drops the label; the selected card's reason shows once, in the expanded rows,
-  // without the 「等待授權：」 prefix and still in the warning colour.
-  expect((await ui.find({ key: 'task-row:permission:0' }))!.text).not.toContain('等待授權')
-  expect(await ui.find({ key: 'task-detail:permission:0' })).toBeUndefined()
-  expect(await detailLines(ui, 'line:permission')).toEqual(['執行部署'])
-  expect((await ui.find({ key: 'detail:line:permission:0' }))!.children.at(-1)!.props.color).toBe(BOARD_THEME.blocked)
-  expect((await ui.find({ key: 'task-row:waiting:0' }))!.text).toContain('◊ ')
-  w.focus.current = 'line:waiting'
-  await clock.advance(3800)
-  expect((await ui.find({ key: 'task-row:waiting:0' }))!.text).toContain('◊ ')
-  await clock.advance(900)
-  expect((await ui.find({ key: 'task-row:waiting:0' }))!.text).toContain('⋄ ')
-  expect((await ui.find({ key: 'task-row:permission:0' }))!.children.filter(node => node.type === 'Text')[1]!.props.color).toBe(BOARD_THEME.blocked)
-  await clock.advance(300)
-  expect((await ui.find({ key: 'task-row:permission:0' }))!.children.filter(node => node.type === 'Text')[1]!.props.color).toBe(BOARD_THEME.text3)
-  await ui.unmount()
-})
 
 test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失敗只通知一次', async ($, on) => {
   const action = (kind: string, ok: boolean | null, reason: string | null = null) => ({ kind, at: 6000000, ok, reason })
@@ -1995,7 +1650,7 @@ test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失�
     expect(cardWidth((await ui.find({ key: 'commander-status' }))!.text)).toBeLessThanOrEqual(28)
     expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(38)
     expect((await ui.find({ key: 'commander-box:ping' }))!.props.width).toBe(8)
-    expect((await ui.find({ key: 'commander-box:handoff' }))!.props.width).toBe(16)
+    expect((await ui.find({ key: 'commander-box:handoff' }))!.props.width).toBe(15)
     await ui.press({ key: 'legend' })
     await ui.press({ key: 'legend' })
   }
@@ -2011,171 +1666,9 @@ async function openTaskPane($: Engine, columns: number, rows: number) {
   return ui
 }
 
-type Frame = { revision: string | undefined; labels: string[]; rows: { key: string; text: string }[]; screen: string; toasts: number }
-const ITEM_ROW = /父項|子項/
-const sectionOf = (row: { key: string }) => row.key.split(':')[1]!
-const itemRows = (frame: Frame) => frame.rows.filter(row => ITEM_ROW.test(row.text))
-// The status glyph follows the selection mark and any tree rails.
-const glyphOf = (row: { text: string }) => [...row.text.slice(1).replace(/^[│├╰─ ]+/, '')][0]
-// An arrival flash swaps a row's resting glyph for · (or ◊ for ⋄) on alternate frames; no resting item glyph is either.
-const arrivalFlash = (frame: Frame) => itemRows(frame).some(row => ['·', '⋄'].includes(glyphOf(row)!))
-const spinner = (frame: Frame) => itemRows(frame).some(row => /[◜◝◞◟]/.test(row.text))
-// One flash alternates glyphs every two ticks, so frames within three ticks belong to the same episode.
-function episodes(frames: Frame[], seen: (frame: Frame) => boolean) {
-  let count = 0, gap = Infinity
-  for (const frame of frames) {
-    if (seen(frame)) { if (gap > 3) count++; gap = 0 } else gap++
-  }
-  return count
-}
 
-// Samples the task tab on every 150ms animation tick, so a notice that starts and ends between two 5s polls is still observed.
-// The 已完成 section is expanded as soon as it exists, so done rows are watched too.
-async function watch(ui: any, clock: any, w: World, ms: number) {
-  const frames: Frame[] = []
-  for (let t = 0; t < ms; t += 150) {
-    await clock.advance(150)
-    if (await ui.find({ key: 'done-toggle' }) && !(await ui.find({ key: 'task-card:done:0' }))) await ui.press({ key: 'done-toggle' })
-    const boxes = await ui.findAll({ type: 'Box' })
-    frames.push({
-      // The header no longer prints the revision; a frame shows whichever payload the last poll was answered with.
-      revision: w.served?.taskBoard?.revision === undefined ? undefined : `revision ${w.served.taskBoard.revision}`,
-      labels: boxes.filter((b: any) => b.key?.startsWith('task-label:')).map((b: any) => b.key),
-      rows: boxes.filter((b: any) => b.key?.startsWith('task-row:')).map((b: any) => ({ key: b.key, text: b.text })),
-      screen: (await texts(ui)).join('\n'),
-      toasts: w.toasts.length,
-    })
-  }
-  return frames
-}
 
-type Watched = { shown: Frame[]; landed: Frame[]; settled: Frame[] }
-const allDone = (frame: Frame) => itemRows(frame).length === 2 && itemRows(frame).every(row => sectionOf(row) === 'done')
-const noticeChecks: ((f: Watched) => void)[] = [
-  ({ shown, landed, settled }) => {
-    expect(shown.every(frame => frame.labels.includes('task-label:review'))).toBe(true)
-    for (const frame of [...landed, ...settled]) {
-      expect(frame.labels).not.toContain('task-label:review')
-      expect(allDone(frame)).toBe(true)
-      expect(frame.screen).not.toMatch(/執行中斷|執行狀態未確認/)
-    }
-    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
-  },
-  ({ shown, landed, settled }) => {
-    expect(shown.every(frame => frame.screen.includes('✶ 1 份回報未核對') && itemRows(frame).some(row => row.text.includes('✶1')))).toBe(true)
-    for (const frame of [...landed, ...settled]) {
-      expect(frame.screen).not.toContain('份回報未核對')
-      expect(itemRows(frame).some(row => row.text.includes('✶'))).toBe(false)
-      expect(frame.labels).toContain('task-label:review')
-      expect(frame.labels).not.toContain('task-label:done')
-    }
-    expect(episodes([...landed, ...settled], spinner)).toBe(0)
-  },
-  ({ shown, landed, settled }) => {
-    expect(shown.every(frame => frame.labels.includes('task-label:review'))).toBe(true)
-    for (const frame of [...landed, ...settled]) {
-      expect(frame.labels).not.toContain('task-label:review')
-      expect(allDone(frame)).toBe(true)
-      expect(itemRows(frame).some(row => /父項 .* 1\/1 項/.test(row.text))).toBe(true)
-    }
-    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
-  },
-  ({ shown, landed, settled }) => {
-    for (const frame of [...shown, ...landed, ...settled]) {
-      expect(allDone(frame)).toBe(true)
-      expect(frame.labels).not.toContain('task-label:review')
-      expect(itemRows(frame).some(row => row.text.includes('✶'))).toBe(false)
-    }
-    expect(episodes([...landed, ...settled], spinner)).toBe(0)
-  },
-  ({ shown, landed, settled }) => {
-    expect(shown.every(frame => frame.screen.includes('執行中斷') && frame.screen.includes('下一步：核對日誌並重開工作'))).toBe(true)
-    for (const frame of [...landed, ...settled]) {
-      expect(frame.screen).not.toMatch(/執行中斷|重開/)
-      expect(allDone(frame)).toBe(true)
-    }
-    expect(episodes(landed, spinner)).toBeLessThanOrEqual(1)
-  },
-  ({ landed, settled }) => {
-    for (const frame of [...landed, ...settled]) expect(itemRows(frame).find(row => row.text.includes('子項'))?.key).toMatch(/^task-row:idle:/)
-    expect(episodes(landed, arrivalFlash)).toBe(1)
-  },
-]
 
-for (const [index, name] of cases.entries()) test(`M3b Focus ${name}`, async ($, on) => {
-  const s = scenarios[index]
-  const w = world({ ...s.before, active: true })
-  const clock = await start($, on, w)
-  const ui = await openTaskPane($, 80, 200)
-  const shown = await watch(ui, clock, w, 1500)
-  w.focus = { ...s.after, active: true }
-  const transition = await watch(ui, clock, w, 15000)
-  w.focus = { ...s.again, active: true }
-  const settled = await watch(ui, clock, w, 15000)
-  const revision = `revision ${s.after.taskBoard.revision}`
-  const landedAt = transition.findIndex(frame => frame.revision === revision)
-  expect(landedAt).toBeGreaterThanOrEqual(0)
-  const landed = transition.slice(landedAt)
-  expect([...landed, ...settled].every(frame => frame.revision === revision)).toBe(true)
-  expect([...shown, ...transition, ...settled].every(frame => frame.toasts === 0)).toBe(true)
-  if (index !== 5) expect(episodes([...shown, ...transition, ...settled], arrivalFlash)).toBe(0)
-  expect(episodes([...shown, ...settled], arrivalFlash)).toBe(0)
-  expect(episodes(settled, spinner)).toBe(0)
-  noticeChecks[index]!({ shown, landed, settled })
-  await ui.press({ key: 'tab:todo' })
-  await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${s.events[0].id}` }))!.text).toContain('r0')
-  await ui.unmount()
-})
-
-test('M3b Focus 完成分區 ✶ 與 board 同為未核對報告數', async ($, on) => {
-  const w = world({ ...doneStars.payload, active: true })
-  await start($, on, w)
-  const ui = await openTaskPane($, 80, 200)
-  expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('✶2')
-  await ui.unmount()
-})
-
-test('M3b Focus 切換兩任務不保留前一任務項目通知與時間線', async ($, on) => {
-  const a = scenarios[5], b = scenarios[4]
-  const w = world({ ...a.after, active: true })
-  const clock = await start($, on, w)
-  const ui = await openTaskPane($, 80, 200)
-  await ui.press({ key: 'tab:todo' })
-  await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${a.events.at(-1).id}` }))!.text).toContain('item reopen')
-  w.focus = { ...b.after, active: true }
-  await clock.advance(5000)
-  // A new task starts with its timeline collapsed again, and none of the previous task's entries.
-  expect(await ui.find({ key: `task-event:${a.events.at(-1).id}` })).toBeUndefined()
-  expect((await ui.find({ key: 'task-timeline-row' }))!.text).toMatch(/▸$/)
-  await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: `task-event:${b.events.at(-1).id}` }))!.text).toContain('report accept')
-  await ui.press({ key: 'tab:task' })
-  expect(await ui.find({ key: `name:${a.after.taskBoard.taskId}:item:leaf` })).toBeUndefined()
-  expect((await ui.find({ key: 'task-label:done' }))!.text).toContain('已完成')
-  expect(await ui.find({ key: 'task-problem:0' })).toBeUndefined()
-  expect(w.toasts).toEqual([])
-  await ui.unmount()
-})
-
-test('M3b Focus unknown run 首屏保留身分與下一步，不被 doing 隱藏', async ($, on) => {
-  const s = unknown
-  const w = world({ ...s.payload, active: true, panelPreferences: legendOn })
-  await start($, on, w)
-  for (const columns of [36, 46, 80]) {
-    const ui = await openTaskPane($, columns, 14)
-    expect((await ui.find({ key: 'task-problem:0' }))!.text).toContain('unknown-run')
-    expect((await ui.find({ key: 'task-problem:1' }))!.text).toContain('下一步：核對原執行身分')
-    expect((await ui.find({ key: 'task-problem:0' }))!.children[0]!.props.color).toBe(BOARD_THEME.text3)
-    await ui.unmount()
-  }
-  const full = await $.ui.mount({ ...pane(80, 200), surface: 'terminal' })
-  const legend = (await full.find({ key: 'legend-body' }))!.text
-  expect(legend).toContain('? 執行狀態未確認')
-  expect(legend).not.toContain('! 執行異常')
-  await full.unmount()
-})
 
 const todoBoard = (extra: object = {}) => ({ ...taskBoard(), todos: todos(), timeline: Array.from({ length: 22 }, (_, i) => ({ id: `e${i}`, revision: i, occurredAt: `2026-10-08T05:${String(i).padStart(2, '0')}:00Z`, command: 'item add', result: { id: `i${i}` } })), ...extra })
 // The Text elements drawn inside one keyed row, each with its own shown text, so bold and colour can be read per run.
@@ -2205,138 +1698,10 @@ test('待辦分頁：摘要數字粗、詞淡，80 欄未核對數靠右且不�
   }
 })
 
-test('待辦分頁：群組以樹最急狀態著符號，子項在父項下、完成子項收起只留未核對，超過四項顯示還有 N 項', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard() }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    await hotkey(ui, 'g')
-    const row = async (key: string) => (await ui.find({ key }))?.text
-    expect(await row('todo-row:fork panel v2')).toMatch(/^▌◊ fork panel v2 ▾/)
-    expect(await row('todo-child:Ghostty 實機檢查')).toBe(' ╰─ ◊ Ghostty 實機檢查')
-    expect(await row('todo-child:密集卡')).toBeUndefined()
-    expect(await row('todo-child:store 交易')).toBe(' ├─ ✓ store 交易 ✶')
-    expect(await row('todo-child:整合檢查')).toBe(' ╰─ ◦ 整合檢查  前置 完成傳播')
-    expect(await row('todo-child:Herdr 收線')).toBeUndefined()
-    expect(await row('todo-more-row:M2 在途與交接')).toBe(' ╰─ 還有 2 項')
-    expect((await boldParts(ui, 'todo-more-row:M2 在途與交接')).find(node => node.props?.bold)!.text).toBe('2')
-    // The group row carries n/m at the right at every width; the unit 項 only from 60 cells.
-    const progress = 'todo-row:task-state M1'
-    expect(await row(progress)).toMatch(cols >= 60 ? /1\/3 項 +\d+m$/ : / 1\/3 +\d+m$/)
-    expect(await ui.find({ key: 'todo-progress:task-state M1' })).toBeUndefined()
-    expect((await boldParts(ui, progress)).find(node => node.props?.bold && node.text === '1/3')).toBeDefined()
-    if (cols >= 60) expect((await boldParts(ui, progress)).find(node => node.text.includes('項'))!.props?.bold).toBeFalsy()
-    for (const node of await ui.findAll({ type: 'Box' })) if (/^todo-/.test(node.key ?? '') && node.props.height === 1) expect(cardWidth(node.text)).toBeLessThanOrEqual(cols)
-    await ui.press({ key: 'todo:fork panel v2' })
-    expect(await row('todo-child:Ghostty 實機檢查')).toBeUndefined()
-    expect(await row('todo-row:fork panel v2')).toMatch(/^▌◊ fork panel v2 ▸/)
-    await ui.press({ key: 'todo:fork panel v2' })
-    if (cols === 46) {
-      await ui.press({ key: 'todo:more:M2 在途與交接' })
-      expect(await row('todo-child:Herdr 收線')).toBe(' ├─ ◦ Herdr 收線')
-      expect(await row('todo-more-row:M2 在途與交接')).toBeUndefined()
-    }
-    await ui.unmount()
-  }
-})
 
-test('待辦分頁：已完成 N 項與時間線 · N 數字粗，展開已完成列出完成群組，時間線預設收起、展開只列最近 20 筆', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard() }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  expect((await ui.find({ key: 'todo-completed' }))!.text).toBe(' 已完成 5 項 ▸')
-  expect((await boldParts(ui, 'todo-completed')).filter(node => node.props?.bold).map(node => node.text)).toEqual(['5'])
-  expect(await ui.find({ key: 'todo-row:M0 格式與驗證器' })).toBeUndefined()
-  await ui.press({ key: 'todo:completed' })
-  expect((await ui.find({ key: 'todo-row:M0 格式與驗證器' }))!.text).toMatch(/^ ✓ M0 格式與驗證器 ▾/)
-  expect((await ui.find({ key: 'todo-child:密集卡' }))!.text).toBe(' ├─ ✓ 密集卡')
-  // Raw ISO events stay folded until human wording exists.
-  expect((await ui.find({ key: 'task-timeline-row' }))!.text).toBe(' 時間線 · 22 ▸')
-  expect(await ui.find({ key: 'task-event:e21' })).toBeUndefined()
-  await ui.press({ key: 'task-timeline' })
-  expect((await ui.find({ key: 'task-timeline-row' }))!.text).toBe('▌時間線 · 22 ▾')
-  expect((await boldParts(ui, 'task-timeline-row')).filter(node => node.props?.bold).map(node => node.text)).toEqual(['22'])
-  expect(await ui.find({ key: 'task-event:e1' })).toBeUndefined()
-  expect(await ui.find({ key: 'task-event:e2' })).toBeDefined()
-  expect((await ui.find({ key: 'task-timeline-older' }))!.text).toBe('較早 2 筆未顯示')
-  await ui.press({ key: 'task-timeline' })
-  expect(await ui.find({ key: 'task-event:e21' })).toBeUndefined()
-  await ui.unmount()
-})
 
-test('待辦分頁：↑↓ 依畫面順序走群組、還有、已完成與時間線並停在兩端', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard() }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  const order = ['todo:fork panel v2', 'todo:task-state M1', 'todo:M2 在途與交接', 'todo:more:M2 在途與交接', 'todo:completed', 'task-timeline']
-  await personFocus($, order[0]!)
-  for (const key of order.slice(1)) {
-    await ringMove($, ui, w)
-    expect(w.focused.at(-1)).toBe(key)
-    expect((await ui.findAll({ type: 'Box' })).find(node => node.props.backgroundColor === BOARD_THEME.SEL && /^(todo-|task-timeline)/.test(node.key ?? ''))).toBeDefined()
-  }
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('task-timeline')
-  await ui.unmount()
-})
 
-test('工作線：待決框標題 ⋄ 待決 · N 數字粗，區段標題 ⋄ 字樣加 ╌ 線，項目列先接線再放自己的狀態符號', async ($, on) => {
-  const tree = (rails: string, status: string, name: string, extra: object = {}) => ({ key: `t:item:${name}`, name, line: null, detail: '', star: 0, at: null, rails, status, state: status === 'doing' ? 'busy' : status === 'waiting' ? 'waiting' : 'idle', ...extra })
-  const model = { ...taskBoard(), pending: ['選擇提示方式', '確認欄位'], unacked: 1, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: [tree('', 'waiting', 'M1', { progress: { done: 1, total: 3, review: 1 } }), tree('├─ ', 'doing', '完成傳播'), tree('╰─ ', 'waiting', '實機檢查')] },
-    { key: 'done', symbol: '✓', label: '已完成', stars: 2, cards: [tree('', 'done', 'M0'), tree('╰─ ', 'done', 'schema')] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: model }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    const frame = (await ui.find({ key: 'task-pending' }))!.text
-    expect(frame).toMatch(/^╭ ⋄ 待決 · 2 ─+╮$/)
-    expect(cardWidth(frame)).toBe(cols)
-    expect((await boldParts(ui, 'task-pending')).filter(node => node.props?.bold).map(node => node.text)).toEqual(['2'])
-    expect((await ui.find({ key: 'task-question-row:1' }))!.text).toMatch(/^│ 2 確認欄位 +│$/)
-    expect((await ui.find({ key: 'task-label:waiting' }))!.text).toMatch(/^⋄ 待回答 ╌+$/)
-    expect(cardWidth((await ui.find({ key: 'task-label:waiting' }))!.text)).toBe(cols - 1)
-    // 「n/m」 stays on the group's row in the 待辦 rows' column, 項 from 60 cells, then the empty time slot.
-    const progressRow = 'task-row:waiting:0'
-    expect((await ui.find({ key: progressRow }))!.text).toMatch(cols >= 60 ? /^▌◊ M1 ⍚1 +1\/3 項 {8}$/ : /^▌◊ M1 ⍚1 +1\/3 {6}$/)
-    expect(await ui.find({ key: 'task-progress:waiting:0' })).toBeUndefined()
-    expect(cardWidth((await ui.find({ key: progressRow }))!.text)).toBe(cols)
-    expect((await boldParts(ui, progressRow)).filter(node => node.props?.bold).map(node => node.text)).toEqual(['1/3'])
-    expect((await ui.find({ key: 'task-row:waiting:1' }))!.text).toMatch(/^ ├─ ➞ 完成傳播/)
-    expect((await ui.find({ key: 'task-row:waiting:2' }))!.text).toMatch(/^ ╰─ ◊ 實機檢查/)
-    expect((await ui.find({ key: 'task-label:done' }))!.text).toBe('已完成 2 項 ▸ ✶2')
-    expect((await boldParts(ui, 'task-label:done')).filter(node => node.props?.bold).map(node => node.text)).toEqual(['2'])
-    expect((await ui.find({ key: 'task-unacked' }))!.text).toBe('✶ 1 份回報未核對')
-    await ui.unmount()
-  }
-})
 
-test('任務模式圖例列出魔改版符號與分頁標記，不留舊的 ◆ ◇ ★ ○ ▶', async ($, on) => {
-  const item = (status: string, name: string) => ({ key: `t:item:${name}`, name, line: null, detail: '', star: status === 'done' ? 1 : 0, at: null, rails: '', status, state: status === 'doing' ? 'busy' : status === 'review' ? 'review' : status === 'done' ? 'done' : 'idle' })
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: [{ key: keyOf('答'), name: '答', line: null, detail: '', star: 0, at: null }] },
-    { key: 'permission', symbol: '⊛', label: '等待授權', stars: 0, cards: [{ key: keyOf('授權'), name: '授權', line: null, detail: '', star: 0, at: null }] },
-    { key: 'review', symbol: '⍚', label: '待驗收', stars: 0, cards: [item('review', '驗收')] },
-    { key: 'busy', symbol: '✳', label: '工作中', stars: 1, cards: [item('doing', '進行'), item('done', '收尾')] },
-    { key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards: [item('queued', '排隊'), item('parked', '停泊'), item('cancelled', '取消')] },
-  ] }
-  const w = world(focusOf('答', ['授權'], { sessions: [card('答'), card('授權', { status: '等待授權' })], taskBoard: model, panelPreferences: { dense: false, legendOpen: true, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  const legend = (await ui.find({ key: 'legend-body' }))!.text
-  for (const entry of ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⍚ 待驗收', '➞ 進行', '✓ 完成', '✶ 未核對報告', '◦ 待辦', '= 停泊', '✗ 取消']) expect(legend).toContain(entry)
-  expect(legend).not.toMatch(/[◆◇★○▶×]/)
-  expect(legend).not.toContain('標記')
-  await ui.unmount()
-})
 
 // The kit has no terminal layout, so rows come from mounted heights: a fixed height counts as given, a column adds its
 // children, a row takes its tallest; Text and Button are one row.
@@ -2371,217 +1736,14 @@ async function shownInContent(ui: Mounted, key: string) {
 }
 const taskPane = (cols: number, rows: number, placement: 'dock' | 'inline' = 'dock') => ({ ...pane(cols, rows), props: { ...pane(cols, rows).props, placement } })
 
-test('dock 放不下時 ↑↓ 揭露待辦最後一列與時間線、工作線最後一張卡，操作列留在原處', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard(), commander: commander(), panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(80, 20), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await ringReach($, ui, w, 'task-timeline')
-  expect(await shownInContent(ui, 'task-timeline-row')).toBe(true)
-  expect(await shownInContent(ui, 'todo-completed')).toBe(true)
-  await ringMove($, ui, w, -1)
-  expect(w.focused.at(-1)).toBe('todo:completed')
-  expect(await shownInContent(ui, 'todo-completed')).toBe(true)
-  const root = (await ui.find({ key: 'task-content' }))!
-  expect(root.props.height + (await ui.find({ key: 'commander-strip' }))!.props.height).toBe(20)
-  await ui.press({ key: 'tab:task' })
-  await personFocus($, 'name:line:waiting')
-  await ringReach($, ui, w, 'name:line:offline')
-  expect(await shownInContent(ui, 'task-row:offline:0')).toBe(true)
-  expect(await shownInContent(ui, 'task-label:done')).toBe(true)
-  expect((await ui.find({ key: 'panel-controls' }))!.props.height).toBe(1)
-  await ui.unmount()
-})
 
-test('只有取消或放棄的任務仍有可展開的已完成入口', async ($, on) => {
-  const ended = [node('撤回的群組', 'cancelled', { tone: 'done', children: [node('不做了', 'cancelled'), node('改方向', 'dropped')] })]
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...taskBoard(), todos: ended } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  expect((await ui.find({ key: 'todo-completed' }))!.text).toBe('▌已完成 0 項 ▸')
-  expect(await ui.find({ key: 'todo-row:撤回的群組' })).toBeUndefined()
-  await ui.press({ key: 'todo:completed' })
-  expect((await ui.find({ key: 'todo-row:撤回的群組' }))!.text).toMatch(/^ ✓ 撤回的群組 ▾/)
-  expect((await ui.find({ key: 'todo-child:不做了' }))!.text).toBe(' ├─ ✗ 不做了  已取消')
-  await ui.unmount()
-})
 
-test('還有 N 項依整棵子樹判斷，每一層都套用完成收合與數量上限', async ($, on) => {
-  const leaves = (prefix: string, n: number, status = 'queued') => Array.from({ length: n }, (_, i) => node(`${prefix}${i + 1}`, status))
-  const tree = [node('長群組', 'queued', { tone: 'waiting', children: [
-    ...leaves('排隊', 4),
-    node('第五項', 'queued', { tone: 'waiting', children: [node('等你回答', 'waiting')] }),
-  ] }), node('深群組', 'queued', { tone: 'queued', children: [
-    node('六個孫項', 'queued', { children: leaves('孫', 6) }),
-    node('孫項都完成', 'queued', { tone: 'done', children: leaves('已做', 2, 'done') }),
-  ] })]
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...taskBoard(), todos: tree, timeline: [] } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  expect((await ui.find({ key: 'todo-child:第五項' }))!.text).toMatch(/第五項$/)
-  expect((await ui.find({ key: 'todo-child:等你回答' }))!.text).toMatch(/◊ 等你回答$/)
-  expect((await ui.find({ key: 'todo-more-row:長群組' }))!.text).toMatch(/還有 2 項$/)
-  expect(await ui.find({ key: 'todo-child:排隊3' })).toBeUndefined()
-  // 孫項都完成 folds into 已完成, so 六個孫項 is the last child shown.
-  expect((await ui.find({ key: 'todo-more-row:六個孫項' }))!.text).toBe('    ╰─ 還有 3 項')
-  expect(await ui.find({ key: 'todo-child:孫4' })).toBeUndefined()
-  expect(await ui.find({ key: 'todo-child:已做1' })).toBeUndefined()
-  await personFocus($, 'todo:深群組')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('todo:more:六個孫項')
-  await ui.press({ key: 'todo:more:六個孫項' })
-  expect((await ui.find({ key: 'todo-child:孫6' }))!.text).toBe('    ╰─ ◦ 孫6')
-  await ui.press({ key: 'todo:completed' })
-  expect((await ui.find({ key: 'todo-child:已做1' }))!.text).toBe('    ├─ ✓ 已做1')
-  await ui.unmount()
-})
 
-test('待辦分頁不提供 v 操作，焦點在列與底部按鈕間來回不卡住', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard() }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  expect((await ui.findAll({ type: 'Button' })).some(button => button.props.hotkey === 'v')).toBe(false)
-  expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
-  expect(await ui.find({ key: 'detail-mode' })).toBeUndefined()
-  // Without the mode, ↑↓ keep walking the rows both ways.
-  await personFocus($, 'task-timeline')
-  await ringMove($, ui, w, -1)
-  expect(w.focused.at(-1)).toBe('todo:completed')
-  await personFocus($, 'legend')
-  await personFocus($, 'todo:M2 在途與交接')
-  expect(w.focused.at(-1)).toBe('todo:M2 在途與交接')
-  await ui.unmount()
-})
 
-test('圖例在工作線與待辦都排在視窗下方不壓到列，按 l 打開後立刻可見', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard(), panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  for (const rows of [36, 40]) {
-    const ui = await $.ui.mount({ ...taskPane(80, rows), surface: 'terminal' })
-    for (const tab of ['t', 'g']) {
-      await hotkey(ui, tab)
-      if (tab === 'g') await ui.press({ key: 'task-timeline' })
-      await hotkey(ui, 'l')
-      // Nothing may overflow the fixed content box: rows drawn past it are what the terminal painted over the legend.
-      const content = (await ui.find({ key: 'task-content' }))!
-      expect((content.children ?? []).reduce((n: number, child: any) => n + rowsOfNode(child), 0)).toBeLessThanOrEqual(content.props.height)
-      expect(await shownInContent(ui, 'legend-body')).toBe(true)
-      expect((await ui.find({ key: 'legend-body' }))!.text).not.toContain('標記')
-      await hotkey(ui, 'l')
-      if (tab === 'g') await ui.press({ key: 'task-timeline' })
-    }
-    await ui.unmount()
-  }
-})
 
-test('工作線列尾與待辦同欄：80 欄 n/m 項止於第 71 欄、時間止於第 79 欄，46 欄 n/m 與時間同在標題那一列靠右', async ($, on) => {
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'busy', symbol: '✳', label: '工作中', stars: 0, cards: [{ key: 't:item:M1', name: 'task-state M1', line: null, detail: '', star: 0, at: 5820000, rails: '', status: 'doing', state: 'busy', progress: { done: 1, total: 3 } }] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...model, todos: todos() } }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    await hotkey(ui, 't')
-    const row = (await ui.find({ key: 'task-row:busy:0' }))!.text
-    expect(cardWidth(row)).toBe(cols)
-    expect(row).toMatch(/ 3m$/)
-    await hotkey(ui, 'g')
-    const group = (await ui.find({ key: 'todo-row:task-state M1' }))!.text
-    expect(cardWidth(group)).toBe(cols)
-    if (cols === 80) {
-      expect(cardWidth(row.slice(0, row.indexOf('項') + 1))).toBe(72)
-      expect(cardWidth(group.slice(0, group.indexOf('項') + 1))).toBe(72)
-    } else {
-      expect(row).toMatch(/ 1\/3 {4}3m$/)
-      expect(group).toMatch(/ 1\/3 {4}3m$/)
-    }
-    expect(await ui.find({ key: 'task-progress:busy:0' })).toBeUndefined()
-    await ui.unmount()
-  }
-})
 
-test('項目列與選中卡詳情都不列預設下一步、空 worktree／session 與無理由停泊，已取消接在標題後', async ($, on) => {
-  const item = (name: string, status: string, detail: string, state = 'busy') => ({ key: `t:item:${name}`, name, line: null, detail, star: 0, at: null, rails: '', status, state })
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'busy', symbol: '✳', label: '工作中', stars: 0, cards: [item('預設', 'doing', '依完成條件執行'), item('自訂', 'doing', '補欄位')] },
-    { key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards: [item('停著', 'parked', '停泊：依完成條件執行', 'idle'), item('等設計', 'parked', '停泊：等設計稿', 'idle')] },
-    { key: 'done', symbol: '✓', label: '已完成', stars: 0, cards: [item('撤掉', 'cancelled', '已取消：依完成條件執行', 'done')] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: model }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    await ui.press({ key: 'name:t:item:預設' })
-    const screen = (await texts(ui)).join('\n')
-    expect(screen).not.toContain('依完成條件執行')
-    expect(screen).not.toContain('worktree：—')
-    expect(screen).not.toContain('session：未連')
-    // Nothing left to add: the selected card is its title row only.
-    expect(await detailLines(ui, 't:item:預設')).toEqual([])
-    // An unselected row never draws its next action.
-    for (const key of ['busy:1', 'idle:0', 'idle:1']) expect(await ui.find({ key: `task-detail:${key}` })).toBeUndefined()
-    await ui.press({ key: 'name:t:item:自訂' })
-    expect(await detailLines(ui, 't:item:自訂')).toEqual(['補欄位'])
-    await ui.press({ key: 'name:t:item:等設計' })
-    expect(await detailLines(ui, 't:item:等設計')).toEqual(['停泊：等設計稿'])
-    await ui.press({ key: 'done-toggle' })
-    expect((await ui.find({ key: 'task-row:done:0' }))!.text).toMatch(/✗ 撤掉  已取消/)
-    expect(await ui.find({ key: 'task-detail:done:0' })).toBeUndefined()
-    await ui.press({ key: 'done-toggle' })
-    await ui.press({ key: 'name:t:item:預設' })
-    await ui.unmount()
-  }
-})
 
-test('標頭不列 revision，右上寫「更新 HH:MM」且「更新 」淡色', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...taskBoard(), revision: 21, problems: [] } }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    expect(await ui.find({ key: 'task-revision' })).toBeUndefined()
-    expect((await texts(ui)).join('\n')).not.toContain('revision')
-    const header = (await ui.find({ key: 'task-header' }))!.text
-    expect(header).toMatch(/^結帳任務 +更新 \d\d:\d\d$/)
-    expect(cardWidth(header)).toBe(cols)
-    expect((await boldParts(ui, 'task-header')).find(node => node.text === '更新 ')!.props.color).toBe(BOARD_THEME.text3)
-    await ui.unmount()
-  }
-})
 
-test('46 欄浮動面板分頁固定在上、操作列固定在下，中間內容自己捲', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard(), panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 22, 'inline'), surface: 'terminal' })
-  for (const tab of ['t', 'g']) {
-    await hotkey(ui, tab)
-    const boxes = await ui.findAll({ type: 'Box' })
-    const root = boxes.find(box => (box.children ?? []).some((child: any) => keyOfNode(child) === 'task-content'))!
-    expect(rowsOfNode(root)).toBeLessThanOrEqual(22)
-    expect(rowOf(root, 'task-tabs')).toBe(0)
-    expect(rowOf(root, 'panel-controls')).toBe(rowsOfNode(root) - 1)
-  }
-  await personFocus($, 'todo:fork panel v2')
-  await ringReach($, ui, w, 'task-timeline')
-  const root = (await ui.findAll({ type: 'Box' })).find(box => (box.children ?? []).some((child: any) => keyOfNode(child) === 'task-content'))!
-  const at = rowOf(root, 'task-timeline-row')!
-  expect(at).toBeGreaterThanOrEqual(3)
-  expect(at).toBeLessThan(rowOf(root, 'panel-controls')!)
-  await ui.unmount()
-})
 
 // Rows between the top of `node` and the first Text drawing `text`, or null when no Text inside draws it.
 function rowOfText(node: any, text: string): number | null {
@@ -2603,138 +1765,9 @@ const textInContent = async (ui: Mounted, text: string) => {
   return at !== null && at < content.props.height
 }
 
-test('單卡高於視窗時 80 與 46 欄都能用 ↓、wheel 讀到尾端詳情，v 能揭露查看問題', async ($, on) => {
-  const long = card('長卡', { question: '這張卡的問題很長需要好幾列才讀得完，'.repeat(24), options: ['保留', '改掉'] })
-  const model = { ...taskBoard(), pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: [{ key: long.key, name: '長卡', line: null, detail: '', star: 0, at: null }, { key: 'line:next', name: '下一張', line: null, detail: '', star: 0, at: null }] },
-  ] }
-  const w = world(focusOf('長卡', [], { sessions: [long], taskBoard: model, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const wheel = (by: number) => $.ui.scroll({ component: 'Pane', requestId: PANE, plugin: PLUGIN, by, pointer: true, bodyRows: 14, origin: { kind: 'person' } } as any)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...taskPane(cols, 14), surface: 'terminal' })
-    await hotkey(ui, 't')
-    await personFocus($, `name:${long.key}`)
-    expect(await textInContent(ui, `session：${long.key}`)).toBe(false)
-    for (let i = 0; i < 30 && !(await textInContent(ui, '查看問題')); i++) await ringMove($, ui, w)
-    expect(w.focused.at(-1)).toBe(`name:${long.key}`)
-    expect(await textInContent(ui, `session：${long.key}`)).toBe(true)
-    expect(await textInContent(ui, '查看問題')).toBe(true)
-    for (let i = 0; i < 30 && w.focused.at(-1) === `name:${long.key}`; i++) await ringMove($, ui, w)
-    expect(w.focused.at(-1)).toBe('name:line:next')
-    await ringMove($, ui, w, -1)
-    expect(w.focused.at(-1)).toBe(`name:${long.key}`)
-    for (let i = 0; i < 30; i++) await wheel(-1)
-    expect(await textInContent(ui, `session：${long.key}`)).toBe(false)
-    for (let i = 0; i < 30 && !(await textInContent(ui, `session：${long.key}`)); i++) await wheel(1)
-    expect(await textInContent(ui, `session：${long.key}`)).toBe(true)
-    for (let i = 0; i < 30; i++) await wheel(-1)
-    await personFocus($, `name:${long.key}`)
-    await hotkey(ui, 'v')
-    await ringReach($, ui, w, `show:${long.key}`)
-    expect(await textInContent(ui, '查看問題')).toBe(true)
-    await hotkey(ui, 'v')
-    await ui.unmount()
-  }
-})
 
-test('工作線沒有 session 的項目不提供 v 操作，操作消失時自動回清單', async ($, on) => {
-  const item = { key: 't:item:無 session', name: '無 session', line: null, detail: '補欄位', star: 0, at: null, rails: '', status: 'doing', state: 'busy' }
-  const model = { ...taskBoard(), pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-    { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: [{ key: keyOf('答'), name: '答', line: null, detail: '', star: 0, at: null }] },
-    { key: 'busy', symbol: '✳', label: '工作中', stars: 0, cards: [item] },
-  ] }
-  const w = world(focusOf('答', [], { sessions: [card('答')], taskBoard: model }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  const vButton = async () => (await ui.findAll({ type: 'Button' })).some(button => button.props.hotkey === 'v')
-  await ui.press({ key: `name:${item.key}` })
-  expect(await vButton()).toBe(false)
-  await ui.press({ key: `name:${keyOf('答')}` })
-  expect(await vButton()).toBe(true)
-  await hotkey(ui, 'v')
-  expect(await ui.find({ key: 'action-hint' })).toBeDefined()
-  // The session leaves on the next poll, taking its only action with it.
-  w.focus = { ...w.focus, sessions: [] }
-  await clock.advance(5000)
-  expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
-  expect(await vButton()).toBe(false)
-  // Back in the list, ↓ moves between cards again instead of being refused.
-  await personFocus($, `name:${keyOf('答')}`)
-  expect(w.focused.at(-1)).toBe(`name:${keyOf('答')}`)
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe(`name:${item.key}`)
-  await ui.unmount()
-})
 
-test('時間線展開 20 筆時 ↑↓ 走到最後一筆並以選取底色標出', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: todoBoard(), panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...taskPane(cols, 20), surface: 'terminal' })
-    await hotkey(ui, 'g')
-    await ui.press({ key: 'task-timeline' })
-    expect((await ui.find({ key: 'task-timeline-row' }))!.text).toMatch(/▾$/)
-    await personFocus($, 'task-timeline')
-    await ringReach($, ui, w, 'event:e21')
-    expect(await shownInContent(ui, 'task-event:e21')).toBe(true)
-    expect((await ui.find({ key: 'task-event:e21' }))!.props.backgroundColor).toBe(BOARD_THEME.SEL)
-    await ringMove($, ui, w)
-    expect(w.focused.at(-1)).toBe('event:e21')
-    await ringMove($, ui, w, -1)
-    expect(w.focused.at(-1)).toBe('event:e20')
-    await ui.press({ key: 'task-timeline' })
-    await ui.unmount()
-  }
-})
 
-test('總指揮模式下超高 session 卡在中間、最後與封存雙操作時，↓ 先讀完卡再換卡或到總指揮按鈕', async ($, on) => {
-  const question = '這張卡的問題很長需要好幾列才讀得完，'.repeat(12)
-  const cases = [
-    { name: '中間', archived: false, last: false },
-    { name: '最後', archived: false, last: true },
-    { name: '封存', archived: true, last: true },
-  ]
-  const focusFor = ({ name, archived, last }: typeof cases[number]) => {
-    const long = card(`長卡${name}`, { question, archived })
-    const tall = { key: long.key, name: long.tag, line: null, detail: '', star: 0, at: null }
-    const other = { key: `line:${name}`, name: '另一張', line: null, detail: '', star: 0, at: null }
-    const model = { ...taskBoard(), key: `/task/${name}`, pending: [], unacked: 0, notice: '', problems: [], orphanReports: [], sections: [
-      { key: 'waiting', symbol: '◊', label: '等你', stars: 0, cards: last ? [other, tall] : [tall, other] },
-    ] }
-    return { long, other, focus: focusOf(long.tag, [], { sessions: [long], taskBoard: model, commander: commander(), panelPreferences: { dense: false, legendOpen: false, used: true } }) }
-  }
-  const w = world(focusFor(cases[0]!).focus)
-  const clock = await start($, on, w)
-  await openPane($)
-  for (const each of cases) {
-    const { archived, last } = each
-    const { long, other, focus } = focusFor(each)
-    w.focus = focus
-    await clock.advance(5000)
-    for (const cols of [80, 46]) {
-      const ui = await $.ui.mount({ ...taskPane(cols, 14), surface: 'terminal' })
-      await hotkey(ui, 't')
-      await ui.press({ key: `name:${long.key}` })
-      await personFocus($, `name:${long.key}`)
-      const seen: string[] = []
-      for (let i = 0; i < 40 && !(await textInContent(ui, archived ? '取消封存' : '查看問題')); i++) {
-        await ringMove($, ui, w)
-        seen.push(w.focused.at(-1)!)
-      }
-      expect(await textInContent(ui, `session：${long.key}`)).toBe(true)
-      if (archived) expect(await textInContent(ui, '取消封存')).toBe(true)
-      expect(seen.length).toBeGreaterThan(0)
-      expect([...new Set(seen)]).toEqual([`name:${long.key}`])
-      await ringMove($, ui, w)
-      expect(w.focused.at(-1)).toBe(last ? 'density' : `name:${other.key}`)
-      await ui.unmount()
-    }
-  }
-})
 
 // The shot fixture's mix: a ⍚ item and a parked group make the 46-cell summary too long for every word.
 const reviewTodos = () => [
@@ -2766,33 +1799,6 @@ async function shownInWindow(ui: Mounted, key: string) {
   return at !== null && at + rowsOfNode((await ui.find({ key }))!) <= area.props.height
 }
 
-test('46 欄短面板圖例放不下時接在內容後一起捲：l 跳到圖例首列、↓ 讀完圖例、再按 l 回到原選取列，80 欄仍固定在下', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 12, 'inline'), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await hotkey(ui, 'l')
-  // Pinned under the window it would leave under 4 content rows, so it rides at the end of the content instead.
-  expect(await ui.find({ key: 'legend-body' })).toBeUndefined()
-  expect((await ui.find({ key: 'task-window' }))!.props.height).toBeGreaterThanOrEqual(4)
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  // ↓ from the last row keeps scrolling until the legend's last line is in view, focus staying on that row.
-  await personFocus($, 'task-timeline')
-  for (let i = 0; i < 20 && !(await shownInWindow(ui, 'legend:✶:row')); i++) await ringMove($, ui, w)
-  expect(await shownInWindow(ui, 'legend:✶:row')).toBe(true)
-  expect(w.focused.at(-1)).toBe('task-timeline')
-  await hotkey(ui, 'l')
-  expect(await ui.find({ key: 'legend:◊:row' })).toBeUndefined()
-  expect(await shownInWindow(ui, 'task-timeline-row')).toBe(true)
-  await ui.unmount()
-  const wide = await $.ui.mount({ ...taskPane(80, 40), surface: 'terminal' })
-  await hotkey(wide, 'l')
-  expect(await shownInContent(wide, 'legend-body')).toBe(true)
-  expect(await wide.find({ key: 'legend:◊:row' })).toBeUndefined()
-  await wide.unmount()
-})
 
 test('全部完成只剩未核對時，待辦摘要連「沒有未完成項目」一起算寬度，80 與 46 欄都一列', async ($, on) => {
   const done = [node('M0', 'done', { tone: 'done', children: [node('schema', 'done', { stars: 2 }), node('validator', 'done')] })]
@@ -2810,164 +1816,10 @@ test('全部完成只剩未核對時，待辦摘要連「沒有未完成項目�
   }
 })
 
-test('短面板從非末列按 l 跳到圖例後，↓ 讀完圖例、↑ 回原列、再按 l 回到原選取列，選取不動', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 12, 'inline'), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('todo:task-state M1')
-  const selected = async () => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^todo-row:/.test(box.key ?? '')).map(box => box.key)
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  for (let i = 0; i < 12 && !(await shownInWindow(ui, 'legend:✶:row')); i++) {
-    await ringMove($, ui, w)
-    expect(await ui.find({ key: 'legend:◊:row' }) ?? await ui.find({ key: 'legend:✶:row' })).toBeDefined()
-    expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
-  }
-  expect(await shownInWindow(ui, 'legend:✶:row')).toBe(true)
-  // The selected row is scrolled out of the window, but focus never left it.
-  expect(w.focused.at(-1)).toBe('todo:task-state M1')
-  await ringMove($, ui, w, -1)
-  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
-  expect(await selected()).toEqual(['todo-row:task-state M1'])
-  await hotkey(ui, 'l')
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  await hotkey(ui, 'l')
-  expect(await ui.find({ key: 'legend:◊:row' })).toBeUndefined()
-  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
-  expect(await selected()).toEqual(['todo-row:task-state M1'])
-  await ui.unmount()
-})
 
-test('密集詳情與有 session 的卡也不列預設下一步、空 worktree／session 與無理由停泊', async ($, on) => {
-  const linked = card('會話', { question: '', summary: '' })
-  const item = (key: string, name: string, detail: string, status = 'doing') => ({ key, name, line: null, detail, star: 0, at: null, rails: '', status, state: status === 'parked' ? 'idle' : 'busy' })
-  const model = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [
-    { key: 'busy', symbol: '✳', label: '工作中', stars: 0, cards: [item('t:item:預設', '預設', '依完成條件執行'), item(linked.key, '會話項', '依完成條件執行')] },
-    { key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards: [item('t:item:停著', '停著', '停泊：依完成條件執行', 'parked')] },
-  ] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm'), linked], taskBoard: model, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [80, 46]) {
-    const ui = await $.ui.mount({ ...pane(cols, 40), surface: 'terminal' })
-    await hotkey(ui, 't')
-    await ui.press({ key: `name:${linked.key}` })
-    const linkedRows = await detailLines(ui, linked.key)
-    expect(linkedRows.join('\n')).not.toMatch(/依完成條件執行|worktree：—|session：未連/)
-    expect(linkedRows.join('\n')).toContain(`session：${linked.key}`)
-    await hotkey(ui, 'd')
-    for (const key of ['t:item:預設', linked.key, 't:item:停著']) {
-      await ui.press({ key: `name:${key}` })
-      const box = (await ui.find({ key: `detail:${key}` }))!.text
-      expect(box).not.toMatch(/依完成條件執行|worktree：—|session：未連|停泊/)
-    }
-    await hotkey(ui, 'd')
-    await ui.unmount()
-  }
-})
 
-test('讀圖例時按 d 回到清單，↓ 換到下一項', async ($, on) => {
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...todoBoard(), todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 12, 'inline'), surface: 'terminal' })
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await ringMove($, ui, w)
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  await hotkey(ui, 'd')
-  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(true)
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('todo:M2 在途與交接')
-  expect(await shownInWindow(ui, 'todo-row:M2 在途與交接')).toBe(true)
-  await hotkey(ui, 'd')
-  await ui.unmount()
-})
 
-test('讀圖例時 poll 拿掉選取列，工作線與待辦都結束閱讀並從新選取列以 ↓ 換列', async ($, on) => {
-  const lines = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...lines, todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  const clock = await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 12, 'inline'), surface: 'terminal' })
-  // 待辦: the selected group leaves the task on the next poll.
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await ringMove($, ui, w)
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, todos: reviewTodos().filter(group => group.id !== 'task-state M1') } }
-  await clock.advance(5000)
-  expect(await shownInWindow(ui, 'todo-row:fork panel v2')).toBe(true)
-  // The plugin moved focus to the new selection; the kit does not log plugin focus requests, so land there as the host does.
-  await personFocus($, 'todo:fork panel v2')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('todo:M2 在途與交接')
-  expect(await shownInWindow(ui, 'todo-row:M2 在途與交接')).toBe(true)
-  await hotkey(ui, 'l')
-  // 工作線: the selected line leaves on the next poll.
-  await hotkey(ui, 't')
-  await personFocus($, 'name:line:waiting')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('name:line:blocked')
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊⋄ 交替＝目前要回答:row')).toBe(true)
-  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, sections: lines.sections.filter(section => section.key !== 'blocked') } }
-  await clock.advance(5000)
-  expect(await shownInWindow(ui, 'task-row:waiting:0')).toBe(true)
-  await personFocus($, 'name:line:waiting')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('name:line:busy')
-  expect(await shownInWindow(ui, 'task-row:busy:0')).toBe(true)
-  await ui.unmount()
-})
 
-test('待辦讀圖例時背景工作線選取消失，不打斷閱讀；工作線讀圖例時背景待辦選取消失亦同', async ($, on) => {
-  const lines = { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [] }
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...lines, todos: reviewTodos() }, panelPreferences: { dense: false, legendOpen: false, used: true } }))
-  const clock = await start($, on, w)
-  await openPane($)
-  // Short enough that both tabs carry the legend in their content.
-  const ui = await $.ui.mount({ ...taskPane(46, 11, 'inline'), surface: 'terminal' })
-  const legendShown = async () => (await ui.findAll({ type: 'Box' })).some(box => /^(legend:|commander-help:).*:row$/.test(box.key ?? ''))
-  // The 工作線 selection is 卡住; reading starts on 待辦, then a poll removes that card.
-  await hotkey(ui, 't')
-  await personFocus($, 'name:line:waiting')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('name:line:blocked')
-  await hotkey(ui, 'g')
-  await personFocus($, 'todo:fork panel v2')
-  await ringMove($, ui, w)
-  await hotkey(ui, 'l')
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, sections: lines.sections.filter(section => section.key !== 'blocked') } }
-  await clock.advance(5000)
-  expect(await shownInWindow(ui, 'legend:◊:row')).toBe(true)
-  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('todo:task-state M1')
-  expect(await legendShown()).toBe(true)
-  expect(await shownInWindow(ui, 'todo-row:task-state M1')).toBe(false)
-  await hotkey(ui, 'l')
-  // The 待辦 selection is task-state M1; reading starts on 工作線, then a poll removes that group.
-  await hotkey(ui, 't')
-  await personFocus($, 'name:line:waiting')
-  await hotkey(ui, 'l')
-  expect(await legendShown()).toBe(true)
-  w.focus = { ...w.focus, taskBoard: { ...w.focus.taskBoard, todos: reviewTodos().filter(group => group.id !== 'task-state M1') } }
-  await clock.advance(5000)
-  expect(await legendShown()).toBe(true)
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('name:line:waiting')
-  expect(await legendShown()).toBe(true)
-  await ui.unmount()
-})
 
 test('refined：46 欄以上階段是標頭右側灰色小標，更窄移到底列最前；未開工與無階段不顯示', async ($, on) => {
   const name = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -3766,73 +2618,8 @@ const cardRow = (board: any, key: string) => `task-row:idle:${cardKeys(board).in
 const backgrounds = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^(task-card|detail):/.test(box.key ?? '')).map(box => box.key!)
 const marks = async (ui: Mounted) => (await ui.findAll({ type: 'Text' })).filter(text => text.text === '▌')
 
-test('群組是整列 S1 底、粗體標題的色帶，項目是無底色的普通列；46／60／80 欄群組都只佔一列，n/m 在同一列', async ($, on) => {
-  const board = treeBoard([5, 4])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board }))
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [46, 60, 80]) {
-    const ui = await $.ui.mount({ ...pane(cols, 40), surface: 'terminal' })
-    await hotkey(ui, 't')
-    await ui.press({ key: 'name:t:g1i3' })
-    for (const key of cardKeys(board)) {
-      const group = !/i\d+$/.test(key)
-      const wrapper = (await ui.find({ key: `task-card:idle:${cardKeys(board).indexOf(key)}` }))!
-      const bold = (await ui.findAll({ type: 'Text' })).some(text => text.text === (board.sections[0].cards.find((c: any) => c.key === key)).name && text.props.bold)
-      if (key === 't:g1i3') continue
-      expect(wrapper.props.backgroundColor).toBe(group ? BOARD_THEME.S1 : undefined)
-      expect(bold).toBe(group)
-      if (group) {
-        const row = (await ui.find({ key: cardRow(board, key) }))!.text
-        expect(cardWidth(row)).toBe(cols)
-        expect(row).toMatch(cols >= 60 ? /0\/\d 項 +\d+m$/ : /0\/\d +\d+m$/)
-      }
-    }
-    expect((await ui.findAll({ type: 'Box' })).filter(box => /^task-progress/.test(box.key ?? ''))).toEqual([])
-    await ui.unmount()
-  }
-})
 
-test('下一步只在選中項目下面、在它的反白裡，縮到標題欄、接著上方的線；沒選中就不畫，群組不重複列 n/m 的產生句', async ($, on) => {
-  const board = treeBoard([3, 2])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46, 40), surface: 'terminal' })
-  await hotkey(ui, 't')
-  // The first group is selected; its generated sentence says nothing the row does not.
-  expect(await detailLines(ui, 't:g0')).toEqual([])
-  expect((await ui.findAll({ type: 'Box' })).filter(box => /^(task-detail|detail):/.test(box.key ?? ''))).toEqual([])
-  await ui.press({ key: 'name:t:g0i0' })
-  expect((await ui.find({ key: 'detail:t:g0i0:0' }))!.text).toBe(' │    Sonnet 施工中，等回報')
-  expect(await backgrounds(ui)).toEqual(['task-card:idle:1', 'detail:t:g0i0:0'])
-  expect((await ui.find({ key: 'detail:t:g0i0:0' }))!.props.width).toBe(46)
-  await ui.press({ key: 'name:t:g0i1' })
-  expect((await ui.findAll({ type: 'Box' })).filter(box => /^(task-detail|detail):/.test(box.key ?? ''))).toEqual([])
-  expect(await backgrounds(ui)).toEqual(['task-card:idle:2'])
-  await ui.unmount()
-})
 
-test('只有一個區塊反白：選群組只反白它自己，選項目是它加它的下一步列；▌ 只在選中那列的第 0 欄', async ($, on) => {
-  const board = treeBoard([3, 2])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46, 40), surface: 'terminal' })
-  await hotkey(ui, 't')
-  for (const tab of ['t', 'g']) {
-    await hotkey(ui, tab)
-    const key = tab === 't' ? 'name:t:g1' : 'todo:群組1'
-    await ui.press({ key })
-    const selected = (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^(task-card|todo-row):/.test(box.key ?? ''))
-    expect(selected.map(box => box.key)).toEqual([tab === 't' ? 'task-card:idle:4' : 'todo-row:群組1'])
-    const bars = await marks(ui)
-    expect(bars.length).toBe(1)
-    expect(bars[0]!.props.color).toBe(BOARD_THEME.self)
-    expect(((await ui.findAll({ type: 'Box' })).find(box => (box.key ?? '') === (tab === 't' ? 'task-row:idle:4' : 'todo-row:群組1')))!.text.startsWith('▌')).toBe(true)
-  }
-  await ui.unmount()
-})
 
 // The window rows (blank ones included) and the two counts as drawn: cards the window shows, those above and below.
 async function windowFacts(ui: Mounted, board: any) {
@@ -3843,132 +2630,274 @@ async function windowFacts(ui: Mounted, board: any) {
   return { height: (await ui.find({ key: 'task-window' }))!.props.height, drawn, above: drawn.length ? Math.min(...drawn) : 0, below: drawn.length ? keys.length - Math.max(...drawn) - 1 : keys.length, top, bottom }
 }
 
-test('視窗高度固定、上下各有一條線，↑ N 項／↓ N 項等於窗外的群組與項目數，選取塊與下一個可選列一直在窗內', async ($, on) => {
-  const board = treeBoard([5, 5, 5, 5])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board }))
+
+
+
+
+
+// ---- Demo-aligned task panel (the approved worktree-console-preview 魔改版). ----
+// A pure-data copy of the board the view model builds from the demo's sample task (test/fixtures/worktree-console/focus-terminal.mjs
+// `demoBoard`); the plugin sandbox cannot import node builtins, so the shape is written out here.
+const demoNow = 6_000_000
+const minutesAgo = (n: number) => demoNow - n * 60_000
+const demoPanel = (extra: object = {}) => ({
+  name: 'acme-storefront｜魔改版收尾', pending: [], unacked: 1, orphanReports: [], workers: 3, current: '總指揮', now: demoNow,
+  freshness: { stale: false, observedAgoMs: 0, boardAgoMs: null }, notice: '', problems: [], revision: 8, key: '/demo',
+  todos: [
+    node('fork panel v2', 'waiting', { tone: 'waiting', progress: { done: 2, total: 3 }, at: minutesAgo(3), children: [node('Ghostty 實機檢查', 'waiting')] }),
+    node('task-state M1', 'doing', { tone: 'doing', progress: { done: 1, total: 3 }, at: minutesAgo(3), children: [node('store 交易', 'done', { stars: 1 }), node('完成傳播', 'doing'), node('整合檢查', 'queued', { blockers: ['完成傳播'] })] }),
+    node('M2 在途與交接', 'queued', { progress: { done: 0, total: 5 }, children: ['單次交接 claim', 'durable runner', '交接回寫', 'Herdr 收線', '回歸測試'].map(id => node(id, 'queued')) }),
+    node('retro · 10-08', 'parked', { tone: 'parked', progress: { done: 0, total: 1 }, at: minutesAgo(12), children: [node('工作流複盤', 'parked')] }),
+    node('M0 格式與驗證器', 'done', { tone: 'done', progress: { done: 2, total: 2 }, children: [node('Herdr tidy', 'done'), node('Herdr keymap', 'done')] }),
+  ],
+  timelineRows: [{ id: 'e1', time: '13:10', text: 'Herdr tidy · 驗收通過' }, { id: 'e2', time: '13:25', text: 'store 交易 · 交付' }],
+  buckets: {
+    attention: [
+      { key: 'panel', kind: 'waiting', name: 'fork panel v2', sessionId: null },
+      { key: 'install', kind: 'permission', name: 'Ghostty 安裝版更新', sessionId: null },
+    ],
+    lines: [
+      { key: 'line:m1', name: 'task-state M1', state: 'working', detail: '完成傳播 · ETA 20 分', executor: 'Codex', at: minutesAgo(3), progress: { done: 1, total: 3 } },
+      { key: 'line:m2', name: 'M2 在途與交接', state: 'queued', detail: 'M1 驗收後', executor: null, at: null, progress: { done: 0, total: 5 } },
+    ],
+    sessions: [
+      { key: 'reviewer', name: 'reviewer（S3）', state: 'idle', detail: 'D3 未回', at: minutesAgo(3) },
+      { key: 'observer', name: 'observer（S5）', state: 'unknown', detail: '狀態讀不到', at: minutesAgo(5) },
+    ],
+    runs: [
+      { key: 'run:d3', name: '結果提交（D3）', state: 'running', detail: '完成傳播 · r-M1-03', at: minutesAgo(8) },
+      { key: 'run:d2', name: '整合 smoke（D2）', state: 'interrupted', detail: 'host 中斷 · 待續跑', at: minutesAgo(12) },
+      { key: 'run:d4', name: 'claim 核對（D4）', state: 'queued', detail: '待啟動', at: null },
+    ],
+  },
+  ...extra,
+})
+const panelFocus = (extra: object = {}, board: object = {}) => focusOf('perm', [], { sessions: [card('perm')], taskBoard: demoPanel(board), commander: commander({ pingUntil: '16:50' }), motion: false, ...extra })
+async function demoUi($: Engine, on: On, cols: number, rows: number, extra: object = {}, board: object = {}) {
+  const w = world(panelFocus(extra, board))
   await start($, on, w)
   await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 14, 'inline'), surface: 'terminal' })
-  await hotkey(ui, 't')
-  await personFocus($, `name:${cardKeys(board)[0]}`)
-  const first = await windowFacts(ui, board)
-  expect(first.height).toBe(11)
-  expect(first.top).not.toMatch(/↑/)
-  expect(first.bottom).toMatch(new RegExp(`^密集圖例 ─+ ↓ ${first.below} 項$`))
-  expect(await ui.find({ key: 'task-header' })).toBeDefined()
-  const keys = cardKeys(board)
-  for (let step = 1; step < keys.length; step++) {
-    await ringMove($, ui, w)
-    const facts = await windowFacts(ui, board)
-    const at = keys.indexOf(w.focused.at(-1)!.replace(/^name:/, ''))
-    expect(facts.height).toBe(11)
-    expect(facts.drawn).toContain(at)
-    // The selected item's details come with it; the next selectable row is in view unless this is the last.
-    if (keys[at]!.endsWith('i0')) expect(await detailLines(ui, keys[at]!)).toEqual(['Sonnet 施工中，等回報'])
-    if (at < keys.length - 1) expect(facts.drawn).toContain(at + 1)
-    if (facts.above) expect(facts.top).toMatch(new RegExp(`─ ↑ ${facts.above} 項$`))
-    // No card above but the heading scrolled off: a bare arrow, never a count.
-    else expect(facts.top).not.toMatch(/↑ \d/)
-    if (facts.below) expect(facts.bottom).toMatch(new RegExp(`─ ↓ ${facts.below} 項$`))
-    else expect(facts.bottom).not.toMatch(/↓ \d/)
-  }
-  // Selecting the first row again puts the heading back in view.
-  await personFocus($, `name:${keys[0]}`)
-  const back = await windowFacts(ui, board)
-  expect(back.above).toBe(0)
-  expect(await ui.find({ key: 'task-header' })).toBeDefined()
-  expect(back.height).toBe(11)
-  await ui.unmount()
-})
-
-test('圖例預設收合：本視窗列緊接底線沒有空列，按 l 只多出符號行與 Pin／Ping 兩行，沒有標記行也沒有三行說明', async ($, on) => {
-  const board = treeBoard([2])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board, commander: commander() }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(46, 30), surface: 'terminal' })
-  await hotkey(ui, 't')
-  expect(await ui.find({ key: 'legend-body' })).toBeUndefined()
-  expect(await ui.find({ key: 'task-gap' })).toBeUndefined()
-  const screen = () => ui.findAll({ type: 'Text' }).then(all => all.map(text => text.text).join('\n'))
-  expect(await screen()).not.toMatch(/Pin 保溫[＝：]持續|Ping[＝：]只送|本視窗的操作/)
-  const root = (await ui.findAll({ type: 'Box' })).find(box => (box.children ?? []).some((child: any) => keyOfNode(child) === 'task-content'))!
-  const order = (root.children as any[]).map(keyOfNode)
-  expect(order).toEqual(['task-content', 'commander-strip'])
-  const content = (await ui.find({ key: 'task-content' }))!
-  expect((content.children as any[]).map(keyOfNode)).toEqual(['task-tabs', 'task-window', 'panel-controls'])
-  await hotkey(ui, 'l')
-  const legend = (await ui.find({ key: 'legend-body' }))!
-  const lines = (legend.children as any[]).map((line: any) => line.children[0] as string)
-  expect(lines.filter(line => /^Pin|^Ping/.test(line))).toEqual(['Pin 保溫：持續保溫，不保證擋住自動交棒', 'Ping：只送一次，快取到期時間往後延'])
-  expect(lines.some(line => line.includes('標記') || line.includes('本視窗的操作'))).toBe(false)
-  expect((content.children as any[]).length).toBe(3)
-  await ui.unmount()
-})
-
-for (const [cols, withCommander, fixed] of [[46, true, 5], [80, true, 4], [46, false, 3]] as const) {
-  test(`視窗外的固定列：${cols} 欄${withCommander ? '有' : '沒有'}總指揮是 ${fixed} 列，v 模式再加 1`, async ($, on) => {
-    const board = treeBoard([6, 6])
-    const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board, ...(withCommander ? { commander: commander() } : {}) }))
-    await start($, on, w)
-    await openPane($)
-    const rows = 20
-    const ui = await $.ui.mount({ ...pane(cols, rows), surface: 'terminal' })
-    await hotkey(ui, 't')
-    expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(rows - fixed)
-    await personFocus($, `name:${cardKeys(board)[0]}`)
-    await ui.unmount()
-  })
+  const ui = await $.ui.mount({ ...pane(cols, rows), surface: 'terminal' })
+  return { w, ui }
 }
+const rowText = async (ui: Mounted, key: string) => (await ui.find({ key }))!.text.trimEnd()
+const textNode = async (ui: Mounted, value: string, within?: string) => (await ui.findAll({ type: 'Text' })).find(node => node.text === value)!
 
-test('bodyRows 7 且有總指揮：本視窗收成只剩三顆按鈕的一列、窗內 3 列，結果改用通知；bodyRows 8 還是完整兩列', async ($, on) => {
-  const board = treeBoard([6, 6])
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board, commander: commander() }))
-  await start($, on, w)
-  await openPane($)
-  const short = await $.ui.mount({ ...pane(46, 7), surface: 'terminal' })
-  await hotkey(short, 't')
-  expect((await short.find({ key: 'task-window' }))!.props.height).toBe(3)
-  expect((await short.find({ key: 'commander-strip' }))!.props.height).toBe(1)
-  expect(await short.find({ key: 'commander-left' })).toBeUndefined()
-  expect((await short.find({ key: 'commander-buttons' }))!.props.width).toBe(31)
-  expect((await short.find({ key: 'commander:ping' }))!.props.label).toBe('Ping')
-  await short.press({ key: 'commander:ping' })
-  expect(w.toasts.some(text => text.includes('已送出 Ping'))).toBe(true)
-  await short.unmount()
-  const roomy = await $.ui.mount({ ...pane(46, 8), surface: 'terminal' })
-  await hotkey(roomy, 't')
-  expect((await roomy.find({ key: 'task-window' }))!.props.height).toBe(3)
-  expect((await roomy.find({ key: 'commander-strip' }))!.props.height).toBe(2)
-  expect(await roomy.find({ key: 'commander-left' })).toBeDefined()
-  await roomy.unmount()
+test('工作線 46 欄：待決框、三個區段與卡片列照 demo 逐列相同', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect(await rowText(ui, 'task-header')).toBe(`▐✷ acme-storefront▌                 更新 ${new Date(demoNow).toTimeString().slice(0, 5)}`)
+  expect(await rowText(ui, 'tabs')).toBe(' │ ⋄ 工作線 ⋄ │     待辦 4')
+  expect(await rowText(ui, 'task-pending-row:0')).toBe('│◊ 待回答 fork panel v2│')
+  expect(await rowText(ui, 'task-pending-row:1')).toBe('│⊛ 待授權 Ghostty 安裝版更新│')
+  expect(await rowText(ui, 'task-pending')).toBe(`╭ ⋄ 待決 · 2 ${'─'.repeat(32)}╮`)
+  expect(await rowText(ui, 'task-pending-end')).toBe(`╰ 9 檢查  ·  8 延後 ${'─'.repeat(25)}╯`)
+  expect(await rowText(ui, 'task-label:進行中')).toBe(`\n⋄ 進行中 ${'╌'.repeat(36)}`.replace(/^\n/, ''))
+  expect(await rowText(ui, 'task-row:lines:0')).toBe(' ✳ 工作中 task-state M1 · Codex          3 分')
+  expect(await rowText(ui, 'task-detail:lines:0')).toBe('   完成傳播 · ETA 20 分')
+  expect(await rowText(ui, 'task-bar:lines:0')).toBe('   ▓▓▓▓▓▓▓▒░··········· 1/3 項')
+  expect(await rowText(ui, 'task-row:lines:1')).toBe(' ▷ 排隊中 M2 在途與交接                     —')
+  expect(await rowText(ui, 'task-bar:lines:1')).toBe('   ···················· 0/5 項')
+  expect(await rowText(ui, 'task-row:sessions:0')).toBe(' - 閒置　 reviewer（S3）                 3 分')
+  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 未確認 observer（S5）                 5 分')
+  expect(await rowText(ui, 'task-row:runs:0')).toBe(' ↠ 外派中 結果提交（D3）                 8 分')
+  expect(await rowText(ui, 'task-bar:runs:0')).toBe('   ·······░▒▓▓▒░·······')
+  expect(await rowText(ui, 'task-row:runs:1')).toBe(' ⊘ 中斷　 整合 smoke（D2）              12 分')
+  expect(await rowText(ui, 'task-detail:runs:1')).toBe('   host 中斷 · 待續跑')
+  expect(await rowText(ui, 'task-row:runs:2')).toBe(' ▷ 排隊中 claim 核對（D4）                  —')
+  await ui.unmount()
 })
 
-test('待辦：和工作線同一副骨架（第 0 欄 ▌、群組貼邊、項目 ├─／╰─），選群組時群組列和它的子項盡量在窗內，已取消的子項要展開已完成才出現', async ($, on) => {
-  const board = treeBoard([4, 3, 4])
-  board.todos = board.todos.map((group: any, g: number) => g === 1 ? { ...group, children: [...group.children, node('已取消的提醒', 'cancelled', { tone: 'done' })] } : group)
-  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: { ...board, todos: board.todos.concat(node('舊群組', 'done', { tone: 'done', children: [node('舊項', 'done')] })) } }))
-  await start($, on, w)
-  await openPane($)
-  const ui = await $.ui.mount({ ...taskPane(46, 12, 'inline'), surface: 'terminal' })
+test('工作線 80 欄：進度條、n/m 項與時間在同一列的固定欄位', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  expect(await rowText(ui, 'task-row:lines:0')).toBe(' ✳ 工作中 task-state M1 · Codex              ▓▓▓▓▓▓▓▒░··········· 1/3 項   3 分')
+  expect(await rowText(ui, 'task-row:lines:1')).toBe(' ▷ 排隊中 M2 在途與交接                      ···················· 0/5 項      —')
+  expect(await rowText(ui, 'task-row:runs:0')).toBe(' ↠ 外派中 結果提交（D3）                     ·······░▒▓▓▒░·······          8 分')
+  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 未確認 observer（S5）                                                   5 分')
+  expect(await ui.find({ key: 'task-bar:lines:0' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('顏色與粗細：狀態詞各依狀態上色、卡片底 S1／選中 SEL、使用中分頁與計數粗體、細節列 text2', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  const colorOf = async (value: string) => (await textNode(ui, value)).props.color
+  expect(await colorOf('工作中 ')).toBe(BOARD_THEME.busy)
+  expect(await colorOf('排隊中 ')).toBe(BOARD_THEME.text3)
+  expect(await colorOf('閒置　 ')).toBe(BOARD_THEME.text3)
+  expect(await colorOf('未確認 ')).toBe(BOARD_THEME.blocked)
+  expect(await colorOf('外派中 ')).toBe(BOARD_THEME.busy)
+  expect(await colorOf('中斷　 ')).toBe(BOARD_THEME.error)
+  expect(await colorOf('待回答 ')).toBe(BOARD_THEME.waiting)
+  expect(await colorOf('待授權 ')).toBe(BOARD_THEME.blocked)
+  const card = (await ui.find({ key: 'task-card:lines:0' }))!
+  const other = (await ui.find({ key: 'task-card:lines:1' }))!
+  expect(card.props.backgroundColor).toBe(BOARD_THEME.SEL)
+  expect(other.props.backgroundColor).toBe(BOARD_THEME.S1)
+  expect((await textNode(ui, '完成傳播 · ETA 20 分')).props.color).toBe(BOARD_THEME.text2)
+  const label = await textNode(ui, '工作線')
+  expect(label.props.bold).toBe(true)
+  expect(label.props.color).toBe(BOARD_THEME.text1)
+  expect((await ui.find({ key: 'tab:todo' }))!.props.dimColor).toBe(true)
+  const counts = (await ui.findAll({ type: 'Text' })).filter(node => ['2', '1/3', '0/5'].includes(node.text))
+  expect(counts.length).toBeGreaterThanOrEqual(3)
+  expect(counts.every(node => node.props.bold === true)).toBe(true)
+  expect((await textNode(ui, '更新 16:35'.replace('16:35', new Date(demoNow).toTimeString().slice(0, 5)))).props.color).toBe(BOARD_THEME.text3)
+  await ui.unmount()
+})
+
+test('待決框：9 檢查與 8 延後都在框的下緣', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect((await ui.find({ key: 'pending-show' }))!.props.label).toBe('9 檢查')
+  expect((await ui.find({ key: 'pending-later' }))!.props.label).toBe('8 延後')
+  await ui.unmount()
+})
+
+test('待決框：只剩一則任務狀態題時沒有 8，按 9 把完整題目通知出來', async ($, on) => {
+  const { ui, w } = await demoUi($, on, 46, 40, {}, { buckets: { ...demoPanel().buckets, attention: [{ key: 'question:q', kind: 'question', name: '要不要合併？', sessionId: null }] } })
+  expect(await ui.find({ key: 'pending-later' })).toBeUndefined()
+  await ui.press({ key: 'pending-show' })
+  expect(w.toasts).toContain('要不要合併？')
+  await ui.unmount()
+})
+
+test('空的區段仍印標題、沒有待決時不畫框', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40, {}, { buckets: { attention: [], lines: [], sessions: [], runs: [] } })
+  expect(await ui.find({ key: 'task-pending-frame' })).toBeUndefined()
+  for (const label of ['進行中', '會話', '外派']) expect(await ui.find({ key: `task-label:${label}` })).toBeDefined()
+  expect((await ui.findAll({ type: 'Box' })).filter(box => /^task-card:/.test(box.key ?? ''))).toEqual([])
+  await ui.unmount()
+})
+
+test('沒有 buckets 的狀態（舊 payload）也能畫，三個區段都是空的', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40, {}, { buckets: undefined })
+  expect(await ui.find({ key: 'task-label:外派' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('固定列 46 欄：兩行本視窗與按鈕、兩行鍵位；沒有 worker 數列也沒有 ▌ 選取標記', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect(await rowText(ui, 'task-keys-1')).toBe('d 密集 · l 圖例 · v 操作')
+  expect(await rowText(ui, 'task-keys-2')).toBe('t 工作線 · g 待辦')
+  expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(2)
+  expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 2 + 2))
+  const all = (await texts(ui)).join('\n')
+  expect(all).not.toContain('本任務：總指揮')
+  expect((await texts(ui)).filter(value => value === '▌')).toHaveLength(4)
   await hotkey(ui, 'g')
-  expect((await ui.find({ key: 'todo-row:群組0' }))!.text).toMatch(/^▌◦ 群組0 ▾ +0\/4 +3m$/)
-  expect((await ui.find({ key: 'todo-child:項目0-0' }))!.text).toBe(' ├─ ◦ 項目0-0')
-  expect((await ui.find({ key: 'todo-child:項目0-3' }))!.text).toBe(' ╰─ ◦ 項目0-3')
-  expect((await ui.find({ key: 'todo-row:群組0' }))!.props.backgroundColor).toBe(BOARD_THEME.SEL)
-  expect((await ui.find({ key: 'todo-child:項目0-0' }))!.props.backgroundColor).toBeUndefined()
-  expect(await ui.find({ key: 'todo-gap:群組1' })).toBeUndefined()
-  const height = (await ui.find({ key: 'task-window' }))!.props.height
-  await personFocus($, 'todo:群組1')
-  expect(await shownInWindow(ui, 'todo-row:群組1')).toBe(true)
-  expect(await shownInWindow(ui, 'todo-child:項目1-0')).toBe(true)
-  expect(await shownInWindow(ui, 'todo-child:項目1-1')).toBe(true)
-  expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(height)
-  expect(await ui.find({ key: 'todo-child:已取消的提醒' })).toBeUndefined()
-  await ui.press({ key: 'todo:completed' })
-  await personFocus($, 'todo:群組1')
-  const cancelled = await ui.find({ key: 'todo-child:已取消的提醒' })
-  expect(cancelled!.text).toBe(' ╰─ ✗ 已取消的提醒  已取消')
-  expect((await boldParts(ui, 'todo-child:已取消的提醒')).find(part => part.text === '已取消的提醒')!.props.color).toBe(BOARD_THEME.text3)
+  expect(await rowText(ui, 'task-keys-2')).toBe('t 工作線 · Enter 展開／收合')
+  await ui.unmount()
+})
+
+test('固定列 80 欄：本視窗與三顆按鈕同一列', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(1)
+  expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 1 + 2))
+  await ui.unmount()
+})
+
+test('視窗太窄：整個面板換成一行警示', async ($, on) => {
+  const { ui } = await demoUi($, on, 30, 40)
+  expect((await texts(ui)).join('')).toBe('視窗太窄（30 欄，最少 36）')
+  expect((await textNode(ui, '視窗太窄（30 欄，最少 36）')).props.color).toBe(BOARD_THEME.blocked)
+  await ui.unmount()
+})
+
+test('視窗太矮：docked 面板換成一行警示', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 20)
+  expect(await texts(ui)).toEqual(['視窗太矮（20 列，最少 24）'])
+  await ui.unmount()
+})
+
+test('捲動提示：窗外有內容時 ↓ N 落在下方留白行，不增加列；內容放得下時是空列', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 24)
+  expect(await rowText(ui, 'task-more')).toMatch(/↓ \d+$/)
+  expect(await rowText(ui, 'tab-rule')).not.toMatch(/↑/)
+  expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(24 - 5 - (1 + 2 + 2))
+  await ui.unmount()
+})
+
+test('捲動提示：捲過頂端後 ↑ N 在分頁線右端', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 24)
+  await personFocus($, 'name:run:d4')
+  expect(await rowText(ui, 'tab-rule')).toMatch(/↑ \d+$/)
+  await ui.unmount()
+})
+
+test('捲動提示：內容放得下時下方留白行是空的', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect(await rowText(ui, 'task-more')).toBe('')
+  await ui.unmount()
+})
+
+test('圖例 l：整頁換成十六個符號兩欄加說明行，l 再按回到面板；Pin／Ping 說明只在這裡', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  expect((await texts(ui)).join('\n')).not.toContain('Pin 保溫＝')
+  await hotkey(ui, 'l')
+  expect(await rowText(ui, 'legend-row:0')).toBe('✳ 工作中                ◊ 待回答')
+  expect(await rowText(ui, 'legend-row:7')).toBe('✶ 未核對                ! 異常／受阻')
+  const screen = (await texts(ui)).join('\n')
+  for (const line of ['⋄ 標記＝區段／目前分頁', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務', '3 分前＝最後動靜']) expect(screen).toContain(line)
+  expect(await ui.find({ key: 'task-header' })).toBeUndefined()
+  expect((await textNode(ui, '✳')).props.color).toBe(BOARD_THEME.busy)
+  await hotkey(ui, 'l')
+  expect(await ui.find({ key: 'task-header' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('圖例 36 欄：十六個符號各占一列', async ($, on) => {
+  const { ui } = await demoUi($, on, 36, 40)
+  await hotkey(ui, 'l')
+  expect((await ui.findAll({ type: 'Box' })).filter(box => /^legend-row:/.test(box.key ?? ''))).toHaveLength(16)
+  await ui.unmount()
+})
+
+test('密集 d：每張卡一列，細節列拿掉、進度條貼左；工作中的進度條 busy、等待的 waiting 色', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  await hotkey(ui, 'd')
+  expect(await ui.find({ key: 'task-detail:lines:0' })).toBeUndefined()
+  expect(await rowText(ui, 'task-row:lines:0')).toBe('✳ 工作中 task-state M1 · Codex            3 分')
+  expect(await rowText(ui, 'task-bar:lines:0')).toBe('  ▓▓▓▓▓▓▓▒░··········· 1/3 項')
+  const fills = (await ui.findAll({ type: 'Text' })).filter(node => node.text.startsWith('▓▓▓▓▓▓▓▒'))
+  expect(fills[0]!.props.color).toBe(BOARD_THEME.busy)
+  await ui.unmount()
+})
+
+test('待辦 46 欄：樹線、粗體群組名、進度條在下一列、時間「分前」、沒有 ▌ 與色帶；時間線一列一筆「HH:MM 名稱 · 動作」', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  await hotkey(ui, 'g')
+  expect(await rowText(ui, 'tabs')).toBe('     工作線     │ ⋄ 待辦 4 ⋄ │')
+  expect(await rowText(ui, 'todo-row:fork panel v2')).toBe('├─ ◊ fork panel v2 ▾                   3 分前│ ▓▓▓▓▓▓▓▓▓▓▓▓▓▒░····· 2/3 項')
+  expect(await rowText(ui, 'todo-child:Ghostty 實機檢查')).toBe('│  ╰─ ◊ Ghostty 實機檢查')
+  expect(await rowText(ui, 'todo-row:M2 在途與交接')).toBe('├─ ◦ M2 在途與交接 ▾                        —│ ···················· 0/5 項')
+  expect(await rowText(ui, 'todo-child:durable runner')).toBe('│  ├─ ◦ durable runner')
+  expect(await rowText(ui, 'todo-row:retro · 10-08')).toMatch(/^╰─ = retro · 10-08 ▾ +12 分前\s*···················· 0\/1 項$/)
+  expect((await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.S1)).toEqual([])
+  expect((await textNode(ui, 'fork panel v2')).props.bold).toBe(true)
+  await ui.press({ key: 'task-timeline' })
+  expect(await rowText(ui, 'task-event:e1')).toBe('13:10 Herdr tidy · 驗收通過')
+  expect(await rowText(ui, 'task-event:e2')).toBe('13:25 store 交易 · 交付')
+  await ui.unmount()
+})
+
+test('待辦 80 欄：進度條與 n/m 項在群組列同一列，時間 8 格靠右', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  await hotkey(ui, 'g')
+  expect(await rowText(ui, 'todo-row:task-state M1')).toBe('├─ ➞ task-state M1 ▾                      ▓▓▓▓▓▓▓▒░··········· 1/3 項    3 分前')
+  expect(await rowText(ui, 'todo-row:M2 在途與交接')).toBe('├─ ◦ M2 在途與交接 ▾                      ···················· 0/5 項         —')
+  await ui.unmount()
+})
+
+test('v 操作：沒有 session 的卡不進操作頁', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40)
+  await hotkey(ui, 'v')
+  expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('v 操作：有 session 的卡進操作頁，只列已有處理常式的「查看問題」', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40, { sessions: [card('perm'), card('reviewer')] }, { buckets: { ...demoPanel().buckets, sessions: [{ key: 'reviewer@1', name: 'reviewer', state: 'idle', detail: 'D3 未回', at: null }] } })
+  await ui.press({ key: 'name:reviewer@1' })
+  await hotkey(ui, 'v')
+  expect(await rowText(ui, 'action-hint')).toBe('↑↓ 選操作 · Enter 執行 · Esc 返回')
+  expect((await ui.find({ key: 'show:reviewer@1' }))!.props.label).toBe('查看問題')
   await ui.unmount()
 })

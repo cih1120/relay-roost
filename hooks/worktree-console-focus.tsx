@@ -1349,7 +1349,7 @@ export const register: Register = on => {
             return <Box key={`tab-slot:${item.id}`} flexDirection="row" flexShrink={0}>
               <Text color={BOARD_THEME.ornament}>{`${i ? ' ' : ''}${wall} ${gem} `}</Text>
               {shown && <Text color={BOARD_THEME.text1} bold>{labels[i]!}</Text>}
-              <Button key={`tab:${item.id}`} label={shown ? '' : labels[i]!} plain color={shown ? undefined : BOARD_THEME.text3} onPress={() => pickTaskTab(item.id)} />
+              <Button key={`tab:${item.id}`} label={shown ? '' : labels[i]!} plain dimColor={!shown} onPress={() => pickTaskTab(item.id)} />
               <Text color={BOARD_THEME.ornament}>{` ${gem} ${wall}`}</Text>
             </Box>
           })}
@@ -1595,7 +1595,7 @@ export const register: Register = on => {
             {!!lead && <Text> </Text>}
             <Text color={icon.color}>{`${icon.glyph} `}</Text>
             <Text color={info.tone}>{`${wordText} `}</Text>
-            <Button key={`name:${card.key}`} label={name} plain color={BOARD_THEME.text1} autoFocus={chosen ? true : undefined} onPress={pickTaskCard(card.key)} />
+            <Button key={`name:${card.key}`} label={name} plain autoFocus={chosen ? true : undefined} onPress={pickTaskCard(card.key)} />
             <Text>{' '.repeat(spacer)}</Text>
             {wide && hasBar && segments('bar', parts)}
             {wide && hasBar && <Text>{' '}</Text>}
@@ -1651,11 +1651,11 @@ export const register: Register = on => {
       }
       const keyRows = (second: unknown) => <Box key="task-keys" flexDirection="column" height={2} width={cols} flexShrink={0}>
         <Box key="task-keys-1" flexDirection="row" height={1} width={cols}>
-          <Button key="density" label="d 密集" plain color={BOARD_THEME.text3} onPress={() => toggle('dense')} />
+          <Button key="density" label="d 密集" plain dimColor onPress={() => toggle('dense')} />
           {quiet('sep1', ' · ')}
-          <Button key="legend" label="l 圖例" plain color={BOARD_THEME.text3} onPress={() => toggle('legend')} />
+          <Button key="legend" label="l 圖例" plain dimColor onPress={() => toggle('legend')} />
           {quiet('sep2', ' · ')}
-          <Button key="detail-mode" label="v 操作" plain color={BOARD_THEME.text3} onPress={() => toggleActions()} />
+          <Button key="detail-mode" label="v 操作" plain dimColor onPress={() => toggleActions()} />
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>
@@ -1672,7 +1672,7 @@ export const register: Register = on => {
           ? Array.from({ length: LEGEND_PAIRS.length / 2 }, (_, i) => [LEGEND_PAIRS[i * 2]!, LEGEND_PAIRS[i * 2 + 1]!] as const)
           : LEGEND_PAIRS.map(pair => [pair] as const)
         return <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? bodyRows : undefined}>
-          <Box key="legend-back" height={1} flexShrink={0}><Button key="legend" label="l／Esc 返回" plain color={BOARD_THEME.text3} onPress={() => toggle('legend')} /></Box>
+          <Box key="legend-back" height={1} flexShrink={0}><Button key="legend" label="l／Esc 返回" plain dimColor onPress={() => toggle('legend')} /></Box>
           <Box key="legend-hotkey" height={0} overflow="hidden"><Button key="hotkey:legend" hotkey="l" label="" plain onPress={() => toggle('legend')} /></Box>
           {grid.map((pair, i) => <Box key={`legend-row:${i}`} flexDirection="row" height={1} flexShrink={0}>
             {cell(pair[0])}
