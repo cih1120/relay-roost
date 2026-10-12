@@ -1496,12 +1496,25 @@ export const register: Register = on => {
     if ((tab === 'task' || tab === 'todo') && focus.taskBoard) {
       const model = focus.taskBoard
       const buckets = panelBuckets()
-      if (cols < 36 || dock && bodyRows < 24) {
+      // Header, blank, tabs and rule, blank above; the ↓ row, the strip and the two key rows below; and one two-row card in between.
+      const minRows = 5 + 1 + stripRows + 2 + 2
+      if (cols < 36) {
         ring = []
         taskWindow = null
         visibleTasks = []
         syncAnimation($, true)
-        return <Text color={BOARD_THEME.blocked}>{cols < 36 ? `視窗太窄（${cols} 欄，最少 36）` : `視窗太矮（${bodyRows} 列，最少 24）`}</Text>
+        return <Text color={BOARD_THEME.blocked}>{`視窗太窄（${cols} 欄，最少 36）`}</Text>
+      }
+      if (dock && bodyRows < minRows) {
+        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...commanderKeys]
+        taskWindow = null
+        visibleTasks = []
+        syncAnimation($, true)
+        return <Box flexDirection="column" height={bodyRows} overflow="hidden">
+          <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`視窗太矮（${bodyRows} 列，最少 ${minRows}）`, cols)}</Text></Box>
+          {taskTabs({ arrow: '↓', n: 0, show: false })}
+          {commanderStrip()}
+        </Box>
       }
       const text = (key: string, value: string, color: string = BOARD_THEME.text1, bold = false, backgroundColor?: string) => (
         <Box key={key} height={1} width={cols} flexShrink={0}>

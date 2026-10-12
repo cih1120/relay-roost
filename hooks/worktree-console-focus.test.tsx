@@ -2801,9 +2801,35 @@ test('視窗太窄：整個面板換成一行警示', async ($, on) => {
   await ui.unmount()
 })
 
-test('視窗太矮：docked 面板換成一行警示', async ($, on) => {
-  const { ui } = await demoUi($, on, 46, 20)
-  expect(await texts(ui)).toEqual(['視窗太矮（20 列，最少 24）'])
+// Fixed rows (header, blank, tabs, rule, blank, ↓ row, strip, two key rows) plus a two-row card: 12 at 46 columns (two strip rows), 11 at 80.
+test('視窗高度：半高的 Herdr 分割（約 17 列）照常畫出完整版面並開窗', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 17)
+  expect(await ui.find({ key: 'short-notice' })).toBeUndefined()
+  expect(await rowText(ui, 'task-header')).toContain('更新')
+  expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(17 - 5 - (1 + 2 + 2))
+  expect(await rowText(ui, 'task-more')).toMatch(/↓ \d+$/)
+  expect(await ui.find({ key: 'commander:pin' })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const [cols, min] of [[46, 12], [80, 11]] as const) {
+  test(`視窗高度：${cols} 欄剛好放得下固定列加一張卡的最小高度（${min} 列）照常畫`, async ($, on) => {
+    const { ui } = await demoUi($, on, cols, min)
+    expect(await ui.find({ key: 'short-notice' })).toBeUndefined()
+    expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(2)
+    await ui.unmount()
+  })
+}
+
+test('視窗太矮：低於最小高度時保留分頁列與本視窗按鈕，分頁仍可切換', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 11)
+  expect(await rowText(ui, 'short-notice')).toBe('視窗太矮（11 列，最少 12）')
+  expect(await rowText(ui, 'tabs')).toBe(' │ ⋄ 工作線 ⋄ │     待辦 4')
+  expect(await ui.find({ key: 'commander:pin' })).toBeDefined()
+  expect(await ui.find({ key: 'commander:ping' })).toBeDefined()
+  expect(await ui.find({ key: 'task-window' })).toBeUndefined()
+  await ui.press({ key: 'tab:todo' })
+  expect(await rowText(ui, 'tabs')).toContain('│ ⋄ 待辦 4 ⋄ │')
   await ui.unmount()
 })
 
