@@ -353,7 +353,7 @@ type BarPart = [string, string]
 // Six-cell status word: the ideographic space pads a two-character word the way the demo does.
 const wordCell = (word: string) => word + '　'.repeat(Math.max(0, Math.floor((6 - width(word)) / 2)))
 const ageText = (at: number | null, now: number, suffix = '') => {
-  if (at === null) return '—'
+  if (at == null || !Number.isFinite(at) || !Number.isFinite(now)) return '—'
   const minutes = Math.max(0, Math.floor((now - at) / 60000))
   return minutes < 1 ? '剛剛' : minutes < 60 ? `${minutes} 分${suffix}` : `${Math.floor(minutes / 60)} 小時${suffix}`
 }
@@ -812,7 +812,17 @@ async function focusSel($: EngineInterface, at: number, gen: number) {
   $.ui.invalidate('ui.render')
 }
 
+export type CloseStep = 'legend' | 'detail' | 'close'
+// A person's close first steps back out of an overlay, one page per Esc; only a pane opened for a bound task (closeOnEscape) refuses the close while it does.
+export function closeStep({ legend, detail, bound, person }: { legend: boolean; detail: boolean; bound: boolean; person: boolean }): { step: CloseStep; refusal: boolean } {
+  if (!person) return { step: 'close', refusal: false }
+  if (legend) return { step: 'legend', refusal: true }
+  if (detail) return { step: 'detail', refusal: bound }
+  return { step: 'close', refusal: false }
+}
+
 async function openPane($: EngineInterface) {
+  legendOverlay = false
   showTab(focus.taskBoard ? 'task' : 'pending')
   startRepin()
   // Asked within the press itself, so the engine seats the pane at any width; an open after an await counts as unasked.
@@ -1024,17 +1034,20 @@ export const register: Register = on => {
 
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) {
-      if (legendOverlay && e.origin.kind === 'person') {
+      const { step, refusal } = closeStep({ legend: legendOverlay, detail: detailNavigation, bound: !!focus.taskBoard, person: e.origin.kind === 'person' })
+      if (step === 'legend') {
         legendOverlay = false
         $.ui.invalidate('ui.render')
         return { value: undefined }
       }
-      if (detailNavigation && e.origin.kind === 'person') {
+      if (step === 'detail') {
         detailNavigation = false
         const key = tab === 'task' ? taskSel : sel
         $.ui.invalidate('ui.render')
         if (key) await $.ui.focus({ requestId: PANE, key: `name:${key}` }).catch(() => {})
-        return { value: undefined }
+        // A pane that asked for Esc (a bound task) refuses the close; an unbound one answers as it did before, with no answer.
+        if (refusal) return { value: undefined }
+        return
       }
       paneOpen = false
       paneKeys = []
@@ -1613,7 +1626,7 @@ export const register: Register = on => {
         const match = primaryRow.sessionId ? sessions().find(s => s.sessionId === primaryRow.sessionId) : undefined
         if (match) void printCard($, match)
         else if (primaryRow.kind === 'question') $.ui.toast(primaryRow.name)
-        else if (byKey(focus.current)) void printCard($, byKey(focus.current)!)
+        else $.ui.toast(`找不到「${primaryRow.name}」的 session，沒有動作`)
       }
       const pressLater = () => void act($, ['focus-later'])
       const hotkeys = <Box key="task-hotkeys" height={0} overflow="hidden" flexShrink={0}>

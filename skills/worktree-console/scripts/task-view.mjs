@@ -200,7 +200,9 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       const items = folder.state.items.filter(item => item.kind === "leaf" && item.lineId === line?.line);
       section.cards.push({ key: session.paneKey, name: session.branch ?? line?.["白話任務名"] ?? "session", line: line?.line ?? null, lineState: items.length && items.every(item => item.status === "done") ? "done" : "unknown", sessionState: key, detail: session.status?.raw ?? "", star: 0, session, sessionId: session.agent?.sessionId, at: session.agent?.stateStartedAt ?? null });
     }
-    const buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf });
+    // The 工作線 rows are extra to the board: one record they cannot read leaves them empty instead of failing the text board and the events too.
+    let buckets;
+    try { buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf }); } catch { buckets = { attention: [], lines: [], sessions: [], runs: [] }; }
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);

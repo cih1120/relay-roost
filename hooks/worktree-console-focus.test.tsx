@@ -3,7 +3,7 @@ import type { Mounted, Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { BOARD_THEME } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
-import { inViewport, focusBandRows } from './worktree-console-focus.tsx'
+import { closeStep, inViewport, focusBandRows } from './worktree-console-focus.tsx'
 import { THEMES } from './console-theme.ts'
 import { statusCell, columns } from './status-view.ts'
 import { scenarios, cases, unknown, doneStars } from '../test/fixtures/generated/task-m3b-focus.mjs'
@@ -3531,3 +3531,47 @@ for (const variant of Object.keys(commanderVariants)) {
     expect(seen).toEqual(Object.fromEntries(Object.entries(SESSION_TAB_ROWS_WITH_COMMANDER).filter(([key]) => key.startsWith(`${variant}:`))))
   })
 }
+
+// The test engine cannot raise `ui.close`, so the order Esc walks (legend, action page, then the pane) is pinned on its decision.
+test('Esc／關閉：綁任務的窗格先退出圖例、再退出操作頁、第二下才真的關；退出時回 {value: undefined} 拒絕關閉', () => {
+  const bound = { bound: true, person: true }
+  expect(closeStep({ ...bound, legend: true, detail: false })).toEqual({ step: 'legend', refusal: true })
+  expect(closeStep({ ...bound, legend: false, detail: true })).toEqual({ step: 'detail', refusal: true })
+  expect(closeStep({ ...bound, legend: false, detail: false })).toEqual({ step: 'close', refusal: false })
+  expect(closeStep({ ...bound, legend: true, detail: true }).step).toBe('legend')
+})
+
+test('Esc／關閉：未綁任務的窗格與 4ea46f0 相同，離開操作頁不拒絕關閉（沒有回覆）；程式關閉一律直接關', () => {
+  expect(closeStep({ bound: false, person: true, legend: false, detail: true })).toEqual({ step: 'detail', refusal: false })
+  expect(closeStep({ bound: false, person: true, legend: false, detail: false })).toEqual({ step: 'close', refusal: false })
+  for (const bound of [true, false]) expect(closeStep({ bound, person: false, legend: true, detail: true })).toEqual({ step: 'close', refusal: false })
+})
+
+test('重開窗格：上次留在圖例頁，再開同一個任務時回到面板', async ($, on) => {
+  const { w, ui } = await demoUi($, on, 46, 40)
+  await hotkey(ui, 'l')
+  expect(await ui.find({ key: 'legend-back' })).toBeDefined()
+  await openPane($)
+  expect(await ui.find({ key: 'legend-back' })).toBeUndefined()
+  expect(await rowText(ui, 'tabs')).toContain('工作線')
+  expect(w.opened.at(-1)).toMatchObject({ id: PANE, closeOnEscape: true })
+  await ui.unmount()
+})
+
+test('9 檢查：待決列沒有 session id 時只跳提示，不去看別的 session', async ($, on) => {
+  const focus = liveFocus('perm', [card('perm')], { attention: [{ key: 'ghost@1', kind: 'waiting', name: '失聯的會話', sessionId: null }] })
+  const { w, ui } = await liveUi($, on, focus)
+  await ui.press({ key: 'pending-show' })
+  expect(w.toasts).toContain('找不到「失聯的會話」的 session，沒有動作')
+  expect(w.shown).toEqual([])
+  expect(w.calls.filter(call => call[0] !== 'focus')).toEqual([])
+  await ui.unmount()
+})
+
+test('缺少時間的卡片寫「—」，不印 NaN', async ($, on) => {
+  const focus = liveFocus('perm', [card('perm')], { sessions: [{ key: 'x@1', name: '沒時間', state: 'idle', detail: '' }], lines: [{ key: 'line:n', name: '沒開始', state: 'working', detail: '', executor: null }] })
+  const { ui } = await liveUi($, on, focus)
+  const rows = [await rowText(ui, 'task-row:lines:0'), await rowText(ui, 'task-row:sessions:0')]
+  for (const row of rows) { expect(row).not.toContain('NaN'); expect(row.endsWith('—')).toBe(true) }
+  await ui.unmount()
+})

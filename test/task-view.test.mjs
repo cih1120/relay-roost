@@ -482,3 +482,13 @@ test("只有 Markdown 的任務（沒有 canonical state）也帶 buckets：sess
   ]);
   assert.deepEqual(buckets.runs, []);
 });
+
+test("一筆讀不懂的記錄只讓工作線 buckets 變空，文字看板與其他欄位照常", () => {
+  const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { lines: [], questions: [], runs: [] });
+  const view = forkTaskStateView(state);
+  state.lines = [null];
+  const model = taskBoardModel({ folder: { dir: "/demo", name: "任務", lines: [], view, state, problems: [] }, sessions: [], self: { handle: "console" }, now });
+  assert.deepEqual(model.buckets, { attention: [], lines: [], sessions: [], runs: [] });
+  assert.equal(model.todos.length, 1);
+  assert.ok(taskBoardText(model, 46).length > 0);
+});
