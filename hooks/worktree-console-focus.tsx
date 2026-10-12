@@ -1670,7 +1670,7 @@ export const register: Register = on => {
           <Box key="legend-hotkey" height={0} overflow="hidden"><Button key="hotkey:legend" hotkey="l" label="" plain onPress={() => toggle('legend')} /></Box>
           {grid.map((pair, i) => <Box key={`legend-row:${i}`} flexDirection="row" height={1} flexShrink={0}>
             {cell(pair[0])}
-            {pair[1] && <Text>{' '.repeat(Math.max(1, column - width(`${pair[0][0]} ${pair[0][1]}`)))}</Text>}
+            {pair[1] && <Text>{' '.repeat(Math.max(1, column - 2 - width(pair[0][1])))}</Text>}
             {pair[1] && cell(pair[1])}
           </Box>)}
           {LEGEND_HELP.map((line, i) => <Box key={`legend-help:${i}`} height={1} flexShrink={0}><Text color={BOARD_THEME.text2} wrap="truncate-end">{cut(line, cols)}</Text></Box>)}
