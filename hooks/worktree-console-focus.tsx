@@ -1870,14 +1870,15 @@ export const register: Register = on => {
         }
         layout.live.forEach((node, i) => group(node, false, i === layout.live.length - 1, i < layout.live.length - 1))
         if (layout.terminal) {
+          const completedTail = ` 項 ${todoCompletedOpen ? '▾' : '▸'}`
           const pressCompleted = select('todo:completed', () => { todoCompletedOpen = !todoCompletedOpen })
           add(<Box key="todo-completed-gap" height={1} flexShrink={0} />)
           add(<Box key="todo-completed" flexDirection="row" height={1} width={cols} backgroundColor={todoSel === 'todo:completed' ? BOARD_THEME.SEL : undefined} flexShrink={0}>
             {rowLabel('todo:completed', '已完成', BOARD_THEME.text2, todoSel === 'todo:completed', pressCompleted)}
             <Text> </Text>
             {count('n', layout.completed)}
-            <Text color={BOARD_THEME.text2}>{` 項 ${todoCompletedOpen ? '▾' : '▸'}`}</Text>
-            <Text>{' '.repeat(Math.max(0, cols - width('已完成') - 1 - width(String(layout.completed)) - 4))}</Text>
+            <Text color={BOARD_THEME.text2}>{completedTail}</Text>
+            <Text>{' '.repeat(Math.max(0, cols - width('已完成') - 1 - width(String(layout.completed)) - width(completedTail)))}</Text>
           </Box>, [], { key: 'todo:completed', press: pressCompleted })
           if (todoCompletedOpen) layout.done.forEach((node, i) => group(node, true, i === layout.done.length - 1, i < layout.done.length - 1))
         }

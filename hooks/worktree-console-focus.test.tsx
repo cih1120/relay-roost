@@ -3625,6 +3625,19 @@ test('待辦分頁：還有 N 項按整棵子樹判斷，需要處理與帶 ✶ 
   await ui.unmount()
 })
 
+for (const cols of [46, 80]) for (const count of [3, 12]) test(`待辦分頁：已完成列在 ${cols} 欄、${count} 項時，展開與收合的內容寬度都剛好是欄數`, async ($, on) => {
+  const shipped = Array.from({ length: count }, (_, i) => node(`s${i}`, 'done', { tone: 'done', progress: { done: 1, total: 1 } }))
+  const { ui } = await demoUi($, on, cols, 40, {}, { todos: shipped })
+  await hotkey(ui, 'g')
+  for (const state of ['▸', '▾']) {
+    const row = (await ui.find({ key: 'todo-completed' }))!.text
+    expect(row.trimEnd()).toBe(`已完成 ${count} 項 ${state}`)
+    expect(cardWidth(row), state).toBe(cols)
+    await ui.press({ key: 'todo:completed' })
+  }
+  await ui.unmount()
+})
+
 const manyLines = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `line:m${i}`, name: `線${i}`, state: 'working', detail: `細節${i}`, executor: null, at: minutesAgo(3), progress: { done: 1, total: 3 } }))
 const drawnLines = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).map(box => box.key ?? '').filter(key => /^task-card:lines:\d+$/.test(key)).map(key => Number(key.split(':')[2]))
 const selectedCards = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^task-card:/.test(box.key ?? '')).map(box => box.key!)
