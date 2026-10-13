@@ -390,24 +390,37 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
 
 async function isolatedSource(t, root, env) {
   const log = fs.openSync(path.join(root, "source.log"), "w");
-  const source = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/worktree-console/m2-source.mjs", import.meta.url)), root], { env, detached: true, stdio: ["ignore", log, log] });
+  const source = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/worktree-console/m2-source.mjs", import.meta.url)), root, String(process.pid)], { env, detached: true, stdio: ["ignore", log, log] });
   fs.closeSync(log);
   source.unref();
-  t.after(async () => {
-    const observed = spawnSync("ps", ["-p", String(source.pid), "-o", "stat="], { encoding: "utf8" });
-    if (observed.status === 0 && !observed.stdout.trim().startsWith("Z")) {
-      try { process.kill(-source.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
-    }
-    await waitForProcessExit(source.pid);
-  });
   const ready = path.join(root, "source-ready.json");
+  // Registered before any wait or assertion so pass, fail and a missed readiness all reach it. The group is killed even when its
+  // leader is already gone, because a leader that died alone leaves the child running; macOS answers EPERM when only zombies remain.
+  t.after(async () => {
+    try { process.kill(-source.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH" && error.code !== "EPERM") throw error; }
+    const childPid = fs.existsSync(ready) ? JSON.parse(fs.readFileSync(ready)).childPid : null;
+    if (childPid) try { process.kill(childPid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    await waitForProcessExit(source.pid);
+    if (childPid) await waitForProcessExit(childPid);
+  });
   const deadline = Date.now() + 5000;
   while (!fs.existsSync(ready) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(fs.existsSync(ready), "來源程序須啟動 child");
-  const ids = JSON.parse(fs.readFileSync(ready));
-  t.after(() => { try { process.kill(ids.childPid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; } });
-  return ids;
+  return JSON.parse(fs.readFileSync(ready));
 }
+
+test("M2 來源程序在測試程序消失後自行結束，不留下 detached 程序", async (t) => {
+  const { root } = setup(t);
+  const parent = spawn(process.execPath, ["-e", "setTimeout(() => {}, 100)"], { stdio: "ignore" });
+  const exited = new Promise((resolve) => parent.once("exit", resolve));
+  const source = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/worktree-console/m2-source.mjs", import.meta.url)), root, String(parent.pid)], { env: process.env, detached: true, stdio: "ignore" });
+  source.unref();
+  t.after(() => { try { process.kill(-source.pid, "SIGKILL"); } catch {} });
+  await exited;
+  await waitForProcessExit(source.pid);
+  const ready = path.join(root, "source-ready.json");
+  if (fs.existsSync(ready)) await waitForProcessExit(JSON.parse(fs.readFileSync(ready)).childPid);
+});
 
 test("M2 fake pane close 確實終止來源程序群組與 child", async (t) => {
   const { root } = setup(t);
@@ -639,4 +652,9 @@ for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省�
   assert.equal(JSON.parse(replay.stdout).result.status, "interrupted");
   assert.equal(readTask(root).runs[0].nextAction, "核對日誌並重開工作");
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行中斷/);
+});
+
+test.after(() => {
+  const mine = spawnSync("ps", ["-eo", "pid,command"], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.includes("m2-source") && line.trimEnd().endsWith(` ${process.pid}`));
+  assert.deepEqual(mine, [], "本檔啟動的 m2-source 不得殘留");
 });

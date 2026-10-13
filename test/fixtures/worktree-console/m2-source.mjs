@@ -7,7 +7,12 @@ import { readTask } from "../../../skills/worktree-console/scripts/task-store.mj
 import { runHerdr } from "../../../skills/worktree-console/scripts/herdr.mjs";
 
 const root = process.argv[2];
+const parent = Number(process.argv[3]);
 const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+// Detached, so the test cannot count on a signal if it dies early: leave when the test process is gone or after a hard deadline.
+const bye = () => { child.kill("SIGKILL"); process.exit(0); };
+setTimeout(bye, 120_000).unref();
+setInterval(() => { try { process.kill(parent, 0); } catch { bye(); } }, 200);
 // The test waits for this file to exist and then parses it, so it must appear complete: write aside, then rename.
 fs.writeFileSync(path.join(root, "source-ready.tmp"), JSON.stringify({ sourcePid: process.pid, childPid: child.pid }));
 fs.renameSync(path.join(root, "source-ready.tmp"), path.join(root, "source-ready.json"));
