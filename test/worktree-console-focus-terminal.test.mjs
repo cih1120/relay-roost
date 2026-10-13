@@ -394,6 +394,30 @@ test("真實終端：host 焦點確實在選中的待辦列，Enter 只收合那
   } finally { await terminal.close(); }
 });
 
+// ctrl+x tab hands the keys to the prompt; a click on the pane's blank body gives them back, with the selection kept.
+for (const [tab, key] of [["task", null], ["todo", "g"]]) {
+  test(`真實終端：提示字元有鍵盤時${tab === "task" ? "工作線" : "待辦"}選中列沒有 SEL 底色，窗格拿回鍵盤後同一列的 SEL 回來`, { timeout: 60_000 }, async () => {
+    const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+    try {
+      await terminal.open();
+      await taskStep(terminal, key, tab, "group0");
+      await taskStep(terminal, "Down", tab, "group1");
+      terminal.tmux("send-keys", "-t", "fixture:0.0", "C-x");
+      await new Promise(resolve => setTimeout(resolve, 300));
+      terminal.tmux("send-keys", "-t", "fixture:0.0", "Tab");
+      await terminal.waitFor(() => {
+        const state = taskSelection(terminal);
+        return state.tab === tab && state.selected === undefined;
+      }, "提示字元拿走鍵盤後面板不應有 SEL 列");
+      const away = taskSelection(terminal);
+      assert.ok(away.screen.includes("group1"), "列仍畫在面板裡");
+      terminal.tmux("send-keys", "-t", "fixture:0.0", "-l", "\x1b[<0;120;28M\x1b[<0;120;28m");
+      await taskStep(terminal, null, tab, "group1");
+      await taskStep(terminal, "Down", tab, "group2");
+    } finally { await terminal.close(); }
+  });
+}
+
 test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁與選取留著", { timeout: 60_000 }, async () => {
   const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
   try {
