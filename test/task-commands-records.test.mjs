@@ -210,3 +210,12 @@ test("reduced rename: same commandId with actor keys reordered replays; a differ
   const conflict = rename(task, { ...renameEnvelope(task, "r1", { host: "local", id: "task-cli" }, "別的標題"), expectedRevision: revision - 1 });
   assert.equal(conflict.error?.code, "COMMAND_ID_CONFLICT");
 });
+
+test("reduced rename: actor with an unexpected key is INVALID_COMMAND, file byte-identical", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const file = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(file);
+  const { error } = rename(task, renameEnvelope(task, "r2", { host: "local", id: "task-cli", unexpected: true }, "新標題"));
+  assert.equal(error?.code, "INVALID_COMMAND");
+  assert.deepEqual(fs.readFileSync(file), before);
+});

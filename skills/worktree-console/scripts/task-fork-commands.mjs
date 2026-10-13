@@ -151,6 +151,7 @@ export function forkOperation(root, state, command, data, now) {
 export function executeCoreOrRename(root, command, envelope = {}, options = {}) {
   if (command !== "rename") return executeCoreCommand(root, command, envelope, options);
   keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
+  keys(envelope.actor, ["host", "id"]); text(envelope.actor.host, "actor.host"); text(envelope.actor.id, "actor.id");
   const requestHash = createHash("sha256").update(JSON.stringify(canonical({ command, actor: envelope.actor, data: envelope.data }))).digest("hex");
   return commitTask(root, { ...envelope, command, requestHash, fault: options.fault, generate: (state) => generateCoreViews(root, state, options.viewFault),
     apply: (state, now) => {
