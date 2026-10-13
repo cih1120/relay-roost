@@ -58,7 +58,7 @@ import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
 import { taskBoardModel, taskBoardText, rekeyBuckets } from "./task-view.mjs";
-import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro } from "./task-home.mjs";
+import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro, unboundInTaskFolder } from "./task-home.mjs";
 import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
@@ -286,6 +286,8 @@ async function board() {
     intro.lines.forEach((line) => console.log(line));
     return;
   }
+  const misplaced = unboundInTaskFolder(readCommanderScope());
+  if (misplaced) fail(misplaced);
   const data = load({ withTitles: true, register: true });
   registerConsole({ handle: data.self.handle, paneKey: data.self.paneKey, repo: data.launchRepo });
   if (data.scope.task) {

@@ -617,7 +617,7 @@ function globalConsole(t) {
     return child;
   }
   const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
-  const watchRun = (args = []) => w.run(watch, args, { timeout: 30000, killSignal: "SIGKILL" });
+  const watchRun = (args = [], options = {}) => w.run(watch, args, { timeout: 30000, killSignal: "SIGKILL", ...options });
   const managedFiles = () => {
     const found = [];
     const walk = (dir) => { for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) { if (e.name === ".git") continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.name === "managed.json") found.push(p); } };
@@ -707,6 +707,43 @@ test("自己的 registry 登記格式壞掉時範圍落在 global：--takeover �
   assert.equal(res.status, 1, res.stdout + res.stderr);
   assert.match(res.stdout, REFUSED);
   assert.equal(g.alive(old), true);
+});
+
+const IN_TASK = (task) => `這個分頁在任務資料夾 ${task} 裡但沒有綁定：先 console.mjs task-bind ${task}`;
+
+test("cwd 在已登記任務資料夾內的未綁定分頁：board 與 watch 都拒絕並指出 task-bind", (t) => {
+  const g = globalConsole(t);
+  const lines = path.join(g.f.taskA, "lines");
+  fs.mkdirSync(lines);
+  for (const cwd of [g.f.taskA, lines]) {
+    const board = g.w.run(path.join(scripts, "console.mjs"), ["board", "--repo", g.w.app], { timeout: 30000, cwd });
+    assert.ok((board.stdout + board.stderr).includes(IN_TASK(g.f.taskA)), board.stdout + board.stderr);
+    const watch = g.watchRun([], { cwd });
+    assert.equal(watch.status, 1, watch.stdout + watch.stderr);
+    assert.ok(watch.stdout.includes(IN_TASK(g.f.taskA)), watch.stdout);
+  }
+  assert.equal(fs.existsSync(g.consolesFile), false, "被拒絕的分頁沒有被登記成中控台");
+  assert.deepEqual(g.managedFiles(), []);
+});
+
+test("cwd 在 repo checkout 的未綁定分頁照常是全機中控台", (t) => {
+  const g = globalConsole(t);
+  const board = g.w.run(path.join(scripts, "console.mjs"), ["board", "--repo", g.w.app], { timeout: 30000 });
+  assert.equal(board.status, 0, board.stdout + board.stderr);
+  assert.doesNotMatch(board.stdout + board.stderr, /沒有綁定：先/);
+  assert.ok(JSON.parse(fs.readFileSync(g.consolesFile, "utf8")).includes("w3:p1"));
+  const watch = g.watchRun();
+  assert.doesNotMatch(watch.stdout, /沒有綁定：先/);
+  assert.equal(watch.status, 0, watch.stdout + watch.stderr);
+});
+
+test("已綁定任務的分頁，cwd 在任務資料夾內照常運作", (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const board = g.w.run(path.join(scripts, "console.mjs"), ["board", "--repo", g.w.app], { timeout: 30000, cwd: g.f.taskA });
+  assert.equal(board.status, 0, board.stdout + board.stderr);
+  assert.doesNotMatch(board.stdout + board.stderr, /沒有綁定：先/);
 });
 
 const consoleScript = path.join(scripts, "console.mjs");
