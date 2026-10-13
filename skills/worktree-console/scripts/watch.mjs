@@ -82,7 +82,7 @@ for (;;) {
     process.exit(1);
   }
   if (scope && data.scope.key !== scope.key) {
-    console.log("[watch] 任務範圍已變更，停止 watcher");
+    console.log(`[watch] 任務範圍已變更：${scope.key} → ${data.scope.key}，停止 watcher`);
     process.exit(1);
   }
   if (!scope) {

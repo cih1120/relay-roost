@@ -45,7 +45,7 @@ function fixture(t) {
 }
 const target = (handle, cwd, alive = true) => ({ handle, cwd, alive });
 
-function world(f) {
+function world(f, { consoleSkill = false } = {}) {
   fs.mkdirSync(f.taskA, { recursive: true });
   fs.mkdirSync(f.taskB, { recursive: true });
   fs.writeFileSync(path.join(f.taskA, "board.md"), "## 活著的線\n");
@@ -71,6 +71,7 @@ function world(f) {
   fs.mkdirSync(project, { recursive: true });
   for (const [, , id] of specs) fs.writeFileSync(path.join(project, `${id}.jsonl`), [
     { type: "user", timestamp: new Date(Date.now() - KEEPALIVE_AFTER_MS - 120000).toISOString(), message: { role: "user", content: "請完成任務。" } },
+    ...(consoleSkill && id === "self" ? [{ type: "user", message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /x/skills/worktree-console\n\n# Worktree Console" }] } }] : []),
     { type: "assistant", timestamp: new Date(Date.now() - KEEPALIVE_AFTER_MS - 60000).toISOString(), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "完成。" }] } },
   ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
   const calls = () => fs.existsSync(path.join(f.env.FAKE_HERDR_DIR, "calls.log")) ? fs.readFileSync(path.join(f.env.FAKE_HERDR_DIR, "calls.log"), "utf8").trim().split("\n").map(JSON.parse) : [];
@@ -644,7 +645,7 @@ async function waitScopeFile(check, watcher) {
 
 test("watcher 無法確認範圍時重試後退出，不建立任何鎖或登記", (t) => {
   const f = fixture(t);
-  const w = world(f);
+  const w = world(f, { consoleSkill: true });
   fs.rmSync(f.registry, { recursive: true });
   fs.writeFileSync(f.registry, "不是目錄");
   f.env.WATCH_SCOPE_RETRY_MS = "10";
@@ -653,12 +654,13 @@ test("watcher 無法確認範圍時重試後退出，不建立任何鎖或登記
   assert.match(result.stdout, /^\[watch\] 任務範圍無法確認：.*ENOTDIR/m);
   assert.equal(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: "global" })), false);
   assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "scopes")), false);
-  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json")), false);
+  const consoles = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  assert.equal((fs.existsSync(consoles) ? JSON.parse(fs.readFileSync(consoles, "utf8")) : []).includes("w1:p1"), false);
 });
 
 test("watcher 首輪範圍讀取失敗，重試恢復後只鎖定任務", async (t) => {
   const f = fixture(t);
-  const w = world(f);
+  const w = world(f, { consoleSkill: true });
   const saved = `${f.registry}-saved`;
   fs.renameSync(f.registry, saved);
   fs.writeFileSync(f.registry, "不是目錄");
@@ -673,6 +675,8 @@ test("watcher 首輪範圍讀取失敗，重試恢復後只鎖定任務", async 
   fs.renameSync(saved, f.registry);
   const taskLock = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: f.taskA });
   await waitScopeFile(() => fs.existsSync(taskLock), watcher);
+  const consoles = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  await waitScopeFile(() => fs.existsSync(consoles) && JSON.parse(fs.readFileSync(consoles, "utf8")).includes("w1:p1"), watcher);
   assert.equal(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: "global" })), false);
   watcher.child.kill("SIGTERM");
   await watcher.exited;
@@ -689,7 +693,7 @@ test("watcher 執行中重新綁定任務立即退出並釋放原鎖", async (t)
   f.register("a", f.taskB, "w1:p1", "self");
   const [code] = await watcher.exited;
   assert.equal(code, 1, watcher.output());
-  assert.match(watcher.output(), /^\[watch\] 任務範圍已變更，停止 watcher$/m);
+  assert.ok(watcher.output().split("\n").includes(`[watch] 任務範圍已變更：${f.taskA} → ${f.taskB}，停止 watcher`), watcher.output());
   assert.equal(fs.existsSync(taskLock), false);
 });
 
