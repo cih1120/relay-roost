@@ -88,7 +88,10 @@ export function readJson(file, fallback) {
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(value, null, 2));
+  // Readers poll these files from other processes; rename keeps them from seeing a truncated one.
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
+  fs.renameSync(temp, file);
 }
 
 const configFile = () => path.join(handoffHome(), "config.json");
