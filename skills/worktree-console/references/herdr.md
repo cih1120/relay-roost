@@ -33,7 +33,7 @@ watcher 啟動與接手沿用 skill 的同範圍鎖：每個任務一支，未�
 ## 開工（取代 kickoff.md 的 orca 步驟）
 
 1. 讀票：`node <base>/scripts/linear.mjs issue <KEY-n>`。回傳已含母票（`母票：…`）與母票的 branch，不必另外反查；其餘對齊步驟照 `kickoff.md`。
-2. 鑰匙圈沒有 Linear key 時，`linear.mjs` 會報錯並把設定指令複製到剪貼簿：原樣轉貼它的輸出，請使用者自己在終端機貼上執行。**不要請使用者把 key 貼進對話，也不要自己跑 `security add-generic-password`。**
+2. 鑰匙圈沒有 Linear key 時，`linear.mjs` 會報錯並印出設定指令，不改剪貼簿：原樣轉貼它的輸出，請使用者自己在終端機執行。**不要請使用者把 key 貼進對話，也不要自己跑 `security add-generic-password`。**
 3. 開工：`console.mjs start --repo "$TARGET" --branch <預定 branch> --dir <資料夾名稱> [--ticket <母票號或 KEY-n> | --name <暱稱>] [--interview] -- "<首則指令>"`，再照 `kickoff.md` 第 3 步跑 `await-start`。`--ticket` 照 `kickoff.md` 第 1 步的規則：有母票（對齊時確認過）就帶母票號，否則帶這張票本身；首則指令也照第 4 步的母票寫法。`未開工：新分頁沒就緒` 時用 `herdr pane read` 看畫面，trust／onboarding 對話框用 `herdr pane send-keys` 回應後再送首則指令。
 
 ## 狀態怎麼判斷

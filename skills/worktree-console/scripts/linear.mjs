@@ -108,12 +108,6 @@ function todoLines(list) {
   return ["| 票號 | 標題 | 狀態 |", "| --- | --- | --- |", ...list.map((i) => `| ${i.identifier} | ${i.title.replace(/\|/g, "\\|")} | ${i.state?.name ?? "—"} |`)];
 }
 
-// Puts the setup command on the clipboard; the user runs it in their own terminal, where the key is typed unseen.
-function copySetup() {
-  const res = spawnSync(process.env.PBCOPY_BIN || "pbcopy", [], { input: SETUP, encoding: "utf8" });
-  return res.status === 0;
-}
-
 const USAGE = "用法：linear.mjs issue <票號> [--json]｜linear.mjs todo [--json]";
 
 async function main(argv) {
@@ -137,10 +131,9 @@ async function main(argv) {
     if (values.json) return console.log(JSON.stringify({ ok: false, error: { code: error.code, message: error.message } }));
     const key = ["linear_key_missing", "linear_key_invalid"].includes(error.code);
     if (!key) return console.log(`[linear] ${error.message}`);
-    const copied = copySetup();
     out([
       `[linear] ${error.message}。`,
-      copied ? "設定指令已用 pbcopy 複製到剪貼簿，請自己在終端機貼上執行，再依提示輸入 key（輸入時不會顯示）：" : "請自己在終端機執行下面這行，再依提示輸入 key（輸入時不會顯示）：",
+      "請自己在終端機執行下面這行，再依提示輸入 key（輸入時不會顯示）：",
       SETUP,
       "不要把 key 貼進 Claude 的對話。",
     ]);

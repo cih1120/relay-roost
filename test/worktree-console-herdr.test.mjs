@@ -620,7 +620,7 @@ function linearEnv(dir, { key = true } = {}) {
   fs.writeFileSync(pbcopy, `#!/bin/sh\ncat > "${dir}/clipboard"\n`);
   fs.chmodSync(security, 0o755);
   fs.chmodSync(pbcopy, 0o755);
-  return { ...clean(), SECURITY_BIN: security, PBCOPY_BIN: pbcopy };
+  return { ...clean(), SECURITY_BIN: security, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
 }
 
 function runLinear(args, env) {
@@ -634,15 +634,30 @@ function runLinear(args, env) {
   });
 }
 
-test("linear.mjs：鑰匙圈沒有 key 時報錯、用 pbcopy 複製設定指令，輸出不含 key", async () => {
+test("linear.mjs：鑰匙圈沒有 key 時印出設定指令、不改剪貼簿，輸出不含 key", async () => {
   const dir = fs.mkdtempSync(path.join(tmp, "lin-"));
   const res = await runLinear(["issue", "PROJ-1"], linearEnv(dir, { key: false }));
   assert.equal(res.code, 1);
   assert.match(res.out, /鑰匙圈裡沒有 Linear API key/);
-  assert.match(res.out, /設定指令已用 pbcopy 複製到剪貼簿/);
-  assert.equal(fs.readFileSync(path.join(dir, "clipboard"), "utf8"), 'security add-generic-password -U -s worktree-console-linear -a "$USER" -w');
+  assert.match(res.out, /請自己在終端機執行下面這行/);
+  assert.equal(fs.existsSync(path.join(dir, "clipboard")), false);
   const json = await runLinear(["todo", "--json"], linearEnv(dir, { key: false }));
   assert.deepEqual(JSON.parse(json.out).error.code, "linear_key_missing");
+});
+
+test("linear.mjs：無效 key 不覆寫原有剪貼簿", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "lin-"));
+  const env = linearEnv(dir);
+  fs.writeFileSync(path.join(dir, "clipboard"), "使用者原有內容");
+  const server = http.createServer((_req, res) => { res.writeHead(401); res.end("{}"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  env.LINEAR_API_URL = `http://127.0.0.1:${server.address().port}/graphql`;
+  try {
+    const result = await runLinear(["issue", "PROJ-1"], env);
+    assert.equal(result.code, 1);
+    assert.match(result.out, /請自己在終端機執行下面這行/);
+    assert.equal(fs.readFileSync(path.join(dir, "clipboard"), "utf8"), "使用者原有內容");
+  } finally { server.close(); }
 });
 
 test("linear.mjs：key 只放在 API 請求的標頭，issue 帶母票與子票、todo 只留排進 cycle 的", async () => {
