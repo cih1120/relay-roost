@@ -8,7 +8,9 @@ import { runHerdr } from "../../../skills/worktree-console/scripts/herdr.mjs";
 
 const root = process.argv[2];
 const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-fs.writeFileSync(path.join(root, "source-ready.json"), JSON.stringify({ sourcePid: process.pid, childPid: child.pid }));
+// The test waits for this file to exist and then parses it, so it must appear complete: write aside, then rename.
+fs.writeFileSync(path.join(root, "source-ready.tmp"), JSON.stringify({ sourcePid: process.pid, childPid: child.pid }));
+fs.renameSync(path.join(root, "source-ready.tmp"), path.join(root, "source-ready.json"));
 const timer = setInterval(async () => {
   if (!fs.existsSync(path.join(root, "close-source"))) return;
   clearInterval(timer);

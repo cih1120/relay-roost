@@ -601,7 +601,7 @@ for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省�
   fs.writeFileSync(file, JSON.stringify({ commandId: "啟動死亡案例", expectedRevision: readTask(root).revision, actor: owner, data: {
     id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
     hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test" },
-    launch: { cwd: root, argv: [process.execPath, "-e", `require('node:fs').writeFileSync(${JSON.stringify(payloadFile)},String(process.pid));setInterval(()=>{},1000)`],
+    launch: { cwd: root, argv: [process.execPath, "-e", `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(payloadFile + ".tmp")},String(process.pid));fs.renameSync(${JSON.stringify(payloadFile + ".tmp")},${JSON.stringify(payloadFile)});setInterval(()=>{},1000)`],
       report: { evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } },
   } }));
   const started = spawnSync(process.execPath, [consoleFile, "task", "run", "start", ...directoryArgs, `--file=${file}`], { env, encoding: "utf8" });
