@@ -157,3 +157,24 @@ test("a reduced task with a 39-cell title can be renamed, checked and upgraded",
   assert.equal(check([]).status, 0);
   assert.equal(task.state().title, "短標題");
 });
+
+test("reduced rename accepts a 30-cell title", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const file = path.join(task.root, "task-state.json");
+  const state = task.state();
+  state.title = "題".repeat(20);
+  fs.writeFileSync(file, JSON.stringify(state));
+  const result = cli(task, ["rename", "--title", "中".repeat(15)]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(task.state().title, "中".repeat(15));
+});
+
+test("reduced rename rejects a 31-cell title and leaves task-state.json byte-identical", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const file = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(file);
+  const result = cli(task, ["rename", "--title", "中".repeat(15) + "a"]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "INVALID_COMMAND");
+  assert.deepEqual(fs.readFileSync(file), before);
+});
