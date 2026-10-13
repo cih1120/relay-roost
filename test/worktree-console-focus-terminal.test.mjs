@@ -380,8 +380,13 @@ test("真實終端：host 焦點確實在選中的待辦列，Enter 只收合那
     await terminal.open();
     await taskStep(terminal, "g", "todo", "group0");
     await taskStep(terminal, "Down", "todo", "group1");
-    await taskStep(terminal, "Down", "todo", "group2");
-    await taskStep(terminal, "Up", "todo", "group1");
+    // Arrow keys move the selection by themselves; handing the keys away and back makes Enter depend on where the host focus landed.
+    terminal.tmux("send-keys", "-t", "fixture:0.0", "C-x");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    terminal.tmux("send-keys", "-t", "fixture:0.0", "Tab");
+    await terminal.waitFor(() => taskSelection(terminal).selected === undefined, "提示字元拿走鍵盤後面板不應有 SEL 列");
+    terminal.tmux("send-keys", "-t", "fixture:0.0", "-l", "\x1b[<0;120;28M\x1b[<0;120;28m");
+    await taskStep(terminal, null, "todo", "group1");
     terminal.tmux("send-keys", "-t", "fixture:0.0", "Enter");
     await terminal.waitFor(() => {
       const { screen } = taskSelection(terminal);
