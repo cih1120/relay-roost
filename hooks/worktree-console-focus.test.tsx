@@ -397,7 +397,7 @@ test('按 9 而沒印出：跳一次『<代號> 的題目沒印出，按 9 重�
   await ui.unmount()
 })
 
-test('按 9 時該代號已不在清單：跳一次提示，不送指令', async ($, on) => {
+test('按 9 時 task home 未設定：跳一次提示，不送指令', async ($, on) => {
   const w = world(focusOf('perm', ['focusui']))
   const clock = await start($, on, w)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
