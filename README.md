@@ -117,7 +117,7 @@ Fork 設定放在 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tas
 Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ✶ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 ### 外觀設定
 
-`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`theme` 與 `motion` 只作用在 `refined`，`fork` 外觀不讀這兩個欄位。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
+`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`motion` 只作用在 `refined`；`theme` 對 `fork` 只換配色（`dracula`、`gruvbox`、`light`，`neutral` 系列退回 `dracula`），專注帶與 commander 按鈕共用同一組色碼，所以一起換。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
 
 ## Appearance
 

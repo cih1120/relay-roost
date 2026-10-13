@@ -2,6 +2,7 @@
   "name": "worktree-console",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=22.18" },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:focus": "node test/fixtures/capture-m3b-focus.mjs && claude plugin test ."
