@@ -21,11 +21,11 @@ const session = (paneKey, kind = "waiting") => ({ paneKey, handle: paneKey, stat
 
 test("兩個任務範圍的 focus 狀態互不覆蓋：A 的延後與已回覆在 B 輪詢後仍在", (t) => {
   home(t);
-  saveFocus({ ...loadFocus(A), bumped: { "p1@1000": 5 }, answered: ["p1@1000"], reported: ["p1@1000"], replied: [{ paneKey: "p1", handle: "p1", at: 7 }], seen: { "p1@1000": 1 } }, A);
+  saveFocus({ ...loadFocus(A), bumped: { "p1@1000": 5 }, answered: ["p1@1000"], keepMe: ["p1@1000"], replied: [{ paneKey: "p1", handle: "p1", at: 7 }], seen: { "p1@1000": 1 } }, A);
   syncFocus([], { now: 2000, scope: B });
   syncFocus([], { now: 3000, scope: B, heartbeat: true });
   const a = loadFocus(A);
-  assert.deepEqual([a.bumped, a.answered, a.reported, a.replied.length], [{ "p1@1000": 5 }, ["p1@1000"], ["p1@1000"], 1]);
+  assert.deepEqual([a.bumped, a.answered, a.keepMe, a.replied.length], [{ "p1@1000": 5 }, ["p1@1000"], ["p1@1000"], 1]);
   assert.deepEqual(loadFocus(B).bumped, {});
 });
 
