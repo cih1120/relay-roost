@@ -6,7 +6,7 @@ import { readTaskMode, writeTaskMode, createCoreTask, bindCoreTask, selectedTask
 import { executeCoreCommand } from "./task-core-commands.mjs";
 import { renderTaskGraph, taskStateView } from "./task-core-generated.mjs";
 export function parseCoreTaskArgs(args, extraOptions = {}) {
-  const strings = ["dir", "file", "id", "item", "parent", "title", "next", "source", "criterion", "target", "verifier", "evidence-type", "evidence", "reviewer", "revisit", "by", "reason", "attempt", "spec-revision", "order", "outcome", "tasks-dir", "columns"];
+  const strings = ["dir", "file", "id", "item", "parent", "title", "next", "source", "criterion", "target", "verifier", "evidence-type", "evidence", "reviewer", "revisit", "by", "reason", "attempt", "spec-revision", "order", "outcome", "tasks-dir", "columns", "section"];
   const options = Object.fromEntries(strings.map((key) => [key, { type: "string" }]));
   for (const key of ["todo-graph", "json", "expand", "timeline", "undo"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options: { ...options, ...extraOptions } });
@@ -33,6 +33,7 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
       }
       let operation = p.join(" ");
       const state = readTask(root);
+      if (operation === "digest") { console.log((await import("./task-digest.mjs")).renderDigest(state, { dir: root, section: v.section })); return 0; }
       let envelope = v.file ? JSON.parse(fs.readFileSync(v.file, "utf8")) : null;
       const custom = !envelope && !["read", "validate"].includes(operation) ? flagEnvelope?.(operation, v, state) : null;
       if (custom) {
