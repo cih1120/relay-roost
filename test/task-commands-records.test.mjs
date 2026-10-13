@@ -125,13 +125,14 @@ test("decision and authorization --at set the recorded time; future and unparsab
   assert.equal(task.state().decisions[0].decidedAt, "2026-10-01T01:00:00.000Z");
   assert.equal(cli(task, ["authorization", "record", "--text", "舊授權", "--source", "chat", "--at", "2026-10-02T00:00:00Z", "--id", "a1"]).status, 0);
   assert.equal(task.state().authorizations[0].decidedAt, "2026-10-02T00:00:00.000Z");
-  const before = task.state().revision;
+  const stateFile = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(stateFile);
   for (const args of [["decision", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"], ["decision", "record", "--text", "x", "--source", "s", "--at", "yesterday"], ["authorization", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"]]) {
     const result = cli(task, args);
     assert.equal(result.status, 1, args.join(" "));
     assert.equal(result.json.code, "INVALID_COMMAND");
+    assert.deepEqual(fs.readFileSync(stateFile), before, args.join(" "));
   }
-  assert.equal(task.state().revision, before);
   const now = Date.now();
   cli(task, ["decision", "record", "--text", "現在", "--source", "chat", "--id", "d2"]);
   assert.ok(Math.abs(Date.parse(task.state().decisions[1].decidedAt) - now) < 60000);

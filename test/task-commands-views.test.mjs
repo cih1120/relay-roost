@@ -119,6 +119,12 @@ test("the board lists each line with bound leaves done/total and the current lea
   assert.match(board, /## 工作線\n\n- 登入線｜\/tmp\/wt-login｜0\/2｜下一步：執行工作\n- 空線｜0\/0\n/);
   cli(task, ["run", "start", "--item", "leaf-b", "--executor", "w", "--next", "B 跑中"]);
   assert.match(read(file(task, "board.md")), /登入線｜\/tmp\/wt-login｜0\/2｜下一步：B 跑中/);
+  const stateFile = file(task, "task-state.json");
+  const state = JSON.parse(read(stateFile));
+  state.items.find((item) => item.id === "leaf-a").status = "done";
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  assert.equal(cli(task, ["read"]).status, 0);
+  assert.match(read(file(task, "board.md")), /登入線｜\/tmp\/wt-login｜1\/2/);
 });
 
 test("a line bound on a group counts the group's leaves on the board", (t) => {
