@@ -2727,6 +2727,21 @@ test("蒸餾提醒：保存的對話紀錄滿 20 份時 watcher 印一行提醒�
   assert.ok(!run("watch.mjs", [], { dir, env }).out.includes("[蒸餾]"));
 });
 
+test("蒸餾提醒：範圍內沒有 session 時 baseline 行仍帶得回去，照 skill 重掛不再印提醒、繼續監看", () => {
+  const log = fs.mkdtempSync(path.join(tmp, "distill-empty-log-"));
+  fs.mkdirSync(path.join(log, ".state"), { recursive: true });
+  fs.writeFileSync(path.join(log, ".state", "archive.json"), JSON.stringify({ order: Array.from({ length: 20 }, (_, i) => `sid-${i}`), sources: {} }));
+  const dir = fake({ mutatePs: (ps) => { for (const w of ps.result.worktrees) w.agents = []; } });
+  const env = { WORKTREE_CONSOLE_LOG_DIR: log, WATCH_TIMEOUT_MS: "300", WATCH_INTERVAL_MS: "30", WORKTREE_CONSOLE_HOME: path.join(tmp, "home-empty") };
+  const first = run("watch.mjs", [], { dir, env });
+  assert.match(first.lines[0], /^\[蒸餾\]/);
+  const printed = first.lines.at(-1).slice("baseline: ".length);
+  assert.notEqual(printed.trim(), "", "empty scope still prints something to pass back");
+  const again = run("watch.mjs", ["--baseline", printed], { dir, env });
+  assert.ok(!again.out.includes("[蒸餾]"), again.out);
+  assert.match(again.out, /\[watch\] timeout/, "second run kept polling until the timeout");
+});
+
 test("中控台登記：只是跑 board 或 watcher 的開發 session（含共用 session 編號的子代理）不登記成中控台——過程紀錄與 consoles.json 都不登記；載入過 worktree-console skill 的才登記，看板照樣排除自己的分頁", () => {
   const log = fs.mkdtempSync(path.join(tmp, "register-log-"));
   const home = fs.mkdtempSync(path.join(tmp, "register-home-"));
