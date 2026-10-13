@@ -338,7 +338,7 @@ const legendPairs = () => [
   ['⊘', '中斷', BOARD_THEME.error], ['➞', '進行', BOARD_THEME.busy], ['✓', '完成', BOARD_THEME.text3], ['=', '停泊', BOARD_THEME.text3],
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
-const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '░▒▓ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務']
+const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務']
 const PILL = '#7c4a5c'
 const BAR = 20
 type BarPart = [string, string]
@@ -349,7 +349,7 @@ const ageText = (at: number | null, now: number, suffix = '') => {
   const minutes = Math.max(0, Math.floor((now - at) / 60000))
   return minutes < 1 ? '剛剛' : minutes < 60 ? `${minutes} 分${suffix}` : `${Math.floor(minutes / 60)} 小時${suffix}`
 }
-// ▓ filled, ▒ ░ the two edge cells, · the rest. Like the demo, a queued or unknown bar never fills, and an unknown or interrupted one
+// ⣿ filled, ⠶ ⠒ the two edge cells (braille dots stand in for the demo's 75/50/25% dotted mask), · the rest. Like the demo, a queued or unknown bar never fills, and an unknown or interrupted one
 // also tints its dots; `state` is the card's (or, for a todo group, the group's) own.
 function barParts(done: number, total: number, tone: string, state = ''): BarPart[] {
   const fill = total ? Math.round(done / total * BAR) : 0
@@ -357,8 +357,8 @@ function barParts(done: number, total: number, tone: string, state = ''): BarPar
   const dot = state === 'unknown' ? BOARD_THEME.blocked : state === 'interrupted' ? BOARD_THEME.error : BOARD_THEME.text3
   const cells: BarPart[] = Array.from({ length: BAR }, (_, i) => {
     const edge = i - fill
-    if (filled && i < fill) return ['▓', tone]
-    if (filled && edge < 2 && fill < BAR) return [edge === 0 ? '▒' : '░', tone]
+    if (filled && i < fill) return ['⣿', tone]
+    if (filled && edge < 2 && fill < BAR) return [edge === 0 ? '⠶' : '⠒', tone]
     return ['·', dot]
   })
   return merge(cells)
@@ -366,7 +366,7 @@ function barParts(done: number, total: number, tone: string, state = ''): BarPar
 // A bright window slides through the dots while the end is unknown; tick 0 is the demo's resting frame.
 // The window runs 0 to BAR - 6 and starts over, as the demo's does; it never wraps around the right end.
 function slideParts(tick: number): BarPart[] {
-  const window = '░▒▓▓▒░'
+  const window = '⠒⠶⣿⣿⠶⠒'
   const at = (7 + tick) % (BAR - window.length + 1)
   const cells: BarPart[] = Array.from({ length: BAR }, (_, i) => {
     const k = i - at
@@ -1554,7 +1554,7 @@ export const register: Register = on => {
         const segment = CARD_STATE[state] ?? CARD_STATE.unknown!
         return { ...segment, tone: BOARD_THEME[segment.tone], bar: BOARD_THEME[segment.bar] }
       }
-            const counts = (done: number, total: number) => <Box key="count" flexDirection="row" flexShrink={0}>{count('n', `${done}/${total}`)}{quiet('unit', ' 項')}</Box>
+      const counts = (done: number, total: number) => <Box key="count" flexDirection="row" flexShrink={0}>{count('n', `${done}/${total}`)}{quiet('unit', ' 項')}</Box>
       const sectionHeader = (label: string) => <Box key={`task-label:${label}`} flexDirection="column" height={2} width={cols} flexShrink={0}>
         <Box key="gap" height={1} flexShrink={0} />
         <Box key="label" flexDirection="row" height={1} width={cols}>
@@ -1583,6 +1583,7 @@ export const register: Register = on => {
         const barRow = !wide && hasBar
         const rows = dense ? 1 + (barRow ? 1 : 0) : 2 + (barRow ? 1 : 0)
         const wordText = wordCell(info.word)
+        const detail = cut(card.detail.replace(/[\r\n\t]/g, ' '), cols - 4)
         return put(rows, () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : BOARD_THEME.card}>
           <Box key={`task-row:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             {!!lead && <Text> </Text>}
@@ -1595,10 +1596,12 @@ export const register: Register = on => {
             {wide && hasBar && (countText ? <Box key="count-slot" width={6} flexDirection="row" flexShrink={0}>{count('n', `${card.progress!.done}/${card.progress!.total}`)}{quiet('unit', ' 項')}</Box> : <Text>{' '.repeat(6)}</Text>)}
             {wide && hasBar && <Text>{'  '}</Text>}
             {quiet('time', ' '.repeat(timeSlot - width(time)) + time)}
+            {!!lead && <Text> </Text>}
           </Box>
           {!dense && <Box key={`task-detail:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             <Text>{'   '}</Text>
-            <Text color={BOARD_THEME.text2} wrap="truncate-end">{cut(card.detail.replace(/[\r\n\t]/g, ' '), cols - 4)}</Text>
+            <Text color={BOARD_THEME.text2} wrap="truncate-end">{detail}</Text>
+            <Text>{' '.repeat(Math.max(0, cols - 3 - width(detail)))}</Text>
           </Box>}
           {barRow && <Box key={`task-bar:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             <Text>{' '.repeat(lead + 2)}</Text>
@@ -1606,6 +1609,7 @@ export const register: Register = on => {
             {countText && <Text> </Text>}
             {countText && count('n', `${card.progress!.done}/${card.progress!.total}`)}
             {countText && quiet('unit', ' 項')}
+            <Text>{' '.repeat(Math.max(0, cols - (lead + 2 + BAR) - (countText ? 1 + width(countText) : 0)))}</Text>
           </Box>}
         </Box>, {
           select: card.key,
@@ -1835,13 +1839,19 @@ export const register: Register = on => {
           if (hidden) {
             const key = `todo:more:${owner.id}`
             const press = select(key, () => todoShowAll.add(owner.id))
-            add(<Box key={`todo-more-row:${owner.id}`} flexDirection="row" height={1} width={cols} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+            // The selection background starts where the row's own content does, at the ╰─ connector, not under the trunk rails before it.
+            const indent = prefix.reduce((n, part) => n + width(part.text), 0)
+            const used = indent + 3 + width('還有') + 1 + width(String(hidden)) + width(' 項')
+            add(<Box key={`todo-more-row:${owner.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
               {prefix.map((part, i) => <Text key={`rail:${i}`} color={part.color}>{part.text}</Text>)}
-              <Text color={railTone(group.tone, depth)}>╰─ </Text>
-              {rowLabel(key, '還有', BOARD_THEME.text3, todoSel === key, press)}
-              <Text> </Text>
-              {count('n', hidden)}
-              {quiet('unit', ' 項')}
+              <Box key="more-body" flexDirection="row" width={cols - indent} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+                <Text color={railTone(group.tone, depth)}>╰─ </Text>
+                {rowLabel(key, '還有', BOARD_THEME.text3, todoSel === key, press)}
+                <Text> </Text>
+                {count('n', hidden)}
+                {quiet('unit', ' 項')}
+                <Text>{' '.repeat(Math.max(0, cols - used))}</Text>
+              </Box>
             </Box>, [], { key, press })
           }
         }
@@ -1858,7 +1868,7 @@ export const register: Register = on => {
           const wide = cols >= 60
           const hasBar = !!node.progress && node.progress.total > 0
           const tone = node.tone === 'waiting' ? BOARD_THEME.waiting : node.tone === 'doing' ? BOARD_THEME.busy : BOARD_THEME.text3
-          const barParts2 = hasBar ? barParts(node.progress!.done, node.progress!.total, tone, idle ? 'queued' : '') : []
+          const barParts2 = hasBar ? barParts(node.progress!.done, node.progress!.total, tone, ['queued', 'todo'].includes(node.tone) ? 'queued' : '') : []
           const timeSlot = Math.max(8, width(time))
           const tailBar = wide && hasBar ? BAR + 1 + 6 + 2 : 0
           const tail = tailBar + timeSlot
@@ -1905,6 +1915,7 @@ export const register: Register = on => {
             <Text> </Text>
             {count('n', layout.completed)}
             <Text color={BOARD_THEME.text2}>{` 項 ${todoCompletedOpen ? '▾' : '▸'}`}</Text>
+            <Text>{' '.repeat(Math.max(0, cols - width('已完成') - 1 - width(String(layout.completed)) - 4))}</Text>
           </Box>, [], { key: 'todo:completed', press: pressCompleted })
           if (todoCompletedOpen) layout.done.forEach((node, i) => group(node, true, i === layout.done.length - 1, i < layout.done.length - 1))
         }
@@ -1916,6 +1927,7 @@ export const register: Register = on => {
             <Text color={BOARD_THEME.text2}> · </Text>
             {count('n', timeline.length)}
             <Text color={BOARD_THEME.text1}>{` ${timelineOpen ? '▾' : '▸'}`}</Text>
+            <Text>{' '.repeat(Math.max(0, cols - width('時間線') - 3 - width(String(timeline.length)) - 2))}</Text>
           </Box>, [], { key: 'task-timeline', press: pressTimeline })
           if (timelineOpen) {
             for (const event of timeline.slice(-TIMELINE_MAX)) {
