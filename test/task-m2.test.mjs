@@ -276,11 +276,13 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
     state.shellPids = { "old:pane": ids.sourcePid };
     fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(state));
     fs.writeFileSync(path.join(root, "close-source"), "");
-    await waitForProcessExit(ids.sourcePid);
-    await waitForProcessExit(ids.childPid);
+    // The handoff's own completion comes first (it has its own budget); the exit waits then only measure the kill.
     const event = path.join(home, "scopes", scopeName(root), "events", `${owner.id}.json`);
     const deadline = Date.now() + 10000;
     while ((!fs.existsSync(event) || JSON.parse(fs.readFileSync(event)).status !== "done") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(JSON.parse(fs.readFileSync(event)).status, "done");
+    await waitForProcessExit(ids.sourcePid);
+    await waitForProcessExit(ids.childPid);
     const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
     assert.ok(sends.some((entry) => entry.pane !== "old:pane" && /執行中斷/.test(entry.text)));
   } else {

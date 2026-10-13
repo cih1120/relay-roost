@@ -166,7 +166,10 @@ if (cmd === "agent prompt") {
   if (!agent) error("agent_not_found");
   if (agent.agent_status === "blocked") error("agent_blocked");
   const text = args[3];
-  fs.appendFileSync(path.join(dir, "sends.jsonl"), `${JSON.stringify({ via: "prompt", pane: agent.pane_id, text })}\n`);
+  // The registry as it stands when the prompt lands, so a test can tell whether a pane was bound before it read the prompt.
+  const registryDir = process.env.COMMANDER_REGISTRY_DIR;
+  const registryHandles = registryDir && fs.existsSync(registryDir) ? fs.readdirSync(registryDir).filter((n) => n.endsWith(".json")).map((n) => { try { return JSON.parse(fs.readFileSync(path.join(registryDir, n), "utf8")).handle; } catch { return null; } }) : [];
+  fs.appendFileSync(path.join(dir, "sends.jsonl"), `${JSON.stringify({ via: "prompt", pane: agent.pane_id, text, registryHandles })}\n`);
   if (process.env.FAKE_HERDR_REBIND_AFTER_NOTICE && text.startsWith("工作 ")) {
     const file = path.join(process.env.COMMANDER_REGISTRY_DIR, "source.json");
     const entry = JSON.parse(fs.readFileSync(file, "utf8"));

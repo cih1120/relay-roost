@@ -69,8 +69,6 @@ type Focus = {
   motion?: boolean
   home?: string
   current?: string | null
-  announce?: string | null
-  announceKey?: string | null
   waiting?: { tag: string | null; seconds: number } | null
   queue?: { key: string; isNew: boolean }[]
   sessions?: Session[]
@@ -88,8 +86,6 @@ const PANE = 'worktree-console-pending'
 const PANE_TITLE = '中控台'
 const QUEUE_MAX = 7
 const TOAST_MAX = 30
-const SENT_MAX = 50
-const MISS_TOAST = 3
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 const FOOTER = 'qwer 分頁　↑↓ 選取'
@@ -243,8 +239,6 @@ const heldKey = () => held === null ? null : ring[held] ?? null
 let known: Set<string> | null = null
 let tick = 0
 let sessionId = ''
-const sent: string[] = []
-const misses = new Map<string, number>()
 let animationTick = 0
 let animation: Timer | null = null
 let animatedPrimary: string | null = null
@@ -648,49 +642,21 @@ function run($: EngineInterface, args: string[]) {
   return $.process.run(['node', `${$.plugin.root}/skills/worktree-console/scripts/console.mjs`, ...args], { timeoutMs: 60_000 })
 }
 
-// Must match stopId in mods/focus-show: names one stop so /focus-show can tell it is still on the band when it finally runs.
-const stopId = (key: string) => [...key].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36)
-
-// Prints one question's full report through the focus-show mod, never through the model. A stop counts as printed only when
-// /focus-show answered with its report; anything else is sent again on the next poll, with a toast after 3 misses in a row.
-async function show($: EngineInterface, tag: string, key: string | null = null) {
+// Prints one question's full report through the focus-show mod, never through the model, and only on an explicit press.
+// The command carries the tag alone; a result that is not the report gets one toast and no retry.
+async function show($: EngineInterface, tag: string) {
   const s = sessions().find(x => x.tag === tag)
-  if (!s || !focus.home) return
+  if (!s || !focus.home) {
+    $.ui.toast(`${tag} 的題目沒印出，按 9 重印`)
+    return
+  }
   await $.fs.write(`${focus.home}/show/${encodeURIComponent(tag)}.md`, s.report)
-  const id = key && stopId(key)
-  if (id) await $.fs.write(`${focus.home}/show/${encodeURIComponent(tag)}@${id}.md`, s.report)
-  const res = await $.command.run({ command: 'focus-show', args: id ? `${tag} ${id}` : tag }).catch(() => null)
-  if (!key) {
-    if (!res) $.ui.toast('印不出題目：需要另外安裝 focus-show')
-    return
-  }
-  if (res?.text === s.report) {
-    misses.delete(key)
-    await run($, ['focus-shown', key]).catch(() => {})
-    return
-  }
-  if (res?.text) return
-  const i = sent.indexOf(key)
-  if (i >= 0) sent.splice(i, 1)
-  const n = (misses.get(key) ?? 0) + 1
-  misses.set(key, n)
-  if (n !== MISS_TOAST) return
-  const installed = res || (await $.command.list().catch(() => [])).some(c => c.name === 'focus-show')
-  $.ui.toast(installed ? `[${tag}] 題目沒印出，按 9 查看問題` : '印不出題目：需要另外安裝 focus-show')
+  const res = await $.command.run({ command: 'focus-show', args: tag }).catch(() => null)
+  if (!res) $.ui.toast('印不出題目：需要另外安裝 focus-show')
+  else if (res.text !== s.report) $.ui.toast(`${tag} 的題目沒印出，按 9 重印`)
 }
 
-// A poll repeats an announce until `focus-shown` lands, which can wait on the console's turn; a press always prints.
-async function announce($: EngineInterface, next: Focus, pressed: boolean) {
-  const key = next.announceKey ?? null
-  if (!next.announce || (key && !pressed && sent.includes(key))) return
-  if (key && !sent.includes(key)) {
-    sent.push(key)
-    if (sent.length > SENT_MAX) sent.shift()
-  }
-  void show($, next.announce, key)
-}
-
-async function apply($: EngineInterface, next: Focus, pressed = false) {
+async function apply($: EngineInterface, next: Focus) {
   // Only the console reads config.json, so another tab never toasts about it.
   if (next.active && !focus.active) await loadPreferences($)
   if (next.active) {
@@ -700,9 +666,6 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
       if (known && s && !known.has(q.key)) $.ui.toast(`${s.tag} 進排隊：${truncateColumns(s.question.replace(/\s+/g, ' '), TOAST_MAX)}`)
     }
     known = new Set(live)
-    // A stop that left the band before /focus-show ran was not printed; the console announces it again once it is back.
-    for (let i = sent.length - 1; i >= 0; i--) if (sent[i] !== next.current) sent.splice(i, 1)
-    for (const k of misses.keys()) if (k !== next.current) misses.delete(k)
   }
   if (commanderFailure && next.commander && commanderVersion(next.commander) !== commanderFailureVersion) commanderFailure = null
   const sameBoard = (focus.taskBoard?.key ?? 'global') === (next.taskBoard?.key ?? 'global')
@@ -747,7 +710,6 @@ async function apply($: EngineInterface, next: Focus, pressed = false) {
   // A bound task has only 工作線 and 待辦; a session tab left open from before the binding gives way.
   if (next.taskBoard && tab !== 'task' && tab !== 'todo') showTab('task')
   syncAnimation($, false)
-  if (next.active) await announce($, next, pressed)
   $.ui.invalidate('ui.render')
 }
 
@@ -764,7 +726,7 @@ async function poll($: EngineInterface) {
 
 async function act($: EngineInterface, args: string[]) {
   try {
-    await apply($, JSON.parse((await run($, args)).stdout), true)
+    await apply($, JSON.parse((await run($, args)).stdout))
   } catch {}
 }
 
@@ -845,7 +807,7 @@ async function pickCard($: EngineInterface, s: Session) {
 async function printCard($: EngineInterface, s: Session) {
   sel = s.key
   if (s.pending && s.key !== focus.current) await act($, ['focus-pick', s.key])
-  else void show($, s.tag, s.key === focus.current ? s.key : null)
+  void show($, s.tag)
   $.ui.invalidate('ui.render')
 }
 
@@ -2125,7 +2087,7 @@ export const register: Register = on => {
             {cur && cell ? <Box flexDirection="row"><Text color={theme[cell.glyphColor]}>{cell.glyph}</Text><Text color={theme[cell.color]}>{` ${cell.label}  `}</Text><Text key="band-name" bold color={theme.fg}>{truncateColumns(cur.tag, Math.max(1, cols - 14))}</Text></Box> : <Text color={theme.dim}>{`等 ${focus.waiting?.tag ?? '—'} 回應中…`}</Text>}
           </Box>
           {cur && budget.question > 0 && <Box flexDirection="row" paddingLeft={2} height={budget.question} flexShrink={0} overflow="hidden">{rail}<Box width={Math.max(1, cols - 6)} flexShrink={0}><Text key="question" color={theme.fg} wrap="wrap">{budget.questionText}</Text></Box></Box>}
-          {cur && <Box flexDirection="row" paddingLeft={2} height={budget.actions} flexShrink={0}>{rail}<Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag, cur.key)} />{queue.length > 0 && <Box flexDirection="row"><Text color={theme.dim}> · </Text><Button key="later" hotkey="8" label="延後處理" plain onPress={() => act($, ['focus-later'])} /></Box>}</Box>}
+          {cur && <Box flexDirection="row" paddingLeft={2} height={budget.actions} flexShrink={0}>{rail}<Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag)} />{queue.length > 0 && <Box flexDirection="row"><Text color={theme.dim}> · </Text><Button key="later" hotkey="8" label="延後處理" plain onPress={() => act($, ['focus-later'])} /></Box>}</Box>}
           <Box key="keys" flexDirection="column" height={budget.keys} flexShrink={0}>
             {budget.keyLines.map((items, row) => <Box key={`keys:${row}`} flexDirection="row" paddingLeft={2} height={1} flexShrink={0}>
               {items.map(item => <Box key={`key:${item.index}`} width={item.width} flexShrink={0}>{keyItems[item.index]}</Box>)}
@@ -2139,7 +2101,7 @@ export const register: Register = on => {
         {cur ? <Box key="head" flexDirection="row">
           <Text backgroundColor={STATUS_BG[cur.status]} color={TAG_FG}>{` ${cur.status} `}</Text>
           <Text> </Text>
-          <Button key="show-tag" label={cur.tag} plain onPress={() => void show($, cur.tag, cur.key)} />
+          <Button key="show-tag" label={cur.tag} plain onPress={() => void show($, cur.tag)} />
           <Text> </Text>
           <Text backgroundColor={STAGE_BG[cur.stage] ?? '#303030'} color={TAG_FG}>{` ${cur.stage} `}</Text>
         </Box> : <Text key="head" dimColor>{`等 ${focus.waiting?.tag ?? '—'} 回應中…`}</Text>}
@@ -2148,7 +2110,7 @@ export const register: Register = on => {
           <Button key="pane" hotkey="0" label="面板" plain onPress={() => void openPane($)} />
           {queue.map((q, i) => <Button key={`queue:${i}`} hotkey={String(i + 1)} label={`${q.tag}${q.isNew ? ' ✨' : ''}`} plain dimColor onPress={() => act($, ['focus-pick', q.key])} />)}
           {cur && queue.length > 0 && <Button key="later" hotkey="8" label="延後處理" plain onPress={() => act($, ['focus-later'])} />}
-          {cur && <Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag, cur.key)} />}
+          {cur && <Button key="show" hotkey="9" label="顯示問題" plain onPress={() => void show($, cur.tag)} />}
         </Box>
       </Box>
     }
@@ -2191,12 +2153,12 @@ export const register: Register = on => {
             <Box key="head" flexDirection="row" height={1}>
               <Text key="band-glyph" color={icon!.color}>{icon!.glyph}</Text>
               <Text color={icon!.labelColor}>{` ${statusLabel}  `}</Text>
-              <Button key="show-tag" label={cut(cur.tag, Math.max(1, inner - width(`${icon!.glyph} ${statusLabel}  `)))} plain color={BOARD_THEME.text1} onPress={() => void show($, cur.tag, cur.key)} />
+              <Button key="show-tag" label={cut(cur.tag, Math.max(1, inner - width(`${icon!.glyph} ${statusLabel}  `)))} plain color={BOARD_THEME.text1} onPress={() => void show($, cur.tag)} />
             </Box>
           ) : <Text key="head" color={BOARD_THEME.text3} wrap="truncate-end">{cut(`等 ${focus.waiting?.tag ?? '—'} 回應中…`, inner)}</Text>}
           {cur && <Box key="question" height={1}><Text color={BOARD_THEME.text1} wrap="truncate-end">{cut(cur.question.replace(/[\r\n\t]/g, ' '), inner)}</Text></Box>}
           <Box key="keys" flexDirection="row" height={1} columnGap={1}>
-            {cur && action('show', '9', cols <= 36 ? '查看' : '查看問題', () => void show($, cur.tag, cur.key), true)}
+            {cur && action('show', '9', cols <= 36 ? '查看' : '查看問題', () => void show($, cur.tag), true)}
             {cur && action('later', '8', '延後', () => void act($, ['focus-later']))}
             {action('pane', '0', '面板', () => void openPane($))}
           </Box>

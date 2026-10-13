@@ -1542,7 +1542,7 @@ test("跨 repo 監看：一支 watcher 涵蓋 Orca 所有 repo，兩個 repo 的
   assert.ok(replyList(out).by["PROJ-6923"], "別的 repo 的題目一樣進待回覆清單");
 });
 
-test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running；--takeover 只停掉持有同一範圍鎖的舊 watcher", async () => {
+test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running；global 的 --takeover 被拒，--takeover-global 才停掉持有同一範圍鎖的舊 watcher", async () => {
   const { spawn } = await import("node:child_process");
   const { once } = await import("node:events");
   const home = path.join(tmp, "home");
@@ -1554,7 +1554,11 @@ test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running
     await once(child.stdout, "data");
     const busy = run("watch.mjs", [], { env: { WATCH_TIMEOUT_MS: "0" } });
     assert.equal(busy.out, "[watch] already-running");
-    const taken = run("watch.mjs", ["--takeover"], { env: { WATCH_TIMEOUT_MS: "0" } });
+    const refused = run("watch.mjs", ["--takeover"], { env: { WATCH_TIMEOUT_MS: "0" } });
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /拒絕接手[\s\S]*--takeover-global/);
+    assert.equal(child.exitCode, null, "被拒絕時舊 watcher 還活著");
+    const taken = run("watch.mjs", ["--takeover-global"], { env: { WATCH_TIMEOUT_MS: "0" } });
     assert.equal(taken.lines[0], "[watch] timeout");
     assert.equal(await exited, "SIGTERM");
   } finally {
@@ -1806,7 +1810,7 @@ test("子 session 自動交棒：舊 session 停下不報成待處理，換手�
   assert.deepEqual(board.rows.filter((r) => r[1].startsWith("PROJ-101")).map((r) => [r[0], r[1]]), [[LABEL.busy, "PROJ-101"]]);
 });
 
-test("中控台自己交棒：新中控台 --takeover 接手同範圍 watcher、consoles.json 只有新分頁、新中控台不上看板", async () => {
+test("中控台自己交棒：未綁任務的新中控台 --takeover-global 接手同範圍 watcher、consoles.json 只有新分頁、新中控台不上看板", async () => {
   const home = fs.mkdtempSync(path.join(tmp, "home-"));
   fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["term_new"]));
   const consoleSwap = {
@@ -1829,7 +1833,7 @@ test("中控台自己交棒：新中控台 --takeover 接手同範圍 watcher、
   const exited = once(stale, "exit");
   try {
     await once(stale.stdout, "data");
-    const taken = run("watch.mjs", ["--takeover"], { dir: fake(consoleSwap), env: { ...env, WATCH_TIMEOUT_MS: "0" } });
+    const taken = run("watch.mjs", ["--takeover-global"], { dir: fake(consoleSwap), env: { ...env, WATCH_TIMEOUT_MS: "0" } });
     assert.equal(taken.code, 0, taken.out);
     assert.equal(taken.lines[0], "[watch] timeout");
     assert.equal((await exited)[1], "SIGTERM", "只停止同範圍的舊 watcher");
@@ -2510,11 +2514,10 @@ const stagger = (ps) => {
   at(1790787800004)(r2);
 };
 
-// The focus band's JSON for one poll, and the tag of a key in it; like the mod, an announced question is reported as printed unless `printed` is false.
-function focusRun(dir, env, args = ["focus"], { printed = true } = {}) {
+// The focus band's JSON for one poll, and the tag of a key in it.
+function focusRun(dir, env, args = ["focus"]) {
   const res = run("console.mjs", args, { dir, env });
   const payload = JSON.parse(res.out);
-  if (printed && payload.announceKey) run("console.mjs", ["focus-shown", payload.announceKey], { dir, env });
   const tagOf = (key) => payload.sessions.find((s) => s.key === key)?.tag ?? null;
   return { ...payload, currentTag: tagOf(payload.current), queueTags: payload.queue.map((q) => tagOf(q.key)), tagOf };
 }
@@ -2535,31 +2538,21 @@ test("有 mods 時 watcher 不為題目叫醒中控台：題目停下只寫紀�
   assert.ok(plain.out.includes("### 🔐 PROJ-102(perm) 等你授權"));
 });
 
-test("專注：同一題（session＋停下時間）只 announce 一次，輪詢、重啟都不重送；該 session 有新題才再 announce", () => {
+test("focus 輸出沒有 announce／announceKey，focus-shown 指令不存在", () => {
   const home = consoleHome({ mods: true });
   const env = { WORKTREE_CONSOLE_HOME: home };
   const dir = fake({ mutatePs: stagger });
   const first = focusRun(dir, env);
-  assert.deepEqual([first.currentTag, first.announce], ["PROJ-102(perm)", "PROJ-102(perm)"]);
-  for (let i = 0; i < 2; i++) assert.equal(focusRun(dir, env).announce, null, "同一題不重送");
-  const restarted = { ...readJson(home, "focus.json"), modsAt: 0 };
-  fs.writeFileSync(path.join(home, "focus.json"), JSON.stringify(restarted));
-  assert.equal(focusRun(dir, env).announce, null, "中控台重啟後同一題也不重送");
+  assert.equal(first.currentTag, "PROJ-102(perm)");
   const asksAgain = fake({ mutatePs: (ps) => { stagger(ps); Object.assign(agentIn(ps, "proj-102-perm")[0], { state: "waiting", toolName: "Bash", toolInput: "ls", stateStartedAt: 1790787900000 }); } });
-  const fresh = focusRun(asksAgain, env);
-  assert.deepEqual([fresh.currentTag, fresh.announce], ["PROJ-102(perm)", "PROJ-102(perm)"], "同 session 停在新的一題：再 announce");
-});
-
-test("專注：mod 回報印出（focus-shown）前，同一題每次輪詢都 announce；回報後才算印過", () => {
-  const home = consoleHome({ mods: true });
-  const env = { WORKTREE_CONSOLE_HOME: home };
-  const dir = fake({ mutatePs: stagger });
-  const first = focusRun(dir, env, ["focus"], { printed: false });
-  assert.deepEqual([first.announce, first.tagOf(first.announceKey)], ["PROJ-102(perm)", "PROJ-102(perm)"]);
-  assert.deepEqual(readJson(home, "focus.json").reported, [], "只決定要印，還不算印過");
-  assert.equal(focusRun(dir, env, ["focus"], { printed: false }).announceKey, first.announceKey, "沒回報印出就再送一次");
-  assert.equal(run("console.mjs", ["focus-shown", first.announceKey], { dir, env }).code, 0);
-  assert.deepEqual([focusRun(dir, env).announce, focusRun(dir, env).announceKey], [null, null]);
+  const picked = focusRun(dir, env, ["focus-pick", first.queue[0].key]);
+  const later = focusRun(dir, env, ["focus-later"]);
+  for (const view of [first, focusRun(dir, env), focusRun(asksAgain, env), picked, later]) {
+    assert.deepEqual(Object.keys(view).filter((k) => k.startsWith("announce")), [], "切題、延後、輪詢、新題都不帶 announce");
+  }
+  assert.equal(Object.hasOwn(readJson(home, "focus.json"), "reported"), false, "不再記哪題印過");
+  const gone = run("console.mjs", ["focus-shown", first.current], { dir, env });
+  assert.notEqual(gone.code, 0, gone.out);
 });
 
 test("專注：同一個分頁裡沒載入過中控台 skill 的 session（daemon 的備用 session）拿不到橫條；中控台 session 查過一次就記住", () => {
@@ -2572,32 +2565,32 @@ test("專注：同一個分頁裡沒載入過中控台 skill 的 session（daemo
   assert.deepEqual(JSON.parse(run("console.mjs", ["focus"], { dir, env: { ...env, CLAUDE_CODE_SESSION_ID: spare } }).out), { active: false }, "沒帶 --session 時看環境變數");
   assert.equal(fs.readFileSync(path.join(home, "focus.json"), "utf8"), before, "備用 session 不動專注狀態，題目留給中控台");
   const real = claudeSession("console-session");
-  const view = focusRun(dir, env, ["focus", "--session", real], { printed: false });
-  assert.deepEqual([view.currentTag, view.announce], ["PROJ-102(perm)", "PROJ-102(perm)"]);
+  const view = focusRun(dir, env, ["focus", "--session", real]);
+  assert.equal(view.currentTag, "PROJ-102(perm)");
   assert.deepEqual(readJson(home, "focus.json").consoleSessions, [real]);
   fs.rmSync(path.join(tmp, "claude-projects", "-sessions", `${real}.jsonl`));
   assert.equal(focusRun(dir, env, ["focus", "--session", real]).active, true, "記住後不再讀對話紀錄");
 });
 
-test("專注：切題把排隊題放上橫條、沒回的原題排到最後；延後把目前這題移到排隊最後、換排隊第一題；兩者都 announce", () => {
+test("專注：切題把排隊題放上橫條、沒回的原題排到最後；延後把目前這題移到排隊最後、換排隊第一題", () => {
   const home = consoleHome({ mods: true });
   const env = { WORKTREE_CONSOLE_HOME: home };
   const dir = fake({ mutatePs: stagger });
   const start = focusRun(dir, env);
   assert.deepEqual([start.currentTag, start.queueTags], ["PROJ-102(perm)", ["PROJ-102(question)", "release…#1", "release…#2"]]);
   const picked = focusRun(dir, env, ["focus-pick", start.queue[2].key]);
-  assert.deepEqual([picked.currentTag, picked.queueTags, picked.announce], ["release…#2", ["PROJ-102(question)", "release…#1", "PROJ-102(perm)"], "release…#2"]);
+  assert.deepEqual([picked.currentTag, picked.queueTags], ["release…#2", ["PROJ-102(question)", "release…#1", "PROJ-102(perm)"]]);
   const back = focusRun(dir, env, ["focus-pick", picked.queue[2].key]);
-  assert.deepEqual([back.currentTag, back.queueTags, back.announce], ["PROJ-102(perm)", ["PROJ-102(question)", "release…#1", "release…#2"], "PROJ-102(perm)"], "切回已印過的題目照樣 announce");
+  assert.deepEqual([back.currentTag, back.queueTags], ["PROJ-102(perm)", ["PROJ-102(question)", "release…#1", "release…#2"]]);
   const later = focusRun(dir, env, ["focus-later"]);
-  assert.deepEqual([later.currentTag, later.queueTags, later.announce], ["PROJ-102(question)", ["release…#1", "release…#2", "PROJ-102(perm)"], "PROJ-102(question)"]);
+  assert.deepEqual([later.currentTag, later.queueTags], ["PROJ-102(question)", ["release…#1", "release…#2", "PROJ-102(perm)"]]);
   const again = focusRun(dir, env, ["focus-later"]);
   assert.deepEqual([again.currentTag, again.queueTags], ["release…#1", ["release…#2", "PROJ-102(perm)", "PROJ-102(question)"]], "延後過的依延後先後排最後");
   const unit = focusStep(focusPick(emptyFocus(), "b"), [entry("a", "waiting", 1), entry("b", "waiting", 2), entry("c", "permission", 3)], 10);
   assert.deepEqual([unit.current.key, unit.queue.map((e) => e.key)], ["b", ["c", "a"]], "🔐 固定最前");
 });
 
-test("專注：其他 session 有新題時橫條題目不動、排隊多一題標 isNew、統計加 1；回完等同一 session 60 秒，它再問就直接上橫條並 announce", () => {
+test("專注：其他 session 有新題時橫條題目不動、排隊多一題標 isNew、統計加 1；回完等同一 session 60 秒，它再問就直接上橫條", () => {
   const home = consoleHome({ mods: true });
   const env = { WORKTREE_CONSOLE_HOME: home };
   const quiet = (ps) => { stagger(ps); releaseBusy(ps); };
@@ -2606,20 +2599,20 @@ test("專注：其他 session 有新題時橫條題目不動、排隊多一題�
   assert.match(before.stats, /^等待回應 1 \| 等待授權 1 \| 回覆完畢 0 /);
   const dir = fake({ mutatePs: (ps) => { quiet(ps); Object.assign(agentIn(ps, "release-2026-10")[0], { state: "done", toolName: null, lastAssistantMessage: "要先跑測試嗎？", stateStartedAt: 1790787900000 }); } });
   const after = focusRun(dir, env);
-  assert.deepEqual([after.currentTag, after.announce], ["PROJ-102(perm)", null], "橫條題目不動，也不印");
+  assert.equal(after.currentTag, "PROJ-102(perm)", "橫條題目不動");
   assert.deepEqual(after.queue.map((q) => [after.tagOf(q.key), q.isNew]), [["PROJ-102(question)", false], ["release…#1", true]]);
   assert.match(after.stats, /^等待回應 2 \| 等待授權 1 /);
   assert.deepEqual(run("console.mjs", ["after-send", "--repo", app(), "PROJ-102(perm)"], { dir, env }).lines, ["等 PROJ-102(perm) 回應中…　還有 2 題排隊", "待取暱稱：chris-proj-102-question（app）、proj-102-perm（app）、release-2026-10（app）"]);
   const waiting = focusRun(dir, env);
-  assert.deepEqual([waiting.current, waiting.waiting.tag, waiting.announce], [null, "PROJ-102(perm)", null]);
+  assert.deepEqual([waiting.current, waiting.waiting.tag], [null, "PROJ-102(perm)"]);
   const asksAgain = fake({ mutatePs: (ps) => { quiet(ps); Object.assign(agentIn(ps, "release-2026-10")[0], { state: "done", toolName: null, lastAssistantMessage: "要先跑測試嗎？", stateStartedAt: 1790787900000 }); Object.assign(agentIn(ps, "proj-102-perm")[0], { state: "done", toolName: null, lastAssistantMessage: "要改用 db:reset 嗎？", stateStartedAt: 1790787950000 }); } });
   const sticky = focusRun(asksAgain, env);
-  assert.deepEqual([sticky.currentTag, sticky.announce, sticky.waiting], ["PROJ-102(perm)", "PROJ-102(perm)", null], "60 秒內同一 session 又問：不換人直接上橫條");
+  assert.deepEqual([sticky.currentTag, sticky.waiting], ["PROJ-102(perm)", null], "60 秒內同一 session 又問：不換人直接上橫條");
   run("console.mjs", ["after-send", "--repo", app(), "PROJ-102(perm)"], { dir: asksAgain, env });
   const state = readJson(home, "focus.json");
   fs.writeFileSync(path.join(home, "focus.json"), JSON.stringify({ ...state, wait: { ...state.wait, until: Date.now() - 1 } }));
   const moved = focusRun(asksAgain, env);
-  assert.deepEqual([moved.currentTag, moved.announce], ["PROJ-102(question)", "PROJ-102(question)"], "超過 60 秒自動輪到排隊第一題並 announce");
+  assert.equal(moved.currentTag, "PROJ-102(question)", "超過 60 秒自動輪到排隊第一題");
 });
 
 test("console.mjs focus：只回應中控台自己的分頁；每個 session 一張卡片資料，含狀態、階段、摘要、問題、a/b/c 選項與完整回報（不含建議）", () => {
@@ -2965,16 +2958,6 @@ test("專注橫條存檔：輪詢最後只寫標題快取，不蓋掉輪詢期�
     if (prev === undefined) delete process.env.WORKTREE_CONSOLE_HOME;
     else process.env.WORKTREE_CONSOLE_HOME = prev;
   }
-});
-
-test("focus-shown：題目還在橫條上才記成印過；已離開橫條的等回來再印", () => {
-  const home = consoleHome({ mods: true });
-  const env = { WORKTREE_CONSOLE_HOME: home };
-  fs.writeFileSync(path.join(home, "focus.json"), JSON.stringify({ ...emptyFocus(), modsAt: Date.now(), current: "b@2" }));
-  run("console.mjs", ["focus-shown", "a@1"], { env });
-  assert.deepEqual(readJson(home, "focus.json").reported, [], "已離開橫條：不算印過");
-  run("console.mjs", ["focus-shown", "b@2"], { env });
-  assert.deepEqual(readJson(home, "focus.json").reported, ["b@2"]);
 });
 
 test("Orca 交棒：新分頁的 --command 是 claude，送 /goal、看到 Goal set 才關訪談分頁", () => {

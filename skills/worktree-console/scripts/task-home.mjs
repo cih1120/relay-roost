@@ -20,6 +20,7 @@ export function registryKey(env = process.env) {
   return createHash("sha256").update(json, "utf8").digest("hex");
 }
 const ownFile = (env) => path.join(scopePaths(env).registry, registryKey(env) + ".json");
+export const hasOwnEntry = (env) => fs.existsSync(ownFile(env));
 export function taskFolderReason(task) {
   try {
     if (!fs.statSync(task).isDirectory()) return "任務資料夾不存在或無法讀取。";
@@ -28,6 +29,14 @@ export function taskFolderReason(task) {
     else fs.readFileSync(path.join(task, "board.md"), "utf8");
     return null;
   } catch (error) { return `任務資料夾不存在或無法讀取：${task}（${error.code}）`; }
+}
+// A global console runs from a repo checkout. An unbound herdr pane sitting in a folder some commander registered as a task is
+// almost surely that task's commander that skipped the bind, so board and watch refuse it instead of showing every task.
+export function unboundInTaskFolder(scope, cwd = process.cwd(), env = process.env) {
+  if (!env.HERDR_PANE_ID || scope.task || scope.reason) return null;
+  const here = normalize(cwd);
+  const task = here && scope.entries.map((e) => e.task).find((t) => here === t || here.startsWith(t + path.sep));
+  return task ? `這個分頁在任務資料夾 ${task} 裡但沒有綁定：先 console.mjs task-bind ${task}` : null;
 }
 export function taskBoardIntro(scope, env = process.env) {
   const reason = scope.reason || (scope.task && taskFolderReason(scope.task));
