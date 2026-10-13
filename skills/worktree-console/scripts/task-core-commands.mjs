@@ -93,7 +93,7 @@ export function applyTaskOperation(root, state, command, data, now) {
     default: fail("UNKNOWN_COMMAND", "不支援的 task 指令");
   }
 }
-function canonical(value) { if (Array.isArray(value)) return value.map(canonical); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; }
+export function canonical(value) { if (Array.isArray(value)) return value.map(canonical); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; }
 export function executeCoreCommand(root, command, envelope = {}, options = {}) {
   const generate = (state) => generateCoreViews(root, state, options.viewFault);
   if (["read", "validate"].includes(command)) return withTaskLock(root, (state) => { const viewErrors = generate(state); return command === "read" ? { state, revision: state.revision, viewErrors } : { ok: true, revision: state.revision, viewErrors }; });

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
+import { executeCoreOrRename } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
 
 const pending = (task) => read(path.join(task.root, "pending-hannah.md"));
 
@@ -192,3 +193,20 @@ for (const command of ["decision", "authorization"]) {
     });
   }
 }
+
+const renameEnvelope = (task, commandId, actor, title) => ({ commandId, expectedRevision: task.state().revision, actor, data: { title } });
+const rename = (task, envelope) => {
+  try { return { result: executeCoreOrRename(task.root, "rename", envelope) }; } catch (error) { return { error }; }
+};
+
+test("reduced rename: same commandId with actor keys reordered replays; a different title conflicts", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const first = rename(task, renameEnvelope(task, "r1", { host: "local", id: "task-cli" }, "新標題"));
+  assert.equal(first.error, undefined);
+  const revision = task.state().revision;
+  const replay = rename(task, { ...renameEnvelope(task, "r1", { id: "task-cli", host: "local" }, "新標題"), expectedRevision: revision - 1 });
+  assert.equal(replay.error, undefined, replay.error?.message);
+  assert.equal(task.state().revision, revision);
+  const conflict = rename(task, { ...renameEnvelope(task, "r1", { host: "local", id: "task-cli" }, "別的標題"), expectedRevision: revision - 1 });
+  assert.equal(conflict.error?.code, "COMMAND_ID_CONFLICT");
+});

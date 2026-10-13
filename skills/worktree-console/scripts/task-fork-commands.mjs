@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { fail, commitTask } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
-import { applyTaskOperation, executeCoreCommand } from "./task-core-commands.mjs";
+import { applyTaskOperation, canonical, executeCoreCommand } from "./task-core-commands.mjs";
 import { displayWidth } from "./display-width.mjs";
 import { datetime } from "./task-core-schema.mjs";
 
@@ -151,7 +151,7 @@ export function forkOperation(root, state, command, data, now) {
 export function executeCoreOrRename(root, command, envelope = {}, options = {}) {
   if (command !== "rename") return executeCoreCommand(root, command, envelope, options);
   keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
-  const requestHash = createHash("sha256").update(JSON.stringify({ command, actor: envelope.actor, data: envelope.data })).digest("hex");
+  const requestHash = createHash("sha256").update(JSON.stringify(canonical({ command, actor: envelope.actor, data: envelope.data }))).digest("hex");
   return commitTask(root, { ...envelope, command, requestHash, fault: options.fault, generate: (state) => generateCoreViews(root, state, options.viewFault),
     apply: (state, now) => {
       if (displayWidth(text(envelope.data?.title, "title")) > 30) fail("INVALID_COMMAND", "標題最多 30 格；請縮短名稱");
