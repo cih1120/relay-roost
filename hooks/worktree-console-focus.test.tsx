@@ -3696,6 +3696,35 @@ for (const [done, total] of [[10, 10], [12, 34]]) {
   })
 }
 
+const withKeys = (cols: number, isFocused: boolean) => ({ ...pane(cols, 40), props: { ...pane(cols, 40).props, isFocused } })
+const litBoxes = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL).map(box => box.key!)
+
+test('工作線分頁：提示字元有鍵盤時選中的卡沒有 SEL 底色，窗格拿回鍵盤時同一張卡的 SEL 回來', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  await ui.unmount()
+  const away = await $.ui.mount({ ...withKeys(80, false), surface: 'terminal' })
+  expect(await litBoxes(away)).toEqual([])
+  expect((await away.find({ key: 'task-card:lines:0' }))?.props.backgroundColor).toBe(BOARD_THEME.card)
+  await away.unmount()
+  const back = await $.ui.mount({ ...withKeys(80, true), surface: 'terminal' })
+  expect(await litBoxes(back)).toEqual(['task-card:lines:0'])
+  await back.unmount()
+})
+
+test('待辦分頁：提示字元有鍵盤時選中的列沒有 SEL 底色，窗格拿回鍵盤時同一列的 SEL 回來', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  await hotkey(ui, 'g')
+  const lit = await litBoxes(ui)
+  expect(lit).toHaveLength(1)
+  await ui.unmount()
+  const away = await $.ui.mount({ ...withKeys(80, false), surface: 'terminal' })
+  expect(await litBoxes(away)).toEqual([])
+  await away.unmount()
+  const back = await $.ui.mount({ ...withKeys(80, true), surface: 'terminal' })
+  expect(await litBoxes(back)).toEqual(lit)
+  await back.unmount()
+})
+
 const manyLines = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `line:m${i}`, name: `線${i}`, state: 'working', detail: `細節${i}`, executor: null, at: minutesAgo(3), progress: { done: 1, total: 3 } }))
 const drawnLines = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).map(box => box.key ?? '').filter(key => /^task-card:lines:\d+$/.test(key)).map(key => Number(key.split(':')[2]))
 const selectedCards = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^task-card:/.test(box.key ?? '')).map(box => box.key!)

@@ -1462,6 +1462,8 @@ export const register: Register = on => {
     if ((tab === 'task' || tab === 'todo') && focus.taskBoard) {
       const model = focus.taskBoard
       const buckets = panelBuckets()
+      // The remembered selection is drawn only while the pane has the keys; autoFocus still follows it so the ring comes back to the same row.
+      const lit = (selected: boolean) => selected && e.props.isFocused
       // Header, blank, tabs and rule, blank above; the ↓ row, the strip and the two key rows below; and two content rows in between (room for a card's name and detail, not a guarantee that a whole card fits).
       const minRows = 5 + 1 + stripRows + 2 + 2
       if (cols < 36) {
@@ -1548,7 +1550,7 @@ export const register: Register = on => {
         const rows = dense ? 1 + (barRow ? 1 : 0) : 2 + (barRow ? 1 : 0)
         const wordText = wordCell(info.word)
         const detail = cut(card.detail.replace(/[\r\n\t]/g, ' '), cols - 4)
-        return put(rows, () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : BOARD_THEME.card}>
+        return put(rows, () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : BOARD_THEME.card}>
           <Box key={`task-row:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             {!!lead && <Text> </Text>}
             <Text color={icon.color}>{`${icon.glyph} `}</Text>
@@ -1808,7 +1810,7 @@ export const register: Register = on => {
             const used = indent + 3 + width('還有') + 1 + width(String(hidden)) + width(' 項')
             add(<Box key={`todo-more-row:${owner.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}>
               {prefix.map((part, i) => <Text key={`rail:${i}`} color={part.color}>{part.text}</Text>)}
-              <Box key="more-body" flexDirection="row" width={cols - indent} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+              <Box key="more-body" flexDirection="row" width={cols - indent} backgroundColor={lit(todoSel === key) ? BOARD_THEME.SEL : undefined} flexShrink={0}>
                 <Text color={railTone(group.tone, depth)}>╰─ </Text>
                 {rowLabel(key, '還有', BOARD_THEME.text3, todoSel === key, press)}
                 <Text> </Text>
@@ -1845,9 +1847,9 @@ export const register: Register = on => {
           const press = select(key, () => { if (todoFolded.has(node.id)) todoFolded.delete(node.id); else todoFolded.add(node.id) })
           const first = blocks.length
           const continuation = !wide && hasBar
-          add(<Box key={`todo-row:${node.id}`} flexDirection="column" flexShrink={0} backgroundColor={chosen ? BOARD_THEME.SEL : undefined}>
+          add(<Box key={`todo-row:${node.id}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : undefined}>
             <Box key="row" flexDirection="row" height={1} width={cols}>
-              <Text color={chosen && ['waiting', 'blocked', 'review', 'doing'].includes(node.tone) ? icon.color : BOARD_THEME.trunk}>{connector}</Text>
+              <Text color={lit(chosen) && ['waiting', 'blocked', 'review', 'doing'].includes(node.tone) ? icon.color : BOARD_THEME.trunk}>{connector}</Text>
               <Text color={icon.color}>{`${icon.glyph} `}</Text>
               <Text color={BOARD_THEME.text1} bold>{title}</Text>
               {!!toggle && <Text> </Text>}
@@ -1877,7 +1879,7 @@ export const register: Register = on => {
           const completedTail = ` 項 ${todoCompletedOpen ? '▾' : '▸'}`
           const pressCompleted = select('todo:completed', () => { todoCompletedOpen = !todoCompletedOpen })
           add(<Box key="todo-completed-gap" height={1} flexShrink={0} />)
-          add(<Box key="todo-completed" flexDirection="row" height={1} width={cols} backgroundColor={todoSel === 'todo:completed' ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+          add(<Box key="todo-completed" flexDirection="row" height={1} width={cols} backgroundColor={lit(todoSel === 'todo:completed') ? BOARD_THEME.SEL : undefined} flexShrink={0}>
             {rowLabel('todo:completed', '已完成', BOARD_THEME.text2, todoSel === 'todo:completed', pressCompleted)}
             <Text> </Text>
             {count('n', layout.completed)}
@@ -1889,7 +1891,7 @@ export const register: Register = on => {
         const timeline = model.timelineRows ?? []
         if (timeline.length) {
           const pressTimeline = select('task-timeline', () => { timelineOpen = !timelineOpen })
-          add(<Box key="task-timeline-row" flexDirection="row" height={1} width={cols} backgroundColor={todoSel === 'task-timeline' ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+          add(<Box key="task-timeline-row" flexDirection="row" height={1} width={cols} backgroundColor={lit(todoSel === 'task-timeline') ? BOARD_THEME.SEL : undefined} flexShrink={0}>
             {rowLabel('task-timeline', '時間線', BOARD_THEME.text2, todoSel === 'task-timeline', pressTimeline)}
             <Text color={BOARD_THEME.text2}> · </Text>
             {count('n', timeline.length)}
@@ -1900,7 +1902,7 @@ export const register: Register = on => {
             for (const event of timeline.slice(-TIMELINE_MAX)) {
               const key = `event:${event.id}`
               const pick = { key, press: select(key, () => {}) }
-              add(<Box key={`task-event:${event.id}`} flexDirection="row" height={1} width={cols} backgroundColor={todoSel === key ? BOARD_THEME.SEL : undefined} flexShrink={0}>
+              add(<Box key={`task-event:${event.id}`} flexDirection="row" height={1} width={cols} backgroundColor={lit(todoSel === key) ? BOARD_THEME.SEL : undefined} flexShrink={0}>
                 <Button key={key} label="" plain autoFocus={todoSel === key ? true : undefined} onPress={pick.press} />
                 <Text color={BOARD_THEME.text3} wrap="truncate-end">{cut(`${event.time} ${event.text}`, cols)}</Text>
               </Box>, [], pick)
