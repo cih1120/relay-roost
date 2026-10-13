@@ -32,8 +32,17 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
         return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
       }
       let operation = p.join(" ");
+      if (operation === "digest") {
+        const result = await execute(root, "read");
+        const errors = [...(result.viewErrors ?? []), ...(result.collectionErrors ?? [])];
+        if (errors.length) {
+          console.log(JSON.stringify({ ok: false, viewErrors: result.viewErrors, collectionErrors: result.collectionErrors }));
+          return 2;
+        }
+        console.log((await import("./task-digest.mjs")).renderDigest(result.state, { dir: root, section: v.section }));
+        return 0;
+      }
       const state = readTask(root);
-      if (operation === "digest") { console.log((await import("./task-digest.mjs")).renderDigest(state, { dir: root, section: v.section })); return 0; }
       let envelope = v.file ? JSON.parse(fs.readFileSync(v.file, "utf8")) : null;
       const custom = !envelope && !["read", "validate"].includes(operation) ? flagEnvelope?.(operation, v, state) : null;
       if (custom) {

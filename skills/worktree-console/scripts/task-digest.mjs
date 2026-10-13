@@ -28,6 +28,23 @@ function age(from, now) {
   return minutes < 2880 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
 }
 
+const shellQuote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+function digestCommand(dir, key) {
+  const prefix = `console.mjs task digest --section ${key} --dir`;
+  const command = `${prefix} ${shellQuote(dir)}`;
+  if (displayWidth(command) <= COLUMNS) return [command];
+  const chunks = [];
+  let chunk = "";
+  for (const cluster of graphemes(String(dir))) {
+    if (displayWidth(shellQuote(chunk + cluster)) > COLUMNS - 1) {
+      chunks.push(`${shellQuote(chunk)}\\`);
+      chunk = "";
+    }
+    chunk += cluster;
+  }
+  return [`${prefix} \\`, ...chunks, shellQuote(chunk)];
+}
+
 /** Sections of one-line rows, built from the state alone; a reduced state simply has no data for the fork collections. */
 function buildSections(state, now) {
   const items = list(state.items);
@@ -49,8 +66,8 @@ function buildSections(state, now) {
 
   put("runs", "runs not finished", list(state.runs).filter(activeRun).map((run) => row(short(run.id), `${titleOf(run.itemId)} · ${run.status} ${age(run.startedAt, now)}${run.nextAction ? ` → ${run.nextAction}` : ""}`)));
 
-  const reports = list(state.reports).filter((report) => !report.history && (report.acceptance?.status !== "accepted" || !report.ack));
-  put("reports", "reports not accepted or not acked", reports.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.acceptance?.status ?? "pending"}, ${report.ack ? "acked" : "not acked"}`)));
+  const reports = list(state.reports).filter((report) => report.history ? !report.ack : report.acceptance?.status !== "accepted" || !report.ack);
+  put("reports", "reports not accepted or not acked", reports.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.history ? "history · " : ""}${report.acceptance?.status ?? "pending"}, ${report.ack ? "acked" : "not acked"}`)));
 
   put("questions", "open questions", list(state.questions).filter((question) => question.status === "open").map((question) => row(short(question.id), question.text)));
 
@@ -68,14 +85,20 @@ function buildSections(state, now) {
 /** One screen: every section keeps at least one row, the rest of the budget is shared one row at a time, and a cut section names the command that lists it whole. */
 export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
   const { sections, openLeaves } = buildSections(state, now);
-  const command = (key) => `console.mjs task digest --dir ${dir} --section ${key}`;
+  const commands = new Map(sections.map((entry) => [entry.key, digestCommand(dir, entry.key)]));
+  const hint = (entry, count) => {
+    const label = `  … +${entry.rows.length - count} more:`;
+    const command = commands.get(entry.key);
+    return command.length === 1 && displayWidth(`${label} ${command[0]}`) <= COLUMNS
+      ? [`${label} ${command[0]}`] : [label, ...command];
+  };
   const head = [`open leaves: ${openLeaves}`, clip(`${state.title} · rev ${state.revision}`, COLUMNS)];
   if (section !== undefined) {
     if (!DIGEST_SECTIONS.includes(section)) fail("INVALID_COMMAND", `--section 必須是 ${DIGEST_SECTIONS.join("、")} 其中之一`);
     const picked = sections.find((entry) => entry.key === section);
     return [...head, ...(picked ? [`## ${picked.title} (${picked.rows.length})`, ...picked.rows] : [`## ${section}: none`])].join("\n");
   }
-  const cost = (entry, shown) => 1 + shown + (shown < entry.rows.length ? 1 : 0);
+  const cost = (entry, shown) => 1 + shown + (shown < entry.rows.length ? hint(entry, shown).length : 0);
   const shown = new Map(sections.map((entry) => [entry, Math.min(1, entry.rows.length)]));
   const total = () => head.length + sections.reduce((sum, entry) => sum + cost(entry, shown.get(entry)), 0);
   for (let grew = true; grew;) {
@@ -92,7 +115,7 @@ export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
   for (const entry of sections) {
     const count = shown.get(entry);
     out.push(`## ${entry.title} (${entry.rows.length})`, ...entry.rows.slice(0, count));
-    if (count < entry.rows.length) out.push(`  … +${entry.rows.length - count} more: ${command(entry.key)}`);
+    if (count < entry.rows.length) out.push(...hint(entry, count));
   }
   return out.join("\n");
 }
