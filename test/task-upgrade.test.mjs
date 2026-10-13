@@ -14,6 +14,7 @@ import { validateTaskState } from "../skills/worktree-console/scripts/task-schem
 import { beginTaskHandoff } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { renderTodos } from "../skills/worktree-console/scripts/task-todos.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
+import { bindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 
 const consoleScript = fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url));
 const actor = { host: "synthetic", id: "測試執行者" };
@@ -33,6 +34,31 @@ function upgrade(env, args) {
   return run;
 }
 const backups = (root) => fs.readdirSync(path.join(root, ".console")).filter((name) => /^previous-\d+\.json$/.test(name));
+
+test("Herdr 升級與檢查只用本 pane 綁定，明確目錄優先", (t) => {
+  const { root, env } = reducedTask(t);
+  const other = reducedTask(t);
+  writeTaskMode({ enabled: true, task: other.root }, env);
+  Object.assign(env, { HERDR_PANE_ID: "w:1", HERDR_SOCKET_PATH: "/tmp/upgrade-test.sock", HERDR_SESSION: "", CLAUDE_CODE_SESSION_ID: "self", COMMANDER_REGISTRY_DIR: path.join(path.dirname(root), "registry"), COMMANDER_RECEIPTS_DIR: path.join(path.dirname(root), "receipts") });
+  const unbound = upgrade(env, []);
+  assert.equal(unbound.status, 1);
+  assert.match(JSON.parse(unbound.stdout).message, /task-bind <資料夾>.*--dir <資料夾>/);
+  bindTask(root, env);
+  const stale = upgrade({ ...env, COMMANDER_REGISTRY_DIR: path.join(root, "task-state.json") }, []);
+  assert.equal(stale.status, 1);
+  assert.match(JSON.parse(stale.stdout).message, /task-bind <資料夾>.*--dir <資料夾>/);
+  const before = readTask(root).revision;
+  const check = upgrade(env, ["--check"]);
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.equal(JSON.parse(check.stdout).task, root);
+  assert.equal(readTask(root).revision, before);
+  const explicit = upgrade(env, ["--dir", other.root, "--check"]);
+  assert.equal(JSON.parse(explicit.stdout).task, other.root);
+  const result = upgrade(env, []);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readTask(root).revision, before + 1);
+  assert.equal(readTask(other.root).runs, undefined);
+});
 
 test("reduced → full 成功且 revision 只加一次，產出任務視圖", (t) => {
   const { root, env } = reducedTask(t);
