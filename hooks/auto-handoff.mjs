@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { cacheHandoffActor, checkMutation, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
-import { bindTask, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
+import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 
 let handoffScope = null;
@@ -666,11 +666,11 @@ async function herdrHandoff(ctx) {
   ctx.newHandle = pane;
   recordTaskPane(taskHandoff, pane);
   // Binding follows the handoff, so the successor is scoped before it reads a word; a failed bind is left to the instruction.
-  // An entry already on this pane's key (a stale one, or a reused pane id) is not ours to overwrite or to delete on failure.
+  // A file already on this pane's key (a stale one, a damaged one, or a reused pane id) is not ours to overwrite or to delete on failure.
   if (role.task) {
     const paneEnv = { ...process.env, HERDR_PANE_ID: pane, CLAUDE_CODE_SESSION_ID: "" };
     try {
-      if (!readCommanderScope({ env: paneEnv, sessionId: "" }).task) { bindTask(role.task, paneEnv); ctx.preBound = true; }
+      if (!hasOwnEntry(paneEnv)) { bindTask(role.task, paneEnv); ctx.preBound = true; }
     } catch {}
   }
   updateEvent(session, { status: "switching", newHandle: pane, newPaneKey: pane });

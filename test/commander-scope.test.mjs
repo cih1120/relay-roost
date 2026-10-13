@@ -479,6 +479,24 @@ test("登記過但沒綁任務的中控台交棒（herdr）：接手指令不叫
   assert.equal(ev.isConsole, false);
 });
 
+test("新 pane 的同一把 key 已有讀不出任務的登記檔（格式壞掉）：預先綁定不覆蓋它，交棒照常完成，失敗清理也不刪它", (t) => {
+  for (const startFails of [false, true]) {
+    const f = fixture(t);
+    const w = world(f);
+    const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+    const file = path.join(f.registry, `${registryKey({ HERDR_SOCKET_PATH: f.env.HERDR_SOCKET_PATH, HERDR_SESSION: "fixture", HERDR_PANE_ID: "w1:p101" })}.json`);
+    const damaged = JSON.stringify({ host: "herdr", handle: "w1:p101", session_id: null, task: 42, scope: { socket_path: f.env.HERDR_SOCKET_PATH, session: "fixture" } });
+    fs.writeFileSync(file, damaged);
+    if (startFails) f.env.FAKE_HERDR_START_FAIL = "1";
+    h.run();
+    const ev = h.event();
+    assert.equal(ev.newHandle, "w1:p101");
+    assert.equal(ev.status, startFails ? "failed" : "done", JSON.stringify(ev));
+    assert.equal(fs.readFileSync(file, "utf8"), damaged, "壞掉的登記沒被預先綁定覆蓋，失敗清理也沒刪");
+    if (!startFails) assert.match(h.prompts()[0].text, /task-bind/, "新 session 仍被要求自己 task-bind");
+  }
+});
+
 test("預先綁定失敗時交棒照常完成", (t) => {
   const f = fixture(t);
   const w = world(f);

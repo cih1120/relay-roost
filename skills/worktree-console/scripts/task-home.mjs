@@ -20,6 +20,7 @@ export function registryKey(env = process.env) {
   return createHash("sha256").update(json, "utf8").digest("hex");
 }
 const ownFile = (env) => path.join(scopePaths(env).registry, registryKey(env) + ".json");
+export const hasOwnEntry = (env) => fs.existsSync(ownFile(env));
 export function taskFolderReason(task) {
   try {
     if (!fs.statSync(task).isDirectory()) return "任務資料夾不存在或無法讀取。";
