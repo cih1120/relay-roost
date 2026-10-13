@@ -12,7 +12,11 @@ const cmd = args.slice(0, 2).join(" ");
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 const stateFile = path.join(dir, "state.json");
 const load = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
-const save = (s) => fs.writeFileSync(stateFile, JSON.stringify(s, null, 2));
+const save = (s) => {
+  const temporary = `${stateFile}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(s, null, 2));
+  fs.renameSync(temporary, stateFile);
+};
 const screenFile = (pane) => path.join(dir, `screen-${pane.replace(/:/g, "_")}.txt`);
 
 fs.appendFileSync(path.join(dir, "calls.log"), `${JSON.stringify(args)}\n`);
