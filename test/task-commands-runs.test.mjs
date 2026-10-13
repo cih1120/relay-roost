@@ -8,6 +8,38 @@ import { protectOwnerRuns, activeRun } from "../skills/worktree-console/scripts/
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "../skills/worktree-console/scripts/task-schema.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 
+test("launch 拒絕生成證據且不留下 run 或 request，工作線證據仍可啟動", (t) => {
+  const task = makeTask(t);
+  const before = task.state();
+  const runs = fs.existsSync(path.join(task.root, "runs")) ? fs.readdirSync(path.join(task.root, "runs")) : null;
+  const start = (evidence) => executeTaskCommand(task.root, "run start", {
+    commandId: evidence, expectedRevision: task.state().revision, actor: { host: "t", id: "t" },
+    data: { id: "launch-run", itemId: "leaf-a", executor: { host: "t", id: "t" }, mode: "independent",
+      launch: { cwd: task.root, argv: [process.execPath, "-e", "process.exit(0)"],
+        report: { evidence: [evidence], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } } },
+  });
+  assert.throws(() => start("board.md"), { code: "GENERATED_EVIDENCE", message: "「board.md」是生成文件，不可作為證據；請提供報告檔，例如 lines/ 下的報告。" });
+  assert.deepEqual(task.state(), before);
+  assert.deepEqual(fs.existsSync(path.join(task.root, "runs")) ? fs.readdirSync(path.join(task.root, "runs")) : null, runs);
+  start("lines/a/report.md");
+  assert.equal(task.state().runs[0].status, "running");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(task.root, "runs/launch-run/request.json"))).launch.report.evidence, ["lines/a/report.md"]);
+});
+
+for (const [title, config, evidence] of [
+  ["非字串 pendingPath 跳過檢視", { pendingPath: 7 }, "pending-hannah.md"],
+  ["含 NUL 的 boardPath 不阻擋工作線報告", { boardPath: "bad\u0000.md" }, "lines/a/report.md"],
+]) {
+  test(title, (t) => {
+    const task = makeTask(t);
+    fs.writeFileSync(path.join(task.root, ".console/config.json"), JSON.stringify(config));
+    const result = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", evidence, "--reviewer", "Morgan"]);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.equal(result.json.result.status, "review");
+    assert.deepEqual(task.state().reports[0].evidence, [evidence]);
+  });
+}
+
 
 for (const kind of ["report", "run"]) {
   for (const view of ["board.md", "pending-hannah.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD"]) {

@@ -64,7 +64,7 @@ export function taskUpgradeMain(args, env = process.env) {
       dir = scope.task;
     }
     dir ??= readTaskMode(env).task;
-    if (!dir) fail("TASK_REQUIRED", "用法：task-upgrade [--dir <資料夾>] [--check]；Herdr pane 內必須明確給 --dir");
+    if (!dir) fail("TASK_REQUIRED", "用法：task-upgrade [--dir <資料夾>] [--check]");
     const root = fs.realpathSync(dir);
     const result = values.check ? checkTask(root) : upgradeTask(root);
     if (!result.ok) {

@@ -80,6 +80,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       if (run.launch) {
         keys(run.launch, ["argv", "cwd", "report"]);
         keys(run.launch.report, ["evidence", "review"]);
+        checkSubmissionEvidence(root, run.launch.report.evidence);
         if (item.completionPolicy.some((criterion) => criterion.verifier !== "sha256") && !run.launch.report.review) fail("REVIEW_REQUIRED", "runner 交付須指定驗收者與下一步");
         run.launchLabel = `r-${createHash("sha256").update(JSON.stringify([state.taskId, run.id])).digest("hex").slice(0, 10)}`;
         run.hostIds.ownerPane = run.hostIds.pane;

@@ -16,9 +16,11 @@ export function checkSubmissionEvidence(root, evidence) {
   try { config = JSON.parse(fs.readFileSync(path.join(root, ".console/config.json"), "utf8")); } catch {}
   const taskRoot = fs.realpathSync(root);
   const defaults = ["board.md", "pending-hannah.md", "decisions.md"];
-  const views = ["boardPath", "pendingPath", "decisionsPath"].map((key, index) => {
-    const name = typeof config?.[key] === "string" ? config[key] : defaults[index];
-    return resolvedPath(path.resolve(taskRoot, name)).toLowerCase();
+  const views = ["boardPath", "pendingPath", "decisionsPath"].flatMap((key, index) => {
+    const name = config?.[key] ?? defaults[index];
+    if (typeof name !== "string") return [];
+    try { return [resolvedPath(path.resolve(taskRoot, name)).toLowerCase()]; }
+    catch { return []; }
   });
   for (const ref of evidence) {
     if (typeof ref === "string" && !isRemoteEvidence(ref) && views.includes(resolvedPath(path.resolve(taskRoot, ref)).toLowerCase())) {
