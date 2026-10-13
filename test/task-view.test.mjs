@@ -341,6 +341,79 @@ import { forkTaskStateView } from "../skills/worktree-console/scripts/task-gener
 import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
 
 const bucketsOf = (state, sessions = [], extra = {}) => taskBoardModel({ folder: { dir: "/demo", name: state.title, lines: [], view: state.runs ? forkTaskStateView(state) : taskStateView(state), state, problems: [], ...extra }, sessions, self: { handle: "console" }, now: Date.parse("2026-10-07T08:35:00Z") });
+const consoleScript = path.resolve("skills/worktree-console/scripts/console.mjs");
+function commandTask(t) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-view-command-")));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries({
+    ...process.env,
+    WORKTREE_CONSOLE_HOME: path.join(home, "home"),
+    WORKTREE_CONSOLE_TASKS_DIR: path.join(home, "tasks"),
+  }).filter(([key]) => !/^HERDR_|^ORCA_/.test(key)));
+  const run = (...args) => spawnSync(process.execPath, [consoleScript, ...args], {
+    cwd: home, env, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL",
+  });
+  const created = run("task-new", "面板命令測試");
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const root = JSON.parse(created.stdout).task;
+  const task = { root, env, state: () => JSON.parse(fs.readFileSync(path.join(root, "task-state.json"), "utf8")) };
+  const command = (...args) => run("task", ...args, "--dir", root);
+  const parent = command("item", "add", "--id", "parent", "--title", "父項");
+  assert.equal(parent.status, 0, parent.stdout + parent.stderr);
+  const child = command("item", "add", "--id", "child", "--parent", "parent", "--title", "子項", "--criterion", "完成工作");
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const upgraded = run("task-upgrade", "--dir", root);
+  assert.equal(upgraded.status, 0, upgraded.stdout + upgraded.stderr);
+  const line = command("line", "add", "--label", "父項工作線", "--id", "line-1");
+  assert.equal(line.status, 0, line.stdout + line.stderr);
+  const bound = command("item", "update", "--id", "parent", "--line", "line-1");
+  assert.equal(bound.status, 0, bound.stdout + bound.stderr);
+  return { ...task, command };
+}
+const commandTaskModel = (task) => {
+  const state = task.state();
+  return taskBoardModel({
+    folder: { dir: task.root, name: state.title, lines: [], view: forkTaskStateView(state), state, problems: [] },
+    self: { handle: "console" }, now: Date.parse("2026-10-07T08:35:00Z"),
+  });
+};
+
+test("a child item without lineId appears under its parent's line card", () => {
+  const state = reduced([
+    group("parent", "doing", { lineId: "L1" }),
+    leaf("child", "parent", "doing"),
+  ], { lines: [{ id: "L1", label: "父項工作線" }], runs: [] });
+  const view = {
+    taskId: "t",
+    revision: 1,
+    title: state.title,
+    tree: [{ id: "parent", title: "父項", status: "doing", kind: "group", children: [{ id: "child", title: "子項", status: "doing", kind: "leaf", children: [] }] }],
+    timeline: [],
+    reports: [],
+    pending: [],
+  };
+  const { buckets } = bucketsOf(state, [], { view });
+  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.progress]), [["父項工作線", "working", { done: 0, total: 1 }]]);
+});
+
+test("an upgraded task with a started run shows the item as doing: line card state working, todo group tone doing, progress counts kept", (t) => {
+  const task = commandTask(t);
+  const started = task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent");
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const model = commandTaskModel(task);
+  assert.deepEqual(model.buckets.lines.map((line) => [line.state, line.progress]), [["working", { done: 0, total: 1 }]]);
+  assert.deepEqual([model.todos[0].tone, model.todos[0].progress], ["doing", { done: 0, total: 1 }]);
+});
+
+test("an active run appears in the runs bucket and leaves it once submitted", (t) => {
+  const task = commandTask(t);
+  assert.equal(task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent").status, 0);
+  assert.deepEqual(commandTaskModel(task).buckets.runs.map((run) => [run.name, run.state]), [["子項", "running"]]);
+  const submitted = task.command("run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan");
+  assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
+  assert.deepEqual(commandTaskModel(task).buckets.runs, []);
+});
+
 const leaf = (id, parentId, status, extra = {}) => ({ id, parentId, title: id, status, kind: "leaf", order: 0, nextAction: "依完成條件執行", blockedBy: [], attemptId: `a-${id}`, specRevision: 1, ...extra });
 const group = (id, status, extra = {}) => ({ id, title: id, status, kind: "group", order: 0, nextAction: "依完成條件執行", blockedBy: [], attemptId: `a-${id}`, specRevision: 1, ...extra });
 const reduced = (items, extra = {}) => ({ taskId: "t", revision: 1, title: "任務", createdAt: "2026-10-07T01:00:00Z", items, reports: [], events: [], ...extra });

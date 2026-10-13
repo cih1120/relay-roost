@@ -2,6 +2,9 @@ import path from "node:path";
 import os from "node:os";
 import { normalize } from "./commander-scope.mjs";
 import { displayWidth as cells, graphemes } from "./display-width.mjs";
+import { activeRun } from "./task-runs.mjs";
+import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
+import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
@@ -45,7 +48,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   const runs = list(state.runs);
   const activeRunOf = (nodes) => {
     const ids = new Set(nodes.flatMap(nodesOf).map((node) => node.id));
-    return runs.find((run) => ids.has(run.itemId) && ["running", "unknown", "interrupted"].includes(run.status));
+    return runs.find((run) => ids.has(run.itemId) && activeRun(run));
   };
   const lineCard = (key, name, nodes, line, progress) => {
     const leaves = nodes.flatMap(leavesOf);
@@ -67,9 +70,14 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     };
   };
   const stateLines = list(state.lines);
+  const itemOf = (node) => items.find((item) => item.id === node.id) ?? node;
   const candidates = stateLines.length
     ? stateLines.flatMap((line) => {
-      const bound = view.tree.flatMap(nodesOf).filter((node) => node.lineId === line.id);
+      const bound = view.tree.flatMap(nodesOf).filter((node) => {
+        const item = itemOf(node);
+        const parent = items.find((entry) => entry.id === item.parentId);
+        return effectiveLineId(state, item) === line.id && effectiveLineId(state, parent) !== line.id;
+      });
       return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound, line: { line: line.id } }] : [];
     })
     : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
@@ -94,7 +102,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     key: session.paneKey, name: nameOf(session, lineOf(session)), state: SESSION_STATE[kindOf(session)] ?? "unknown",
     detail: session.status?.raw ?? "", at: session.agent?.stateStartedAt ?? null,
   }));
-  const runCards = runs.filter((run) => ["running", "interrupted", "unknown", "queued"].includes(run.status)).map((run) => {
+  const runCards = runs.filter((run) => run.status === "queued" || (RUN_STATUSES.includes(run.status) && !TERMINAL_RUN_STATUSES.includes(run.status))).map((run) => {
     const title = titleOf(run.itemId);
     const id = String(run.id ?? "").slice(0, 8);
     return {
