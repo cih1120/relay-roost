@@ -304,8 +304,8 @@ function afterSend() {
   if (positionals.length === 0) fail("缺少剛送出的票號");
   const data = load({ withTitles: true });
   const hits = positionals.flatMap((q) => matchSessions(data.rows, q)).filter((h) => h.session);
-  if (modsActive(loadFocus())) {
-    const view = syncFocus(data.rows, { change: (state, entries, now) => focusReplied(state, entries, hits.map(focusSession), now) });
+  if (modsActive(loadFocus(data.scope))) {
+    const view = syncFocus(data.rows, { scope: data.scope, change: (state, entries, now) => focusReplied(state, entries, hits.map(focusSession), now) });
     for (const line of [waitLine(view), ...nameLines(data.rows)]) console.log(line);
     return;
   }
@@ -324,6 +324,10 @@ function nickname() {
   if (hits.length === 0) fail(`[${query}] 找不到這個 worktree`);
   if (hits.length > 1) fail(`[${query}] 對到多個 worktree：${hits.map((r) => r.branch).join("、")}`);
   const row = hits[0];
+  // A nickname belongs to a worktree; naming one another task claimed is a mutation like archive.
+  const handled = row.sessions.filter((s) => s.handle);
+  if (handled.length === 0) requireMutation({ path: row.path });
+  for (const session of handled) requireMutation({ handle: session.handle }, { sessionId: session.agent?.sessionId });
   const names = Object.fromEntries(Object.entries(readNames()).filter(([p]) => p !== row.path && fs.existsSync(p)));
   const taken = [
     ...Object.values(names).map((n) => n.nickname),
@@ -338,10 +342,11 @@ const focusSession = ({ row, session }) => ({ paneKey: session.paneKey, handle: 
 
 // Remembers a reply for the focus band, whether the console or a band button sent it; `at` is when it was sent, so a stop after that is not taken as answered. A failure here never fails the send.
 function noteReply(session) {
-  if (!modsActive(loadFocus())) return;
+  const scope = readCommanderScope();
+  if (!modsActive(loadFocus(scope))) return;
   try {
     const { rows } = collect(repoArg(), { withStage: true });
-    syncFocus(rows, { change: (state, entries, now) => focusReplied(state, entries, [session], now) });
+    syncFocus(rows, { scope, change: (state, entries, now) => focusReplied(state, entries, [session], now) });
   } catch {}
 }
 
@@ -394,7 +399,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
   // Task boards need the self session to label 本視窗; the band must never announce its own command turns.
   const rows = data.rows.map(row => ({ ...row, sessions: row.sessions.filter(session => !(self.handle && session.handle === self.handle || self.paneKey && session.paneKey === self.paneKey)) }));
   const now = Date.now();
-  const view = syncFocus(rows, { now, change, heartbeat: true });
+  const view = syncFocus(rows, { now, change, heartbeat: true, scope: data.scope });
   const fresh = view.current && !view.state.reported.includes(view.current.key);
   const announced = view.current && (show || fresh) ? view.current : null;
   const { payload, titles, firsts } = focusPayload(rows, view, { now, keys, announce: announced?.item.tag ?? null, announceKey: announced?.key ?? null });
@@ -416,7 +421,7 @@ async function focusOut(data, { change = null, show = false } = {}) {
     const { ok, reason, ...status } = commander;
     payload.commander = status;
   }
-  saveTitles(titles, firsts);
+  saveTitles(titles, firsts, data.scope);
   console.log(JSON.stringify(payload));
 }
 
@@ -439,8 +444,9 @@ async function commanderCommand() {
 // The mod ran /focus-show; it printed only if the question was still on the band, so one that left waits to be printed when it is back.
 function focusShown() {
   if (!positionals[0]) fail("缺少題目代號");
-  const state = loadFocus();
-  if (state.current === positionals[0]) saveFocus(markReported(state, positionals[0]));
+  const scope = readCommanderScope();
+  const state = loadFocus(scope);
+  if (state.current === positionals[0]) saveFocus(markReported(state, positionals[0]), scope);
 }
 
 // A queue button, or a card picked on the pane's 待回覆 tab: that question goes on screen.
@@ -955,7 +961,7 @@ async function sendText(handle, tag, text) {
 async function reply() {
   const text = positionals.join(" ").trim();
   if (!text) fail("用法：console.mjs reply --repo R -- <整則訊息>");
-  const { rows } = load({}, { repoOptional: true });
+  const { rows, scope } = load({}, { repoOptional: true });
   const head = text.split(/\s+/)[0];
   const rest = text.slice(head.length).trim();
   const sessions = matchSessions(rows, head).map((h) => h.session);
@@ -963,7 +969,7 @@ async function reply() {
   if (named.length > 1) fail(`「${head}」對應到 ${named.length} 個在等你的 session，請加 #n`);
   let item = named[0] ?? null;
   if (!item) {
-    item = syncFocus(rows).current?.item ?? null;
+    item = syncFocus(rows, { scope }).current?.item ?? null;
     if (!item) fail("橫條上目前沒有題目：請在開頭寫代號");
   }
   const said = childAnswer(item, item === named[0] ? rest : text);

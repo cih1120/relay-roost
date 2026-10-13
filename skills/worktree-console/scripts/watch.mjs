@@ -33,7 +33,7 @@ import { acquireCommanderActionLock } from "./commander-actions.mjs";
 const stopEvent = (row, x) => ({ ...stopFields(row, x), scene: gitScene(row.path, row.baseRef) });
 
 const { values } = parseArgs({
-  options: { baseline: { type: "string" }, takeover: { type: "boolean", default: false } },
+  options: { baseline: { type: "string" }, takeover: { type: "boolean", default: false }, "takeover-global": { type: "boolean", default: false } },
 });
 
 const INTERVAL = Number(process.env.WATCH_INTERVAL_MS || 10_000);
@@ -46,7 +46,8 @@ let unreachable = null;
 
 function poll() {
   try {
-    return collect(null, { withStage: false, register: true });
+    // Registering waits for the lock: a refused takeover must leave the pane out of consoles.json and managed state.
+    return collect(null, { withStage: false, register: !!scope });
   } catch (error) {
     if (error.unsupported) {
       console.log(`[watch] ${error.message}`);
@@ -70,7 +71,11 @@ for (;;) {
   }
   if (!scope) {
     scope = data.scope;
-    const lock = acquireWatcher(consoleHome(), scope, { takeover: values.takeover });
+    if (scope.key === "global" && values.takeover && !values["takeover-global"]) {
+      console.log(scope.reason ? `[watch] 拒絕接手：無法確認這個分頁的任務範圍（${scope.reason}），--takeover 不接手 global 範圍的 watcher。先修好任務登記再試；確定要接手全機中控台才用 --takeover-global（使用者明說才用）` : "[watch] 拒絕接手：這個分頁沒有綁定任務，--takeover 只接手自己任務的 watcher。這個分頁是某個任務的總指揮就先 console.mjs task-bind <資料夾>；確定要接手全機中控台才用 --takeover-global（使用者明說才用）");
+      process.exit(1);
+    }
+    const lock = acquireWatcher(consoleHome(), scope, { takeover: values.takeover || values["takeover-global"] });
     if (!lock.ok) {
       console.log(lock.running ? "[watch] already-running" : `[watch] ${lock.reason}`);
       process.exit(lock.running ? 0 : 1);
@@ -169,7 +174,7 @@ for (;;) {
       if (fields.status !== prev.status || fields.question !== prev.question) logEvent("stop", stopEvent(row, x));
     }
   }
-  const focused = modsActive(loadFocus());
+  const focused = modsActive(loadFocus(scope));
   if (baseline) {
     const changed = [];
     for (const row of data.rows) {

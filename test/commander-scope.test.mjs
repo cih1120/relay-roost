@@ -9,6 +9,7 @@ import { once } from "node:events";
 import { readCommanderScope, checkMutation, scopeStatePath, acquireWatcher } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { HANDOFF_TOKENS, keepaliveStep, KEEPALIVE_AFTER_MS } from "../skills/worktree-console/scripts/keepalive.mjs";
 import { CACHE_HANDOFF_TEXT, KEEPALIVE_TEXT } from "../hooks/auto-handoff.mjs";
+import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
 
 const scripts = path.resolve("skills/worktree-console/scripts");
 const hook = path.resolve("hooks/auto-handoff.mjs");
@@ -341,6 +342,156 @@ test("本任務 watcher 授權的快取交棒照原策略完成，說明與事�
   assert.ok(JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.some((p) => p.pane_id === "w2:p1"), "B 不受交棒影響");
 });
 
+// The commander pane w1:p1 (bound to task A in the fixture) hands off by hand.
+function consoleHandoff(f, w, { consoles }) {
+  f.env.HERDR_PANE_ID = "w1:p1";
+  f.env.CLAUDE_CODE_SESSION_ID = "self";
+  f.env.FAKE_HERDR_TRANSCRIPTS = f.env.CLAUDE_PROJECTS_DIR;
+  f.env.AUTO_HANDOFF_POLL_MS = "10";
+  f.env.AUTO_HANDOFF_DELIVER_MS = "1000";
+  fs.mkdirSync(f.env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  const consolesFile = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  fs.writeFileSync(consolesFile, JSON.stringify(consoles));
+  const transcript = path.join(f.root, "console-handoff.jsonl");
+  fs.writeFileSync(transcript, [
+    { type: "user", uuid: "m1", entrypoint: "cli", message: { role: "user", content: "<command-name>/handoff</command-name>" } },
+    { type: "assistant", uuid: "m2", message: { role: "assistant", content: [{ type: "text", text: "好。" }] } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+  const input = { session_id: "self", cwd: w.app, transcript_path: transcript };
+  const scope = f.scope({ selfHandle: "w1:p1", sessionId: "self" });
+  const stop = () => w.run(hook, ["stop"], { input: JSON.stringify(input) });
+  const registryHandles = () => fs.readdirSync(f.registry).map((n) => JSON.parse(fs.readFileSync(path.join(f.registry, n), "utf8")).handle);
+  const panes = () => JSON.parse(fs.readFileSync(w.stateFile, "utf8")).panes.map((p) => p.pane_id);
+  const event = () => JSON.parse(fs.readFileSync(scopeStatePath(f.env.AUTO_HANDOFF_HOME, "events/self.json", scope), "utf8"));
+  const prompts = () => fs.readFileSync(path.join(f.env.FAKE_HERDR_DIR, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse).filter((s) => s.via === "prompt");
+  function run() {
+    assert.equal(JSON.parse(stop().stdout).decision, "block");
+    const note = scopeStatePath(f.env.AUTO_HANDOFF_HOME, "notes/self.md", scope);
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    fs.writeFileSync(note, "# 交棒說明\n");
+    const done = stop();
+    assert.equal(done.status, 0, done.stderr);
+  }
+  const taskOf = (pane) => f.scope({ selfHandle: pane, sessionId: null }).task;
+  return { run, event, prompts, registryHandles, panes, taskOf, consolesFile, consoles: () => JSON.parse(fs.readFileSync(consolesFile, "utf8")) };
+}
+
+test("綁定任務且登記過的中控台交棒：新 pane 在送出接手指令前已綁到同一任務，consoles.json 換成新 pane", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1", "w9:p9"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.equal(prompt.pane, ev.newHandle);
+  assert.ok(prompt.registryHandles.includes(ev.newHandle), "送出接手指令時新 pane 已在 registry");
+  assert.equal(h.taskOf(ev.newHandle), f.taskA);
+  assert.match(prompt.text, new RegExp(`你是任務 .*任務 A.* 的 worktree-console 中控台`));
+  assert.match(prompt.text, /task-bind[\s\S]*載入 worktree-console:worktree-console skill[\s\S]*--takeover/);
+  assert.deepEqual(h.consoles().sort(), ["w9:p9", ev.newHandle].sort());
+  assert.equal(ev.isConsole, true);
+});
+
+test("綁定任務但沒登記中控台的總指揮交棒：新 pane 一樣先綁定，指令沒有中控台段落", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w9:p9"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.ok(prompt.registryHandles.includes(ev.newHandle));
+  assert.equal(h.taskOf(ev.newHandle), f.taskA);
+  assert.doesNotMatch(prompt.text, /中控台|--takeover/);
+  assert.deepEqual(h.consoles(), ["w9:p9"]);
+  assert.equal(ev.isConsole, false);
+});
+
+test("舊 Markdown 任務（只有 board.md）的中控台交棒：新 pane 綁到同一資料夾", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  assert.equal(fs.existsSync(path.join(f.taskA, "task-state.json")), false);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  h.run();
+  assert.equal(h.taskOf(h.event().newHandle), fs.realpathSync(f.taskA));
+});
+
+test("預先綁定後交棒失敗：新 pane 的登記被移除，舊 pane 保留", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  f.env.FAKE_HERDR_START_FAIL = "1";
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "failed");
+  assert.ok(ev.newHandle);
+  assert.equal(h.registryHandles().includes(ev.newHandle), false, "失敗後新 pane 不留登記");
+  assert.ok(h.registryHandles().includes("w1:p1"), "舊 pane 的登記還在");
+  assert.ok(h.panes().includes("w1:p1"));
+  assert.deepEqual(h.consoles(), ["w1:p1"]);
+});
+
+test("新 pane 的同一把 key 已有登記屬於別的任務：預先綁定不覆蓋，交棒被拒絕，別人的登記原樣保留", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  const file = path.join(f.registry, `${registryKey({ HERDR_SOCKET_PATH: f.env.HERDR_SOCKET_PATH, HERDR_SESSION: "fixture", HERDR_PANE_ID: "w1:p101" })}.json`);
+  const stale = JSON.stringify({ host: "herdr", handle: "w1:p101", session_id: null, task: f.taskB, scope: { socket_path: f.env.HERDR_SOCKET_PATH, session: "fixture" }, at: "2026-10-07T00:00:00Z" });
+  fs.writeFileSync(file, stale);
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "failed", JSON.stringify(ev));
+  assert.match(JSON.stringify(ev), /其他已登記任務/);
+  assert.equal(ev.newHandle, "w1:p101");
+  assert.equal(fs.readFileSync(file, "utf8"), stale, "別的任務的登記沒被覆蓋也沒被刪");
+  assert.deepEqual(h.consoles(), ["w1:p1"]);
+});
+
+test("registry 讀不到時中控台交棒：不送任何接手指令（所以沒有中控台段落），consoles.json 不換手", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  const broken = path.join(f.root, "registry-file");
+  fs.writeFileSync(broken, "not a directory");
+  f.env.COMMANDER_REGISTRY_DIR = broken;
+  const first = JSON.parse(w.run(hook, ["stop"], { input: JSON.stringify({ session_id: "self", cwd: w.app, transcript_path: path.join(f.root, "console-handoff.jsonl") }) }).stdout || "{}");
+  assert.ok(first.systemMessage ?? first.decision, "hook 有回應");
+  const sends = path.join(f.env.FAKE_HERDR_DIR, "sends.jsonl");
+  assert.equal(fs.existsSync(sends) && /"via":"prompt"/.test(fs.readFileSync(sends, "utf8")), false);
+  assert.deepEqual(h.consoles(), ["w1:p1"]);
+  assert.equal(h.panes().length, 3, "沒開新 pane");
+});
+
+test("登記過但沒綁任務的中控台交棒（herdr）：接手指令不叫它當中控台，沒有預先綁定，consoles.json 不換手，事件 isConsole=false", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  fs.rmSync(path.join(f.registry, "a.json"));
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1", "w9:p9"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.doesNotMatch(prompt.text, /你是.*中控台|--takeover|task-bind/);
+  assert.match(prompt.text, /這次交棒不自動接手中控台/);
+  assert.equal(h.registryHandles().includes(ev.newHandle), false);
+  assert.deepEqual(h.consoles(), ["w1:p1", "w9:p9"]);
+  assert.equal(ev.isConsole, false);
+});
+
+test("預先綁定失敗時交棒照常完成", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  fs.rmSync(path.join(f.taskA, "board.md"));
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"] });
+  h.run();
+  const ev = h.event();
+  assert.equal(ev.status, "done", JSON.stringify(ev));
+  const [prompt] = h.prompts();
+  assert.equal(h.registryHandles().includes(ev.newHandle), false, "資料夾讀不到所以沒綁成");
+  assert.match(prompt.text, /task-bind/, "指令仍要求新 session 自己 task-bind");
+});
+
 test("交棒新 pane 被其他任務認領時，不啟動、不送接手指令、不關舊 pane", (t) => {
   const f = fixture(t);
   const w = world(f);
@@ -419,4 +570,231 @@ test("receipt 使用 symlink 路徑時，實體 cwd 仍正確歸屬且其他任�
   f.receipt("a", aliasedTask, aliasedWork);
   assert.equal(f.scope().visible(target("w1:p2", f.workA)), true);
   assert.equal(f.scope({ selfHandle: "w2:p1", sessionId: "other" }).mutation(target("w1:p2", f.workA)).ok, false);
+});
+
+// A console pane (w3:p1, session gcons) that loaded the skill and is not bound to any task.
+function globalConsole(t) {
+  const f = fixture(t);
+  const w = world(f);
+  const state = JSON.parse(fs.readFileSync(w.stateFile, "utf8"));
+  state.panes.push({ pane_id: "w3:p1", cwd: w.app, foreground_cwd: w.app, workspace_id: "w3" });
+  state.agents.push({ pane_id: "w3:p1", cwd: w.app, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: "gcons" } });
+  fs.writeFileSync(w.stateFile, JSON.stringify(state));
+  const projectFile = path.join(f.env.CLAUDE_PROJECTS_DIR, "fixture", "gcons.jsonl");
+  fs.writeFileSync(projectFile, JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /plugin/skills/worktree-console\n\nbody" }] } }) + "\n");
+  f.env.HERDR_PANE_ID = "w3:p1";
+  f.env.CLAUDE_CODE_SESSION_ID = "gcons";
+  const watch = path.join(scripts, "watch.mjs");
+  const lockFile = (key = "global") => scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key });
+  const children = [];
+  t.after(() => { for (const child of children) child.kill(); });
+  // A stand-in watcher holding the lock of one scope; it only takes the lock and waits.
+  async function hold(key) {
+    const module = path.join(scripts, "commander-scope.mjs");
+    const code = `import { acquireWatcher } from ${JSON.stringify(module)};const lock=acquireWatcher(${JSON.stringify(f.env.WORKTREE_CONSOLE_HOME)},${JSON.stringify({ key, reason: null })});if(!lock.ok)throw Error(JSON.stringify(lock));process.on('SIGTERM',()=>process.exit(0));process.on('exit',lock.release);console.log('ready');setInterval(()=>{},1000)`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: f.env, stdio: ["ignore", "pipe", "pipe"] });
+    children.push(child);
+    const [bytes] = await once(child.stdout, "data");
+    assert.match(bytes.toString(), /ready/);
+    return child;
+  }
+  const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
+  const watchRun = (args = []) => w.run(watch, args, { timeout: 30000, killSignal: "SIGKILL" });
+  const managedFiles = () => {
+    const found = [];
+    const walk = (dir) => { for (const e of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) { if (e.name === ".git") continue; const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.name === "managed.json") found.push(p); } };
+    walk(f.env.WORKTREE_CONSOLE_LOG_DIR);
+    return found;
+  };
+  const consolesFile = path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json");
+  return { f, w, watchRun, hold, alive, lockFile, managedFiles, consolesFile };
+}
+
+const REFUSED = /拒絕接手[\s\S]*task-bind[\s\S]*--takeover-global/;
+
+test("global 範圍 --takeover 沒帶 --takeover-global：exit 1、訊息點名兩個出路、原 global watcher 還活著、watcher.json 內容不變", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const before = fs.readFileSync(g.lockFile(), "utf8");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, REFUSED);
+  assert.equal(g.alive(old), true);
+  assert.equal(fs.readFileSync(g.lockFile(), "utf8"), before);
+});
+
+test("被拒絕的 --takeover 不會把這個分頁寫進 consoles.json，也不改 managed 狀態", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const refused = g.watchRun(["--takeover"]);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.equal(fs.existsSync(g.consolesFile), false);
+  assert.deepEqual(g.managedFiles(), []);
+  // Same pane, takeover allowed: it does register, so the checks above can fail.
+  g.f.env.WATCH_TIMEOUT_MS = "1500";
+  g.f.env.WATCH_INTERVAL_MS = "50";
+  const exited = once(old, "exit");
+  const allowed = g.watchRun(["--takeover-global"]);
+  await exited;
+  assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+  assert.ok(JSON.parse(fs.readFileSync(g.consolesFile, "utf8")).includes("w3:p1"));
+  assert.equal(g.managedFiles().length, 1);
+  assert.equal(g.alive(old), false);
+});
+
+test("global 範圍 --takeover-global：停掉身分吻合的舊 watcher 並接手", async (t) => {
+  const g = globalConsole(t);
+  const old = await g.hold("global");
+  const exited = once(old, "exit");
+  const res = g.watchRun(["--takeover-global"]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /拒絕接手/);
+  await exited;
+  assert.equal(g.alive(old), false);
+});
+
+test("綁任務的 --takeover 不需要新參數，只停同任務 watcher，global 與其他任務的 watcher 不動", async (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const taskA = await g.hold(g.f.taskA);
+  const taskB = await g.hold(g.f.taskB);
+  const global = await g.hold("global");
+  const exited = once(taskA, "exit");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  await exited;
+  assert.equal(g.alive(taskA), false);
+  assert.equal(g.alive(taskB), true);
+  assert.equal(g.alive(global), true);
+});
+
+test("global 殘留鎖（pid 已死）不帶任何參數照樣啟動", async (t) => {
+  const g = globalConsole(t);
+  const dead = spawn(process.execPath, ["-e", "0"], { stdio: "ignore" });
+  await once(dead, "exit");
+  fs.mkdirSync(path.dirname(g.lockFile()), { recursive: true });
+  fs.writeFileSync(g.lockFile(), JSON.stringify({ pid: dead.pid, token: "舊的", scope: "global", stamp: "已結束的 watcher" }));
+  const res = g.watchRun();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /拒絕接手|already-running/);
+});
+
+test("自己的 registry 登記格式壞掉時範圍落在 global：--takeover 一樣被拒", async (t) => {
+  const g = globalConsole(t);
+  fs.writeFileSync(path.join(g.f.registry, "mine.json"), JSON.stringify({ host: "herdr", handle: "w3:p1", task: g.f.taskA, scope: { socket_path: g.f.env.HERDR_SOCKET_PATH, session: "fixture" }, session_id: "gcons", at: "not a time" }));
+  assert.equal(g.f.scope({ selfHandle: "w3:p1", sessionId: "gcons" }).task, null);
+  const old = await g.hold("global");
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, REFUSED);
+  assert.equal(g.alive(old), true);
+});
+
+const consoleScript = path.join(scripts, "console.mjs");
+
+// An unclaimed worktree with its own live session, next to the two tasks' worktrees.
+function freeWorktree(g) {
+  const workC = path.join(g.f.root, "workC");
+  const git = spawnSync("git", ["-C", g.w.app, "worktree", "add", "-q", "-b", "PROJ-3", workC], { encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+  const state = JSON.parse(fs.readFileSync(g.w.stateFile, "utf8"));
+  state.panes.push({ pane_id: "w3:p2", cwd: workC, foreground_cwd: workC, workspace_id: "w3" });
+  state.agents.push({ pane_id: "w3:p2", cwd: workC, agent: "claude", agent_status: "done", agent_session: { kind: "id", value: "worker-c" } });
+  fs.writeFileSync(g.w.stateFile, JSON.stringify(state));
+  return workC;
+}
+const namesOf = (g) => { try { return JSON.parse(fs.readFileSync(path.join(g.f.env.WORKTREE_CONSOLE_HOME, "nicknames.json"), "utf8")); } catch { return {}; } };
+
+test("沒綁任務的中控台不能替已被其他任務認領的 worktree 取暱稱，nicknames.json 不變", (t) => {
+  const g = globalConsole(t);
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-1", "alfa"], { timeout: 30000 });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout + res.stderr, /拒絕操作/);
+  assert.deepEqual(namesOf(g), {});
+});
+
+test("沒綁任務的中控台照樣能替沒人認領的 worktree 取暱稱", (t) => {
+  const g = globalConsole(t);
+  const workC = freeWorktree(g);
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-3", "bravo"], { timeout: 30000 });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(namesOf(g)[fs.realpathSync(workC)]?.nickname, "bravo");
+});
+
+test("綁任務的中控台能替本任務的 worktree 取暱稱", (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-1", "carol"], { timeout: 30000 });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(namesOf(g)[fs.realpathSync(g.f.workA)]?.nickname, "carol");
+  const other = g.w.run(consoleScript, ["nickname", "PROJ-2", "delta"], { timeout: 30000 });
+  assert.notEqual(other.status, 0, "別的任務的 worktree 本來就看不到");
+  assert.equal(Object.keys(namesOf(g)).length, 1);
+});
+
+test("registry 讀不到時取暱稱被拒", (t) => {
+  const g = globalConsole(t);
+  const workC = freeWorktree(g);
+  const broken = path.join(g.f.root, "registry-file");
+  fs.writeFileSync(broken, "not a directory");
+  g.f.env.COMMANDER_REGISTRY_DIR = broken;
+  const res = g.w.run(consoleScript, ["nickname", "PROJ-3", "echo"], { timeout: 30000 });
+  assert.notEqual(res.status, 0, res.stdout + res.stderr);
+  assert.equal((res.stdout + res.stderr).trim(), "[PROJ-3] 找不到這個 worktree", "範圍讀不到時看不到任何 worktree，所以是找不到而不是進到 requireMutation");
+  assert.deepEqual(namesOf(g), {});
+  assert.ok(workC);
+});
+
+test("console.mjs focus：綁任務的中控台把 focus 狀態寫進自己範圍的資料夾，global 檔不動", (t) => {
+  const g = globalConsole(t);
+  const home = g.f.env.WORKTREE_CONSOLE_HOME;
+  const skillLoad = JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: [{ type: "text", text: "Base directory for this skill: /plugin/skills/worktree-console\n\nbody" }] } }) + "\n";
+  fs.appendFileSync(path.join(g.f.env.CLAUDE_PROJECTS_DIR, "fixture", "self.jsonl"), skillLoad);
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(g.consolesFile, JSON.stringify(["w1:p1", "w3:p1"]));
+  const read = (env) => {
+    const res = g.w.run(consoleScript, ["focus"], { timeout: 30000, env: { ...g.f.env, ...env } });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(JSON.parse(res.stdout).active, true, res.stdout);
+  };
+  read({ HERDR_PANE_ID: "w1:p1", CLAUDE_CODE_SESSION_ID: "self" });
+  const scoped = scopeStatePath(home, "focus.json", g.f.scope({ selfHandle: "w1:p1", sessionId: "self" }));
+  assert.ok(scoped.includes(`${path.sep}scopes${path.sep}`));
+  assert.ok(JSON.parse(fs.readFileSync(scoped, "utf8")).modsAt > 0);
+  const globalFile = path.join(home, "focus.json");
+  const afterScoped = fs.existsSync(globalFile) ? JSON.parse(fs.readFileSync(globalFile, "utf8")) : {};
+  assert.equal(afterScoped.modsAt ?? 0, 0, "任務範圍的輪詢不蓋 global 的 mods 心跳（global 檔只留 console session 快取）");
+  assert.deepEqual(afterScoped.consoleSessions, ["self"]);
+  read({ HERDR_PANE_ID: "w3:p1", CLAUDE_CODE_SESSION_ID: "gcons" });
+  const global = JSON.parse(fs.readFileSync(path.join(home, "focus.json"), "utf8"));
+  assert.ok(global.modsAt > 0);
+  assert.ok(JSON.parse(fs.readFileSync(scoped, "utf8")).modsAt > 0, "global 的輪詢也不動任務範圍的檔");
+});
+
+test("console.mjs reply：綁任務的中控台回覆橫條上的題目時只動自己範圍的 focus 檔，global 檔逐位元不變", (t) => {
+  const g = globalConsole(t);
+  const home = g.f.env.WORKTREE_CONSOLE_HOME;
+  fs.mkdirSync(home, { recursive: true });
+  const globalFile = path.join(home, "focus.json");
+  fs.writeFileSync(globalFile, JSON.stringify({ current: "別人的題目@1", seen: { "別人的題目@1": 1 }, answered: ["別人的題目@1"], modsAt: 0 }));
+  const before = fs.readFileSync(globalFile);
+  const env = { ...g.f.env, HERDR_PANE_ID: "w1:p1", CLAUDE_CODE_SESSION_ID: "self" };
+  const res = g.w.run(consoleScript, ["reply", "--", "好的請繼續"], { timeout: 30000, env });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.deepEqual(fs.readFileSync(globalFile), before, "global focus.json 不能被綁任務中控台改寫");
+  const scoped = scopeStatePath(home, "focus.json", g.f.scope({ selfHandle: "w1:p1", sessionId: "self" }));
+  assert.ok(Object.keys(JSON.parse(fs.readFileSync(scoped, "utf8")).seen).length > 0, "題目記在自己範圍的檔");
+});
+
+test("範圍讀不到時 --takeover 被拒，訊息說的是無法確認範圍，不說沒有綁定任務", async (t) => {
+  const g = globalConsole(t);
+  const broken = path.join(g.f.root, "registry-file");
+  fs.writeFileSync(broken, "not a directory");
+  g.f.env.COMMANDER_REGISTRY_DIR = broken;
+  const res = g.watchRun(["--takeover"]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, /拒絕接手：無法確認這個分頁的任務範圍/);
+  assert.doesNotMatch(res.stdout, /沒有綁定任務/);
 });

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { LABELS, consoleHome, fillTitle, firstInstruction, lastActivity, needsYou, pendingItems, recycledMark, reportLines, sessionCaption, sessionTag, sessionTranscript } from "./lib.mjs";
 import { isConsoleSession } from "./log.mjs";
+import { scopeStatePath } from "./commander-scope.mjs";
 
 export const FOCUS_WAIT_MS = 60_000;
 const MODS_TTL_MS = 30_000;
@@ -13,24 +14,30 @@ export function emptyFocus() {
   return { modsAt: 0, current: null, currentAt: 0, reported: [], wait: null, answered: [], replied: [], back: {}, bumped: {}, seen: {}, titles: {}, firsts: {} };
 }
 
-export function loadFocus() {
+// Each task scope keeps its own band state; the global scope (and a caller with no scope) keeps <home>/focus.json.
+// Callers pass the scope they already hold: the registry is not read again here.
+const focusFile = (scope) => scope ? scopeStatePath(consoleHome(), FILE, scope) : path.join(consoleHome(), FILE);
+
+export function loadFocus(scope = null) {
   try {
-    return { ...emptyFocus(), ...JSON.parse(fs.readFileSync(path.join(consoleHome(), FILE), "utf8")) };
+    return { ...emptyFocus(), ...JSON.parse(fs.readFileSync(focusFile(scope), "utf8")) };
   } catch {
     return emptyFocus();
   }
 }
 
-export function saveFocus(state) {
+export function saveFocus(state, scope = null) {
   try {
-    fs.mkdirSync(consoleHome(), { recursive: true });
-    fs.writeFileSync(path.join(consoleHome(), FILE), JSON.stringify(state));
+    const file = focusFile(scope);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(state));
   } catch {}
 }
 
 // Writes only the title and first-instruction caches over what is on disk now: a reply saved while the band was being drawn must not be undone.
-export function saveTitles(titles, firsts = loadFocus().firsts) {
-  saveFocus({ ...loadFocus(), titles, firsts });
+export function saveTitles(titles, firsts, scope = null) {
+  const saved = loadFocus(scope);
+  saveFocus({ ...saved, titles, firsts: firsts ?? saved.firsts }, scope);
 }
 
 // The mod polls `console.mjs focus` every few seconds; a fresh poll means the console screen draws the focus band.
@@ -162,14 +169,14 @@ export function waitLine(view) {
 }
 
 // Loads the saved focus, applies `change` (a reply, a pick), steps it over `rows` and saves it back.
-export function syncFocus(rows, { now = Date.now(), change = null, heartbeat = false } = {}) {
+export function syncFocus(rows, { now = Date.now(), change = null, heartbeat = false, scope = null } = {}) {
   const entries = focusEntries(rows);
   const busy = rows.flatMap((row) => row.sessions.filter((s) => s.status.kind === "busy").map((s) => ({ paneKey: s.paneKey, handle: s.handle, tag: sessionTag(row, s) })));
-  let state = loadFocus();
+  let state = loadFocus(scope);
   if (change) state = change(state, entries, now);
   const view = focusStep(state, entries, now, busy);
   if (heartbeat) view.state.modsAt = now;
-  saveFocus(view.state);
+  saveFocus(view.state, scope);
   return view;
 }
 

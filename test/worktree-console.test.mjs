@@ -1542,7 +1542,7 @@ test("跨 repo 監看：一支 watcher 涵蓋 Orca 所有 repo，兩個 repo 的
   assert.ok(replyList(out).by["PROJ-6923"], "別的 repo 的題目一樣進待回覆清單");
 });
 
-test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running；--takeover 只停掉持有同一範圍鎖的舊 watcher", async () => {
+test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running；global 的 --takeover 被拒，--takeover-global 才停掉持有同一範圍鎖的舊 watcher", async () => {
   const { spawn } = await import("node:child_process");
   const { once } = await import("node:events");
   const home = path.join(tmp, "home");
@@ -1554,7 +1554,11 @@ test("同一範圍只有一支 watcher：已有 global 鎖就印 already-running
     await once(child.stdout, "data");
     const busy = run("watch.mjs", [], { env: { WATCH_TIMEOUT_MS: "0" } });
     assert.equal(busy.out, "[watch] already-running");
-    const taken = run("watch.mjs", ["--takeover"], { env: { WATCH_TIMEOUT_MS: "0" } });
+    const refused = run("watch.mjs", ["--takeover"], { env: { WATCH_TIMEOUT_MS: "0" } });
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /拒絕接手[\s\S]*--takeover-global/);
+    assert.equal(child.exitCode, null, "被拒絕時舊 watcher 還活著");
+    const taken = run("watch.mjs", ["--takeover-global"], { env: { WATCH_TIMEOUT_MS: "0" } });
     assert.equal(taken.lines[0], "[watch] timeout");
     assert.equal(await exited, "SIGTERM");
   } finally {
@@ -1806,7 +1810,7 @@ test("子 session 自動交棒：舊 session 停下不報成待處理，換手�
   assert.deepEqual(board.rows.filter((r) => r[1].startsWith("PROJ-101")).map((r) => [r[0], r[1]]), [[LABEL.busy, "PROJ-101"]]);
 });
 
-test("中控台自己交棒：新中控台 --takeover 接手同範圍 watcher、consoles.json 只有新分頁、新中控台不上看板", async () => {
+test("中控台自己交棒：未綁任務的新中控台 --takeover-global 接手同範圍 watcher、consoles.json 只有新分頁、新中控台不上看板", async () => {
   const home = fs.mkdtempSync(path.join(tmp, "home-"));
   fs.writeFileSync(path.join(home, "consoles.json"), JSON.stringify(["term_new"]));
   const consoleSwap = {
@@ -1829,7 +1833,7 @@ test("中控台自己交棒：新中控台 --takeover 接手同範圍 watcher、
   const exited = once(stale, "exit");
   try {
     await once(stale.stdout, "data");
-    const taken = run("watch.mjs", ["--takeover"], { dir: fake(consoleSwap), env: { ...env, WATCH_TIMEOUT_MS: "0" } });
+    const taken = run("watch.mjs", ["--takeover-global"], { dir: fake(consoleSwap), env: { ...env, WATCH_TIMEOUT_MS: "0" } });
     assert.equal(taken.code, 0, taken.out);
     assert.equal(taken.lines[0], "[watch] timeout");
     assert.equal((await exited)[1], "SIGTERM", "只停止同範圍的舊 watcher");
