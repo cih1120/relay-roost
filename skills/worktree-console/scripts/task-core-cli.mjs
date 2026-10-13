@@ -8,7 +8,7 @@ import { renderTaskGraph, taskStateView } from "./task-core-generated.mjs";
 export function parseCoreTaskArgs(args, extraOptions = {}) {
   const strings = ["dir", "file", "id", "item", "parent", "title", "next", "source", "criterion", "target", "verifier", "evidence-type", "evidence", "reviewer", "revisit", "by", "reason", "attempt", "spec-revision", "order", "outcome", "tasks-dir", "columns"];
   const options = Object.fromEntries(strings.map((key) => [key, { type: "string" }]));
-  for (const key of ["todo-graph", "json", "expand", "timeline"]) options[key] = { type: "boolean" };
+  for (const key of ["todo-graph", "json", "expand", "timeline", "undo"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options: { ...options, ...extraOptions } });
 }
 export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated, flagEnvelope, flagOptions } = {}) {
@@ -50,7 +50,8 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
           if (v.attempt) data.attemptId = v.attempt;
           if (v["spec-revision"]) data.specRevision = Number(v["spec-revision"]);
           if (v.reviewer) data.review = { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" };
-        } else if (operation === "item update") data.changes = { ...(v.title ? { title: v.title } : {}), ...(v.next ? { nextAction: v.next } : {}) };
+        } else if (operation === "item start") { if (v.next) data.next = v.next; if (v.undo) data.undo = true; }
+        else if (operation === "item update") data.changes = { ...(v.title ? { title: v.title } : {}), ...(v.next ? { nextAction: v.next } : {}) };
         else if (operation === "item move") { data.order = Number(v.order); data.parentId = v.parent ?? null; }
         else if (["item reopen", "item cancel", "report reject"].includes(operation)) data.reason = v.reason;
         if (v.by) data.by = v.by;

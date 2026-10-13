@@ -86,6 +86,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       checkQueueOwner(state, run.owner);
       add(state, "runs", run);
       item.status = "doing"; item.nextAction = startNext ?? "等待 run 交付結果";
+      delete item.selfStarted;
       checked(state, validateTaskState);
       atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
       return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision };

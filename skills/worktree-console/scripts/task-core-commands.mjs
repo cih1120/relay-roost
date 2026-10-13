@@ -52,6 +52,25 @@ export function applyTaskOperation(root, state, command, data, now) {
       for (const report of state.reports) if (report.itemId === item.id && !currentReport(item, report)) report.history = true;
       return { id: item.id, attemptId: item.attemptId };
     }
+    case "item start": {
+      keys(data, ["id", "next", "undo"]);
+      const item = find(state, "items", data.id);
+      if (item.kind !== "leaf") fail("ITEM_START", "只有小項可開始；group 的狀態由子項推算");
+      if ((state.runs ?? []).some((run) => run.itemId === item.id && ["running", "unknown", "interrupted"].includes(run.status))) fail("RUN_ACTIVE", "此項目已有未收回 run，由 run 接手；不可自行開始或撤銷");
+      if (data.undo) {
+        const from = item.selfStarted;
+        if (!from || from.attemptId !== item.attemptId) fail("NOT_SELF_STARTED", "此項目不是以 item start 開始的，無法撤銷");
+        if (item.status !== "doing") fail("STATUS_CHANGED", `項目狀態已變為 ${item.status}，不可撤銷`);
+        item.status = from.previousStatus; item.nextAction = from.previousNextAction;
+        delete item.selfStarted;
+        return { id: item.id, status: item.status };
+      }
+      if (!["queued", "todo"].includes(item.status)) fail("ITEM_START", `只有 queued 的小項可開始；目前是 ${item.status}`);
+      item.selfStarted = { previousStatus: item.status, previousNextAction: item.nextAction, attemptId: item.attemptId };
+      item.status = "doing";
+      if (data.next !== undefined) item.nextAction = text(data.next, "next");
+      return { id: item.id, status: item.status };
+    }
     case "item cancel": {
       keys(data, ["id", "reason"]);
       const item = find(state, "items", data.id);
