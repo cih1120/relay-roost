@@ -51,6 +51,8 @@ herdr 只回報 idle／working／blocked／done／unknown，中控台再讀子 s
 
 `console.mjs handoff` 與自動交棒在 herdr 一樣可用，送文字走 `herdr agent prompt`。實測 `/goal` 連同前綴超過 800 字元會被 Claude Code 收成貼上內容而不執行（800 字元以內正常），所以 `/goal` 長度規格照 `handoff.md` 不變。
 
+自動交棒給接手 session 的指令看舊 session 的身分：已登記為中控台且綁了任務，接手指令要求先 `task-bind <任務>`（印出的路徑要等於該任務，不符就停下回報）再載入本 skill 並用 `--takeover` 掛 watcher，hook 也會在開新分頁後先替新 pane 預先綁好任務（該 pane 已有登記檔就不動、失敗時只撤自己綁的）；登記過但沒綁任務的 global 中控台，接手指令明說不自動接手中控台、不掛 watcher；非中控台但有綁任務的 session，新 pane 同樣預先綁定。Orca 仍照上游：登記過的中控台直接 `--takeover`。
+
 ## 試跑與評估
 
 使用者要看 herdr 版準不準時跑 `console.mjs herdr-report`，把印出的路徑與結論段原樣貼出。結論只有兩種：「herdr 版可以放心用」（補判斷後 session 異常佔全部狀態讀取不到 5%，且人工誤判裡沒有任何一次「實際在等使用者回應或授權，看板卻顯示執行中或回覆完畢」），或「還不行＋原因」。

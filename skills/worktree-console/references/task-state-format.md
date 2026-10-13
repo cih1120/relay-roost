@@ -12,7 +12,7 @@ Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 
 三步：`task-mode enable --todo-graph` → `task-new <名稱>` 並由 agent 執行 `task item add` → `task-todos`。
 任務模式的 `task-todos --dir <資料夾>` 與 `--dir=<資料夾>` 都覆蓋目前綁定；重複指定取最後值，依該目錄的正本選核心或 fork 執行器。Fork 保留執行異常並補收 durable 結果；生成或收集失敗將原因輸出 stderr，退出碼為 2。
 新任務只有 README、task-state、`.console/config.json` 與生成 board；不預建工作線或待答／決策台帳。
-Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduced 狀態補成完整 fork 形狀（questions／decisions／authorizations／lines／runs／claims 補 `[]`），commandId `task-upgrade:<taskId>`，重跑為 replay；違反 fork 限制時列出每項並不寫入，`--check` 只列不寫。
+Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduced 狀態補成完整 fork 形狀（questions／decisions／authorizations／lines／runs／claims 補 `[]`），commandId `task-upgrade:<taskId>:<revision>`；已是完整形狀時重跑不再寫入（有升級紀錄時回 `replay:true`）；違反 fork 限制時列出每項並不寫入，`--check` 只列不寫。
 Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
 位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
@@ -62,17 +62,17 @@ All fields below are required unless marked `?`. IDs, text, source references an
 | Entity | Fields and invariants |
 |---|---|
 | Root | `schemaVersion:1, taskId, revision, title, timezone, createdAt:DateTime, updatedAt:DateTime`; updatedAt ≥ createdAt. Required arrays: `items, questions, decisions, authorizations, lines, runs, reports, claims, events`. |
-| Item | `id, kind:group\|leaf, parentId?, lineId?, title, order, status, nextAction`（done／cancelled 可省略）, `waitingOn?, sourceRef, attemptId, specRevision, blockedBy:string[]`. Parent and dependency IDs reference items; lineId references lines. Root groups and root leaves are allowed; only a root group may parent leaves. No nested groups, third level, hierarchy cycle or dependency cycle. Sibling order values are unique and explicit; array order does not imply a dependency. |
+| Item | `id, kind:group\|leaf, parentId?, lineId?:string\|null, title, order, status, nextAction`（done／cancelled 可省略）, `waitingOn?, sourceRef, attemptId, specRevision, blockedBy:string[]`. Parent and dependency IDs reference items; lineId references lines; `null` means “no line” and stops a child from inheriting its parent’s line (`undefined` inherits the nearest ancestor’s). Root groups and root leaves are allowed; only a root group may parent leaves. No nested groups, third level, hierarchy cycle or dependency cycle. Sibling order values are unique and explicit; array order does not imply a dependency. |
 | Item status | `queued / doing / waiting / blocked / parked / review / done / cancelled`. Cancelled requires `cancellationReason`. Optional `reopened:{reason, previousAttemptId}` requires a nonblank reason and a current attemptId different from previousAttemptId. If a cancellation reason remains after reopening, it must still be nonblank. |
 | M1 待驗收 | status:review 必須有 `review:{reviewer,requestedAt:DateTime,revisitAt:DateTime,nextAction}`；typed 交易另存 reportId 指向目前交付。取消、重開與完成時移除 review。 |
 | Item dates | `scheduledFor?:Date`, `dueAt?:DateTime`, `revisitAt?:DateTime`. Scheduling/reminders are not questions. |
 | Leaf completion | `completionPolicy:[{criterion, target, evidenceType, verifier}]`, at least one entry; all four values are nonblank strings. A group has no required completionPolicy. Policy is declarative: the validator does not execute verifiers or infer done from exit status. |
 | M1 機械條件 | verifier:sha256 時必須有 evidenceType:file 與 `expectedSha256`（64 位小寫十六進位摘要）；驗證器檢查形狀，完成模組才讀實體證據。 |
-| Question | `id, text, options:string[], recommendation, status:open\|answered\|withdrawn, answer?, sourceRef, affectedItemIds:string[]`. Affected items must exist; answered requires a nonblank answer. |
+| Question | `id, text, options:string[], recommendation?, status:open\|answered\|withdrawn, answer?, sourceRef?, affectedItemIds:string[]`. Affected items must exist; answered requires a nonblank answer. |
 | Decision | `id, text, decidedAt:DateTime, sourceRef, supersedes:string[], affectedItemIds:string[]`. Superseded decisions and affected items must exist; cannot supersede itself. |
-| Authorization | Same fields as decision, plus explicit `scope`; supersedes references authorizations. An answered question never implies authorization to commit, deploy or mutate a host. |
-| Line | `id, label, worktree, ownerRole`. The validator does not access worktrees. |
-| Run | `id, itemId, attemptId, specRevision, executor:Identity, mode:independent\|session-bound, startedAt:DateTime, endedAt:DateTime\|null, resultRef:string\|null, status`. itemId references a leaf. endedAt ≥ startedAt when present. Old attempts/specs remain valid durable runs. status is nonblank, not an invented lifecycle enum in M0. Null end/result permit an in-flight run. |
+| Authorization | Same fields as decision, plus explicit `scope` and optional `status:active\|used\|revoked` (absent = active), `expiresAt?`, `closedAt?` (required once used or revoked), `closedReason?`; supersedes references authorizations. An answered question never implies authorization to commit, deploy or mutate a host. |
+| Line | `id, label, worktree?, ownerRole?`. The validator does not access worktrees. |
+| Run | `id, itemId, attemptId, specRevision, executor:Identity, mode:independent\|session-bound, startedAt:DateTime, endedAt:DateTime\|null, resultRef:string\|null, status:running\|unknown\|interrupted\|completed\|aborted, label?(≤12 格), previousStatus?, previousNextAction?, abortReason?(aborted 必填)`. itemId references a leaf. endedAt ≥ startedAt when present. Old attempts/specs remain valid durable runs. status is one of the five values above (`aborted` keeps `abortReason`). Null end/result permit an in-flight run. |
 | Report | `id, itemId, runId?, attemptId, specRevision, outcome, evidence:string[], acceptance, ack:boolean, history?:boolean`. Without history:true, attempt/spec must match the current item. With runId, item/attempt/spec must match that run even for history. Retain all reports, including every unacknowledged report. |
 | Report acceptance | `{status:pending\|accepted\|rejected, by?, at?:DateTime, reason?}`. Accepted/rejected require by and at; rejected also requires reason. ack means read, not accepted. This is M0's concrete representation of the §2 acceptance field. |
 | Claim | `id, role, owner:Identity, generation, handoffRequest:null\|{id, requestedAt:DateTime, sourceGeneration, reason?}, successor:Identity\|null, phase`. sourceGeneration must equal the claim generation. phase is nonblank; M0 does not define a handoff lifecycle enum. |
@@ -116,14 +116,19 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | 指令 | data |
 |---|---|
 | `item add` | `kind,title,order,nextAction,sourceRef`；leaf 必須有 completionPolicy；可選 waitingOn、id、attemptId、specRevision（預設 1）、parentId、lineId、blockedBy、日期欄位。初始 queued。 |
-| `item update` | `id,changes`；只允許 title、nextAction、waitingOn、sourceRef、lineId、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
+| `item update` | `id,changes`；只允許 title、nextAction、waitingOn、sourceRef、lineId（`null` 取消綁定且不再繼承父項的線；需完整 fork 狀態）、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
 | `item move` | `id,order,parentId?`；parentId:null 移至根層；撞同層 order 或非法階層拒絕，不自動重排。 |
 | `item reopen` | `id,reason,attemptId?`；新 attempt；可帶更大的 specRevision 與新 completionPolicy，變更條件須增加 specRevision。既有舊報告標 history。完整理由保存於 reopened.reason；nextAction 固定為「依重開理由重新執行」。 |
 | `item cancel` | `id,reason`；group 尚有未完成有效子項時拒絕，須明確先取消子項。 |
 | `question answer` | `id,answer,operations?`；operations 為 `{command,data}[]`，只接受上述 item 指令與 decision record，原子提交。 |
-| `decision record` | `text,sourceRef,id?,supersedes?,affectedItemIds?`；decidedAt 由交易產生，不產生授權。 |
-| `run start` | `itemId,executor:{host,id},mode,id?,owner?,hostIds?,launch?`；先落 `runs/<id>/request.json`。無 launch 時只記錄意圖；有 launch 時 CLI 接著啟動宿主。 |
+| `decision record` | `text,sourceRef,id?,supersedes?,affectedItemIds?,at?`；decidedAt 預設由交易產生，`at` 可補記過去時間（含時區的有效 ISO，不可未來）；不產生授權。 |
+| `run start` | `itemId,executor:{host,id},mode,id?,owner?,hostIds?,launch?,label?,next?`；`next` 是 leaf 變 doing 後的 nextAction（預設「等待 run 交付結果」）；先落 `runs/<id>/request.json`。無 launch 時只記錄意圖；有 launch 時 CLI 接著啟動宿主。 |
 | `run submit` | `id,outcome,evidence:string[],reportId?,review?`；只有原 executor 可提交；先落完整結果 manifest，再提交 report 與完成狀態；同 run 只提交一次，owner 換代不阻擋結果。 |
+| `run abort` | `id,reason`；僅 running／unknown／interrupted 的 run；run 變 aborted，項目若仍 doing 在該 attempt 就回到 run 前的狀態與下一步。 |
+| `rename` | `title`（≤30 格）；reduced 狀態也可用。 |
+| `question ask` | `text,options?,recommendation?,sourceRef?,affectedItemIds?,id?`；status 為 open。 |
+| `authorization record`／`use`／`revoke` | record：`text,sourceRef,scope?(預設 task),expiresAt?,at?,id?`；use／revoke：`id`（revoke 可帶 `reason`）；已 used／revoked 回 `AUTH_CLOSED`，use 已過期回 `AUTH_EXPIRED`。 |
+| `line add` | `label,worktree?,ownerRole?,id?`。 |
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
