@@ -2,11 +2,13 @@ import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { makeTask, cli, consoleScript } from "./fixtures/task-cli.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
+import { renderDigest } from "../skills/worktree-console/scripts/task-digest.mjs";
 
 const digest = (task, extra = []) => {
   const run = spawnSync(process.execPath, [consoleScript, "task", "digest", "--dir", task.root, ...extra], { encoding: "utf8", env: task.env, timeout: 30000, killSignal: "SIGKILL" });
@@ -68,14 +70,15 @@ test("digest on a full state shows every section on one screen and the first lin
   assert.doesNotMatch(out, /done-1|cancel-1/);
 });
 
-test("digest prints the remaining count and a command that lists the rest of an over-budget group", (t) => {
+test("digest prints the remaining count in the cut section's own row and one command in the footer", (t) => {
   const task = fullTask(t);
   const { lines } = digest(task);
-  const more = lines.find((line) => /\+\d+ more:/.test(line));
-  assert.ok(more, lines.join("\n"));
-  const rest = Number(more.match(/\+(\d+) more/)[1]);
-  const shown = lines.slice(lines.findIndex((line) => line.startsWith("## queued")) + 1).findIndex((line) => line.includes("more:"));
-  assert.equal(shown + rest, 30);
+  const start = lines.findIndex((line) => line.startsWith("## queued"));
+  const hintAt = lines.findIndex((line, index) => index > start && line.includes("more (--section queued)"));
+  assert.ok(hintAt > start, lines.join("\n"));
+  assert.ok(displayWidth(lines[hintAt]) <= 100);
+  assert.equal(hintAt - start - 1 + Number(lines[hintAt].match(/\+(\d+) more/)[1]), 30);
+  assert.equal(lines.filter((line) => line.includes("full list:")).length, 1, "命令只印一次");
   const full = digest(task, ["--section", "queued"]);
   assert.equal(full.status, 0);
   assert.equal(full.lines.filter((line) => line.startsWith("  q-")).length, 30);
@@ -133,31 +136,112 @@ test("digest 回報 durable 補收失敗，不印摘要", (t) => {
   assert.doesNotMatch(result.out, /open leaves/);
 });
 
-test("digest 長路徑與空白引號路徑的提示每列不超過 100 格，複製可執行", (t) => {
-  for (const name of ["my task's folder", `${"很長路徑".repeat(20)} task's folder`]) {
-    const task = makeTask(t, { leaves: Array.from({ length: 60 }, (_, i) => `q-${i}`) });
-    const root = path.join(task.home, name);
-    fs.renameSync(task.root, root);
-    task.root = root;
-    const { status, lines, out } = digest(task);
-    assert.equal(status, 0, out);
-    assert.ok(lines.length <= 45, out);
-    for (const line of lines) assert.ok(displayWidth(line) <= 100, line);
-    const index = lines.findIndex((line) => line.includes("more:"));
-    assert.ok(index >= 0, out);
-    const rest = Number(lines[index].match(/\+(\d+) more/)[1]);
-    let command = lines[index].split("more:")[1].trim();
-    if (!command) command = lines[index + 1];
-    let next = index + (lines[index].endsWith("more:") ? 2 : 1);
-    while (command.endsWith("\\")) command += `\n${lines[next++]}`;
-    const bin = path.join(task.home, "bin");
-    fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "console.mjs"), `#!/bin/sh\nexec '${process.execPath}' '${consoleScript}' "$@"\n`, { mode: 0o755 });
-    const run = spawnSync("/bin/sh", ["-c", command], { env: { ...task.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8", timeout: 30000 });
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-    assert.equal(run.stdout.split("\n").filter((line) => line.startsWith("  q-")).length, 60);
-    assert.equal(lines.slice(3, index).length + rest, 60);
-  }
+/** The footer's command as the user would paste it: the text after the label, or the lines after it up to the last one without a trailing backslash. */
+function footerCommand(lines) {
+  const index = lines.findIndex((line) => line.startsWith("  full list:"));
+  assert.ok(index >= 0, lines.join("\n"));
+  const inline = lines[index].slice("  full list:".length).trim();
+  if (inline) return { command: inline, form: "one line" };
+  let command = lines[index + 1];
+  for (let next = index + 2; command.endsWith("\\"); next++) command += `\n${lines[next]}`;
+  return { command, form: command.includes("\n") ? "continued" : "label + command" };
+}
+/** Runs a printed command through sh with a console.mjs stub on PATH; returns the arguments the stub received. */
+function runPrinted(t, command) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-dg-")));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "console.mjs"), "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n", { mode: 0o755 });
+  const run = spawnSync("/bin/sh", ["-c", command], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8", timeout: 30000 });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  return run.stdout.split("\n").slice(0, -1);
+}
+const leaf = (id, status, extra = {}) => ({ id: `${id}-aaaa`, kind: "leaf", status, title: `工作 ${id}`, nextAction: "往下做", ...extra });
+/** Twelve sections with `rows` rows each. */
+function allSections(rows) {
+  const make = (prefix, status, extra) => Array.from({ length: rows }, (_, i) => leaf(`${prefix}${i}`, status, extra));
+  const past = "2020-01-01T00:00:00Z";
+  return {
+    title: "digest 單元", revision: 7,
+    items: [...make("dg", "doing"), ...make("rv", "review"), ...make("bl", "blocked"), ...make("wt", "waiting"), ...make("qu", "queued"), ...make("pk", "parked", { dueAt: past })],
+    lines: Array.from({ length: rows }, (_, i) => ({ id: `line-${i}`, label: `工作線 ${i}` })),
+    runs: Array.from({ length: rows }, (_, i) => ({ id: `run-${i}-aaaa`, itemId: `dg${i}-aaaa`, status: "running", startedAt: past })),
+    reports: Array.from({ length: rows }, (_, i) => ({ id: `rep-${i}-aaaa`, itemId: `rv${i}-aaaa`, acceptance: { status: "pending" }, ack: false })),
+    questions: Array.from({ length: rows }, (_, i) => ({ id: `que-${i}-aaaa`, status: "open", text: `問題 ${i}` })),
+    authorizations: Array.from({ length: rows }, (_, i) => ({ id: `aut-${i}-aaaa`, text: `授權 ${i}` })),
+  };
+}
+const NOW = Date.parse("2026-10-13T00:00:00Z");
+const sectionHeadings = (lines) => lines.filter((line) => line.startsWith("## "));
+const withinScreen = (lines) => {
+  assert.ok(lines.length <= 45, `${lines.length} lines\n${lines.join("\n")}`);
+  for (const line of lines) assert.ok(displayWidth(line) <= 100, line);
+};
+
+test("renderDigest：110 格的任務路徑、十二區各三列以上，仍在 45 行內且每區都在", () => {
+  const dir = `/tmp/${"x".repeat(105)}`;
+  assert.equal(displayWidth(dir), 110);
+  const lines = renderDigest(allSections(4), { dir, now: NOW }).split("\n");
+  withinScreen(lines);
+  assert.equal(sectionHeadings(lines).length, 12);
+  assert.equal(lines.filter((line) => line.includes("full list:")).length, 1);
+});
+
+test("renderDigest：十二區各兩列時全部列出，不因提示佔位而被砍", () => {
+  const lines = renderDigest(allSections(2), { dir: `/tmp/${"x".repeat(105)}`, now: NOW }).split("\n");
+  withinScreen(lines);
+  assert.equal(sectionHeadings(lines).length, 12);
+  assert.ok(!lines.some((line) => line.includes("more (--section") || line.includes("full list:")), lines.join("\n"));
+});
+
+test("renderDigest：每區一列加頁尾都放不下時從底部砍區並說明砍了幾區", () => {
+  const dir = `/tmp/${"很長路徑".repeat(70)}`;
+  const lines = renderDigest(allSections(4), { dir, now: NOW }).split("\n");
+  withinScreen(lines);
+  const note = lines.find((line) => /more sections not shown/.test(line));
+  assert.ok(note, lines.join("\n"));
+  assert.equal(sectionHeadings(lines).length + Number(note.match(/(\d+) more sections/)[1]), 12);
+  assert.equal(lines.filter((line) => line.includes("full list:")).length, 1);
+});
+
+test("renderDigest：空白與引號的短路徑印成一行，貼上去在 sh 裡還原成原路徑", (t) => {
+  const dir = "/tmp/my task's dir";
+  const lines = renderDigest(allSections(4), { dir, now: NOW }).split("\n");
+  withinScreen(lines);
+  const { command, form } = footerCommand(lines);
+  assert.equal(form, "one line");
+  const args = runPrinted(t, command);
+  assert.deepEqual([args[0], args[1], args[2], args[4], args[5]], ["task", "digest", "--section", "--dir", dir]);
+});
+
+test("renderDigest：中等長度路徑印成標籤一行加命令一行，貼上去還原成原路徑", (t) => {
+  const dir = `/tmp/it's ${"m".repeat(30)}`;
+  const lines = renderDigest(allSections(4), { dir, now: NOW }).split("\n");
+  withinScreen(lines);
+  const { command, form } = footerCommand(lines);
+  assert.equal(form, "label + command");
+  assert.equal(runPrinted(t, command).at(-1), dir);
+});
+
+test("renderDigest：超長路徑分段續行，貼上去還原成原路徑", (t) => {
+  const dir = `/tmp/it's ${"很長路徑".repeat(20)}`;
+  const lines = renderDigest(allSections(4), { dir, now: NOW }).split("\n");
+  withinScreen(lines);
+  const { command, form } = footerCommand(lines);
+  assert.equal(form, "continued");
+  assert.equal(runPrinted(t, command).at(-1), dir);
+});
+
+test("digest 只有檢視檔寫入失敗時仍印摘要，錯誤走 stderr、結束碼 2", (t) => {
+  const task = makeTask(t);
+  fs.mkdirSync(path.join(task.root, ".console/events.json"), { recursive: true });
+  const run = spawnSync(process.execPath, [consoleScript, "task", "digest", "--dir", task.root], { encoding: "utf8", env: task.env, timeout: 30000, killSignal: "SIGKILL" });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /^open leaves: 2/);
+  const error = JSON.parse(run.stderr.trim());
+  assert.equal(error.code, "VIEW_ERROR");
+  assert.match(error.message, /事件鏡像/);
 });
 
 test("digest 重開後仍列未核對歷史報告，已驗收且核對者隱藏", (t) => {

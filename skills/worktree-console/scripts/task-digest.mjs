@@ -82,42 +82,49 @@ function buildSections(state, now) {
   return { sections, openLeaves: open.length };
 }
 
-/** One screen: every section keeps at least one row, the rest of the budget is shared one row at a time, and a cut section names the command that lists it whole. */
+/** One screen: a cut section costs one short row, the runnable command is printed once in a footer, and a layout within the budget is chosen whenever one exists. */
 export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
   const { sections, openLeaves } = buildSections(state, now);
-  const commands = new Map(sections.map((entry) => [entry.key, digestCommand(dir, entry.key)]));
-  const hint = (entry, count) => {
-    const label = `  … +${entry.rows.length - count} more:`;
-    const command = commands.get(entry.key);
-    return command.length === 1 && displayWidth(`${label} ${command[0]}`) <= COLUMNS
-      ? [`${label} ${command[0]}`] : [label, ...command];
-  };
   const head = [`open leaves: ${openLeaves}`, clip(`${state.title} · rev ${state.revision}`, COLUMNS)];
   if (section !== undefined) {
     if (!DIGEST_SECTIONS.includes(section)) fail("INVALID_COMMAND", `--section 必須是 ${DIGEST_SECTIONS.join("、")} 其中之一`);
     const picked = sections.find((entry) => entry.key === section);
     return [...head, ...(picked ? [`## ${picked.title} (${picked.rows.length})`, ...picked.rows] : [`## ${section}: none`])].join("\n");
   }
-  const cost = (entry, shown) => 1 + shown + (shown < entry.rows.length ? hint(entry, shown).length : 0);
-  const shown = new Map(sections.map((entry) => [entry, Math.min(1, entry.rows.length)]));
-  const total = () => head.length + sections.reduce((sum, entry) => sum + cost(entry, shown.get(entry)), 0);
+  const heading = (entry) => `## ${entry.title} (${entry.rows.length})`;
+  const hint = (entry, count) => `  … +${entry.rows.length - count} more (--section ${entry.key})`;
+  const footer = (key) => {
+    const label = "  full list:";
+    const command = digestCommand(dir, key);
+    return command.length === 1 && displayWidth(`${label} ${command[0]}`) <= COLUMNS ? [`${label} ${command[0]}`] : [label, ...command];
+  };
+  const render = (visible, shown, dropped) => {
+    const cut = visible.find((entry) => shown.get(entry) < entry.rows.length) ?? (dropped.length ? dropped[0] : null);
+    return [
+      ...head,
+      ...visible.flatMap((entry) => [heading(entry), ...entry.rows.slice(0, shown.get(entry)), ...(shown.get(entry) < entry.rows.length ? [hint(entry, shown.get(entry))] : [])]),
+      ...(dropped.length ? [`  … ${dropped.length} more sections not shown (--section ${dropped[0].key})`] : []),
+      ...(cut ? footer(cut.key) : []),
+    ];
+  };
+  const all = new Map(sections.map((entry) => [entry, entry.rows.length]));
+  if (render(sections, all, []).length <= MAX_LINES) return render(sections, all, []).join("\n");
+  // A section of two rows costs the same whole as cut, so it starts whole; the rest start at one row plus the hint.
+  const shown = new Map(sections.map((entry) => [entry, entry.rows.length <= 2 ? entry.rows.length : 1]));
+  let visible = sections;
+  while (visible.length && render(visible, shown, sections.slice(visible.length)).length > MAX_LINES) visible = visible.slice(0, -1);
+  const dropped = sections.slice(visible.length);
   for (let grew = true; grew;) {
     grew = false;
-    for (const entry of sections) {
+    for (const entry of visible) {
       const count = shown.get(entry);
       if (count >= entry.rows.length) continue;
       shown.set(entry, count + 1);
-      if (total() > MAX_LINES) shown.set(entry, count);
+      if (render(visible, shown, dropped).length > MAX_LINES) shown.set(entry, count);
       else grew = true;
     }
   }
-  const out = [...head];
-  for (const entry of sections) {
-    const count = shown.get(entry);
-    out.push(`## ${entry.title} (${entry.rows.length})`, ...entry.rows.slice(0, count));
-    if (count < entry.rows.length) out.push(...hint(entry, count));
-  }
-  return out.join("\n");
+  return render(visible, shown, dropped).join("\n");
 }
 
 /** `task digest` is a fork command: it reads through the caller's `execute` exactly as `task read` does, so it also reconciles pending run results. */
