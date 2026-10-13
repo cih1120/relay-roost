@@ -59,13 +59,13 @@ export function applyTaskOperation(root, state, command, data, now) {
       if ((state.runs ?? []).some((run) => run.itemId === item.id && ["running", "unknown", "interrupted"].includes(run.status))) fail("RUN_ACTIVE", "此項目已有未收回 run，由 run 接手；不可自行開始或撤銷");
       if (data.undo) {
         const from = item.selfStarted;
-        if (!from || from.attemptId !== item.attemptId || !["queued", "todo"].includes(from.previousStatus)) fail("NOT_SELF_STARTED", "此項目沒有有效的自行開始紀錄，無法撤銷");
+        if (!from || from.attemptId !== item.attemptId || from.previousStatus !== "queued") fail("NOT_SELF_STARTED", "此項目沒有有效的自行開始紀錄，無法撤銷");
         if (item.status !== "doing") fail("STATUS_CHANGED", `項目狀態已變為 ${item.status}，不可撤銷`);
         item.status = from.previousStatus; item.nextAction = from.previousNextAction;
         delete item.selfStarted;
         return { id: item.id, status: item.status };
       }
-      if (!["queued", "todo"].includes(item.status)) fail("ITEM_START", `只有 queued 的小項可開始；目前是 ${item.status}`);
+      if (item.status !== "queued") fail("ITEM_START", `只有 queued 的小項可開始；目前是 ${item.status}`);
       item.selfStarted = { previousStatus: item.status, previousNextAction: item.nextAction, attemptId: item.attemptId };
       item.status = "doing";
       if (data.next !== undefined) item.nextAction = text(data.next, "next");

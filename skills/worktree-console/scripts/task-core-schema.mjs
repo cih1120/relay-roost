@@ -115,7 +115,7 @@ export function validateTaskState(state, { validateFields = () => {}, displayLim
     if (item.selfStarted !== undefined && record(item.selfStarted, `${path}.selfStarted`)) {
       const marker = item.selfStarted;
       string(marker.attemptId, `${path}.selfStarted.attemptId`);
-      enumValue(marker.previousStatus, `${path}.selfStarted.previousStatus`, ["queued", "todo"]);
+      enumValue(marker.previousStatus, `${path}.selfStarted.previousStatus`, ["queued"]);
       displayText(marker.previousNextAction, `${path}.selfStarted.previousNextAction`);
     }
     number(item.specRevision, `${path}.specRevision`);

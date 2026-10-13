@@ -110,27 +110,28 @@ for (const upgraded of [false, true]) test(`${upgraded ? "fork" : "reduced"} val
   const state = task.state();
   const item = state.items.find((entry) => entry.id === "leaf-a");
   const marker = item.selfStarted;
-  for (const bad of [null, [], "壞資料", {}, { ...marker, previousStatus: "done" }, { ...marker, previousStatus: "doing" }, { ...marker, attemptId: "" }, { ...marker, previousNextAction: null }, { ...marker, previousNextAction: "" }]) {
+  for (const bad of [null, [], "壞資料", {}, { ...marker, previousStatus: "done" }, { ...marker, previousStatus: "todo" }, { ...marker, previousStatus: "doing" }, { ...marker, attemptId: "" }, { ...marker, previousNextAction: null }, { ...marker, previousNextAction: "" }]) {
     item.selfStarted = bad;
     assert.equal(validate(state).ok, false, JSON.stringify(bad));
   }
 });
 
-test("item start --undo 自身拒絕復原成非 queued 或 todo", (t) => {
+test("item start --undo 自身拒絕復原成非 queued", (t) => {
   const task = makeTask(t);
   cli(task, ["item", "start", "--id", "leaf-a"]);
-  const state = task.state();
-  state.items[0].selfStarted.previousStatus = "done";
-  assert.throws(() => applyTaskOperation(task.root, state, "item start", { id: "leaf-a", undo: true }, new Date().toISOString()), { code: "NOT_SELF_STARTED" });
-  assert.equal(state.items[0].status, "doing");
+  for (const previousStatus of ["done", "todo"]) {
+    const state = task.state();
+    state.items[0].selfStarted.previousStatus = previousStatus;
+    assert.throws(() => applyTaskOperation(task.root, state, "item start", { id: "leaf-a", undo: true }, new Date().toISOString()), { code: "NOT_SELF_STARTED" }, previousStatus);
+    assert.equal(state.items[0].status, "doing");
+  }
 });
 
-for (const upgraded of [false, true]) test(`${upgraded ? "fork" : "reduced"} 舊 attempt marker 合法但 undo 拒絕，接受 todo marker`, (t) => {
+for (const upgraded of [false, true]) test(`${upgraded ? "fork" : "reduced"} 舊 attempt marker 合法但 undo 拒絕`, (t) => {
   const task = makeTask(t, { upgraded });
   const file = path.join(task.root, "task-state.json");
   cli(task, ["item", "start", "--id", "leaf-a"]);
   const started = task.state();
-  started.items[0].selfStarted.previousStatus = "todo";
   started.items[0].selfStarted.attemptId = "old-attempt";
   fs.writeFileSync(file, JSON.stringify(started));
   assert.equal((upgraded ? validateFork : validateCore)(started).ok, true);
