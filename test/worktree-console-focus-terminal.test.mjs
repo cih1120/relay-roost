@@ -282,7 +282,8 @@ function taskFixture(ids = [0, 1, 2]) {
   };
 }
 
-// Inspect the actual visible pane, including the host's inverse focus runs.
+// Inspect the actual visible pane. The selected row is the one with the SEL background; its label is drawn as Text beside a zero-width Button,
+// so the host's inverse focus run (still reported here, to catch one on any other row) no longer marks it.
 function taskSelection(terminal) {
   const parts = terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n").flatMap(line => {
     const at = line.indexOf("│", 40);
@@ -302,7 +303,7 @@ async function taskStep(terminal, key, tab, selected) {
   try {
     await terminal.waitFor(() => {
       const state = taskSelection(terminal);
-      return state.tab === tab && state.selected === selected && state.inverse.some(label => label.includes(selected));
+      return state.tab === tab && state.selected === selected;
     }, `${key} 後應在 ${tab} 選中且聚焦 ${selected}`);
   } catch (error) {
     throw new Error(`${error.message}\n${JSON.stringify(taskSelection(terminal))}\n${JSON.stringify(terminal.tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0"))}`, { cause: error });
@@ -311,7 +312,7 @@ async function taskStep(terminal, key, tab, selected) {
   await new Promise(resolve => setTimeout(resolve, 600));
   const state = taskSelection(terminal);
   assert.equal(state.selected, selected, state.screen);
-  assert.ok(state.inverse.length > 0 && state.inverse.every(label => label.includes(selected)), JSON.stringify(state));
+  assert.ok(state.inverse.every(label => label.includes(selected)), JSON.stringify(state));
 }
 
 test("真實終端 4a：工作線切走再按 t，第一個 ↓ 只移到下一列", { timeout: 30_000 }, async () => {
@@ -405,13 +406,13 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
       await new Promise(resolve => setTimeout(resolve, 6_000));
       const state = taskSelection(terminal);
       assert.equal(state.selected, "group25", `選取應仍是 group25 且看得見：${state.screen}`);
-      assert.ok(state.inverse.length > 0 && state.inverse.every(label => label.includes("group25")), JSON.stringify(state));
+      assert.ok(state.inverse.every(label => label.includes("group25")), JSON.stringify(state));
       await taskStep(terminal, "Down", tab, "group26");
     } finally { await terminal.close(); }
   });
 }
 
-test("真實終端：卡片是 S1 底、選中卡 SEL 底，使用中分頁粗體，窗外有內容時 ↑／↓ N 落在分頁線右端與下方留白行", { timeout: 90_000 }, async () => {
+test("真實終端：卡片是卡片底色、選中卡 SEL 底，使用中分頁粗體，窗外有內容時 ↑／↓ N 落在分頁線右端與下方留白行", { timeout: 90_000 }, async () => {
   const { taskBoard, commander } = demoBoard();
   const terminal = await terminalFixture({ taskBoard, commander, columns: 117, motion: false });
   try {
@@ -427,7 +428,7 @@ test("真實終端：卡片是 S1 底、選中卡 SEL 底，使用中分頁粗�
     const first = lines.find((line, i) => plain(lines)[i].includes("task-state M1"));
     const second = lines.find((line, i) => plain(lines)[i].includes("M2 在途與交接"));
     assert.ok(first && first.includes("48;2;68;71;90"), JSON.stringify(first));
-    assert.ok(second && second.includes("48;2;52;55;70") && !second.includes("48;2;68;71;90"), JSON.stringify(second));
+    assert.ok(second && second.includes("48;2;47;50;64") && !second.includes("48;2;68;71;90"), JSON.stringify(second));
     const tab = lines.find((line, i) => plain(lines)[i].includes("│ ⋄ 工作線 ⋄ │"));
     assert.match(tab, /\x1b\[1m(?:\x1b\[[0-9;]*m)*工作線/, JSON.stringify(tab));
     assert.match(plain(lines).join("\n"), /↓ \d+\n│本視窗/);
