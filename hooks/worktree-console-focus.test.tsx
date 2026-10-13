@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Mounted, Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { BOARD_THEME } from './board-theme.ts'
+import { BOARD_THEME, BOARD_PALETTES } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
 import { closeStep, inViewport, focusBandRows } from './worktree-console-focus.tsx'
 import { THEMES } from './console-theme.ts'
@@ -2352,7 +2352,7 @@ test('設定檔：appearance 明確決定外觀；沒有檔案、沒有這個欄
   // The fork look fills the selected card; upstream frames it, and only refined draws the status cell.
   const look = async () => {
     const card = await ui.find({ key: 'card:perm@1' })
-    if (card?.props.backgroundColor === BOARD_THEME.SEL && card.props.borderStyle === undefined) return 'fork'
+    if (Object.values(BOARD_PALETTES).some(palette => palette.SEL === card?.props.backgroundColor) && card?.props.borderStyle === undefined) return 'fork'
     if (card?.props.borderStyle !== 'double') return undefined
     return (await ui.find({ key: 'status:perm@1' })) ? 'refined' : 'classic'
   }
@@ -2731,7 +2731,7 @@ test('顏色與粗細：狀態詞各依狀態上色、卡片底 S1／選中 SEL�
   const card = (await ui.find({ key: 'task-card:lines:0' }))!
   const other = (await ui.find({ key: 'task-card:lines:1' }))!
   expect(card.props.backgroundColor).toBe(BOARD_THEME.SEL)
-  expect(other.props.backgroundColor).toBe(BOARD_THEME.S1)
+  expect(other.props.backgroundColor).toBe(BOARD_THEME.card)
   expect((await textNode(ui, '完成傳播 · ETA 20 分')).props.color).toBe(BOARD_THEME.text2)
   const label = await textNode(ui, '工作線')
   expect(label.props.bold).toBe(true)

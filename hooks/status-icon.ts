@@ -23,7 +23,8 @@ export function eventIcon(kind: EventKind, tick: number, base: StatusGlyph = sta
   const color = kind === 'writing' ? BOARD_THEME.self : BOARD_THEME.busy
   return { glyph: kind === 'writing' ? frames[index % frames.length]! : frames[index] ?? '✓', color, labelColor: color }
 }
-const STATIC = {
+// The palette follows the config theme, so these tables are read when drawn, never at load.
+const staticIcons = () => ({
   等待回應: { glyph: '◊', color: BOARD_THEME.waiting },
   等待授權: { glyph: '⊛', color: BOARD_THEME.blocked },
   回覆完畢: { glyph: '↩', color: BOARD_THEME.text2 },
@@ -35,12 +36,11 @@ const STATIC = {
   任務完成: { glyph: '✓', color: BOARD_THEME.text3 },
   已交接: { glyph: '↪', color: BOARD_THEME.text3 },
   卡住: { glyph: '!', color: BOARD_THEME.blocked },
-} as const
-// The console can learn a new status before this file does; an unknown one must not take the pane down.
-const UNKNOWN = { glyph: '?', color: BOARD_THEME.text3 }
+}) as const
 
 export function statusIcon(status: IconStatus, tick: number, { primary = false, animated = true }: { primary?: boolean; animated?: boolean } = {}): StatusGlyph {
-  const base = status === '執行中' || status === '工作中' ? { glyph: '✳', color: BOARD_THEME.busy } : STATIC[status] ?? UNKNOWN
+  // The console can learn a new status before this file does; an unknown one must not take the pane down.
+  const base = status === '執行中' || status === '工作中' ? { glyph: '✳', color: BOARD_THEME.busy } : staticIcons()[status] ?? { glyph: '?', color: BOARD_THEME.text3 }
   const labelColor = base.color
   if (animated && status === '等待授權') return { glyph: base.glyph, color: tick % 12 < 8 ? BOARD_THEME.blocked : BOARD_THEME.text3, labelColor }
   if (primary && animated && status === '等待回應') return { glyph: ANIMATION_FRAMES.waiting[Math.floor(tick / 6) % 2]!, color: labelColor, labelColor }
@@ -48,12 +48,12 @@ export function statusIcon(status: IconStatus, tick: number, { primary = false, 
 }
 
 type TodoStatus = keyof typeof TODO_GLYPHS
-const TODO_TONE: Record<TodoStatus, string> = {
+const todoTone = (): Record<TodoStatus, string> => ({
   waiting: BOARD_THEME.waiting, blocked: BOARD_THEME.error, review: BOARD_THEME.self, doing: BOARD_THEME.busy,
   queued: BOARD_THEME.text3, todo: BOARD_THEME.text3, parked: BOARD_THEME.text3, done: BOARD_THEME.text3, cancelled: BOARD_THEME.text3, dropped: BOARD_THEME.text3, unset: BOARD_THEME.text3,
-}
+})
 // A todo item's static glyph; only the 工作線 card picked as primary animates, never the 待辦 tree.
 export function todoIcon(status: string): StatusGlyph {
   const known: TodoStatus = status in TODO_GLYPHS ? status as TodoStatus : 'unset'
-  return { glyph: TODO_GLYPHS[known], color: TODO_TONE[known], labelColor: TODO_TONE[known] }
+  return { glyph: TODO_GLYPHS[known], color: todoTone()[known], labelColor: todoTone()[known] }
 }
