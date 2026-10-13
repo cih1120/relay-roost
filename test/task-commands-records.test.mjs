@@ -1,0 +1,159 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
+
+const pending = (task) => read(path.join(task.root, "pending-hannah.md"));
+
+test("task rename changes the task title and records an event", (t) => {
+  const task = makeTask(t);
+  const before = task.state().revision;
+  assert.equal(cli(task, ["rename", "--title", "新的任務名稱"]).status, 0);
+  const state = task.state();
+  assert.equal(state.title, "新的任務名稱");
+  assert.equal(state.revision, before + 1);
+  assert.equal(state.events.at(-1).command, "rename");
+});
+
+test("task rename over the 30-cell limit fails without a revision", (t) => {
+  const task = makeTask(t);
+  const before = task.state();
+  const result = cli(task, ["rename", "--title", "中".repeat(16)]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "INVALID_STATE");
+  assert.match(result.json.message, /30/);
+  assert.deepEqual(task.state(), before);
+});
+
+test("question ask then answer round-trips and moves through the pending view", (t) => {
+  const task = makeTask(t);
+  const asked = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", "--item", "leaf-a", "--source", "chat 2026-10-12", "--id", "q1"]);
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  const question = task.state().questions[0];
+  assert.deepEqual([question.status, question.options, question.recommendation, question.affectedItemIds, question.sourceRef], ["open", ["登入", "結帳"], "登入", ["leaf-a"], "chat 2026-10-12"]);
+  assert.match(pending(task), /要先修哪一段（q1）/);
+  const answered = cli(task, ["question", "answer", "--id", "q1", "--answer", "先登入"]);
+  assert.equal(answered.status, 0, answered.stdout + answered.stderr);
+  assert.deepEqual([task.state().questions[0].status, task.state().questions[0].answer], ["answered", "先登入"]);
+  assert.doesNotMatch(pending(task), /要先修哪一段/);
+  assert.equal(cli(task, ["question", "answer", "--id", "q1", "--answer", "again"]).json.code, "QUESTION_CLOSED");
+});
+
+test("question ask works with only the text and rejects an over-limit option", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["question", "ask", "--text", "只有題目"]).status, 0);
+  const before = task.state().revision;
+  const bad = cli(task, ["question", "ask", "--text", "題目", "--option", "中".repeat(13)]);
+  assert.equal(bad.json.code, "INVALID_STATE");
+  assert.equal(task.state().revision, before);
+});
+
+test("decision record by flags supersedes an older decision", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["decision", "record", "--text", "先用方案 A", "--source", "chat 10-12", "--id", "d1"]).status, 0);
+  assert.equal(cli(task, ["decision", "record", "--text", "改用方案 B", "--source", "chat 10-13", "--supersedes", "d1", "--id", "d2"]).status, 0);
+  const state = task.state();
+  assert.deepEqual(state.decisions.map((entry) => entry.id), ["d1", "d2"]);
+  assert.deepEqual(state.decisions[1].supersedes, ["d1"]);
+});
+
+test("authorization record, use and revoke", (t) => {
+  const task = makeTask(t);
+  const recorded = cli(task, ["authorization", "record", "--text", "可以 commit", "--source", "chat 10-12", "--expires", "2099-01-01T00:00:00Z", "--id", "a1"]);
+  assert.equal(recorded.status, 0, recorded.stdout + recorded.stderr);
+  let auth = task.state().authorizations[0];
+  assert.deepEqual([auth.status, auth.expiresAt, auth.sourceRef, auth.scope], ["active", "2099-01-01T00:00:00Z", "chat 10-12", "task"]);
+  assert.equal(cli(task, ["authorization", "record", "--text", "沒有來源"]).status, 1);
+  assert.equal(cli(task, ["authorization", "use", "--id", "a1"]).status, 0);
+  assert.equal(task.state().authorizations[0].status, "used");
+  assert.equal(cli(task, ["authorization", "revoke", "--id", "a1"]).json.code, "AUTH_CLOSED");
+  assert.equal(cli(task, ["authorization", "use", "--id", "a1"]).json.code, "AUTH_CLOSED");
+  assert.equal(cli(task, ["authorization", "record", "--text", "可以 push", "--source", "chat", "--id", "a2"]).status, 0);
+  assert.equal(cli(task, ["authorization", "revoke", "--id", "a2", "--reason", "改變主意"]).status, 0);
+  auth = task.state().authorizations[1];
+  assert.deepEqual([auth.status, auth.closedReason], ["revoked", "改變主意"]);
+  assert.ok(auth.closedAt);
+  const before = task.state().revision;
+  assert.equal(cli(task, ["authorization", "use", "--id", "a2"]).json.code, "AUTH_CLOSED");
+  assert.equal(task.state().revision, before);
+});
+
+test("an expired authorization cannot be used", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["authorization", "record", "--text", "短期授權", "--source", "chat", "--expires", "2020-01-01T00:00:00Z", "--id", "a1"]).status, 0);
+  assert.equal(cli(task, ["authorization", "use", "--id", "a1"]).json.code, "AUTH_EXPIRED");
+  assert.equal(task.state().authorizations[0].status, "active");
+});
+
+test("line add and item bind then unbind", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["line", "add", "--label", "登入線", "--worktree", "/tmp/wt-login", "--id", "l1"]).status, 0);
+  assert.equal(cli(task, ["line", "add", "--label", "無 worktree", "--id", "l2"]).status, 0);
+  assert.equal(cli(task, ["item", "update", "--id", "leaf-a", "--line", "l1"]).status, 0);
+  assert.equal(task.state().items[0].lineId, "l1");
+  assert.equal(cli(task, ["item", "update", "--id", "leaf-a", "--line", "ghost"]).json.code, "NOT_FOUND");
+  assert.equal(task.state().items[0].lineId, "l1");
+  assert.equal(cli(task, ["item", "update", "--id", "leaf-a", "--no-line", "--next", "改做別的"]).status, 0);
+  const item = task.state().items[0];
+  assert.equal(item.lineId, undefined);
+  assert.equal(item.nextAction, "改做別的");
+  assert.equal(cli(task, ["line", "add", "--label", "超過十二個字的工作線名稱"]).json.code, "INVALID_STATE");
+});
+
+test("every owner-facing command refuses on a reduced state and names task-upgrade", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const before = task.state().revision;
+  const calls = [["question", "ask", "--text", "x"], ["question", "answer", "--id", "q", "--answer", "x"], ["decision", "record", "--text", "x", "--source", "s"],
+    ["authorization", "record", "--text", "x", "--source", "s"], ["authorization", "use", "--id", "a"], ["authorization", "revoke", "--id", "a"], ["line", "add", "--label", "x"],
+    ["item", "update", "--id", "leaf-a", "--line", "l1"], ["item", "update", "--id", "leaf-a", "--no-line"]];
+  for (const args of calls) {
+    const result = cli(task, args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.json.code, "UPGRADE_REQUIRED", args.join(" "));
+    assert.match(result.json.message, /task-upgrade/);
+  }
+  assert.equal(task.state().revision, before);
+});
+
+test("decision and authorization --at set the recorded time; future and unparsable times are refused", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["decision", "record", "--text", "舊決策", "--source", "chat", "--at", "2026-10-01T09:00:00+08:00", "--id", "d1"]).status, 0);
+  assert.equal(task.state().decisions[0].decidedAt, "2026-10-01T01:00:00.000Z");
+  assert.equal(cli(task, ["authorization", "record", "--text", "舊授權", "--source", "chat", "--at", "2026-10-02T00:00:00Z", "--id", "a1"]).status, 0);
+  assert.equal(task.state().authorizations[0].decidedAt, "2026-10-02T00:00:00.000Z");
+  const before = task.state().revision;
+  for (const args of [["decision", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"], ["decision", "record", "--text", "x", "--source", "s", "--at", "yesterday"], ["authorization", "record", "--text", "x", "--source", "s", "--at", "2999-01-01T00:00:00Z"]]) {
+    const result = cli(task, args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.json.code, "INVALID_COMMAND");
+  }
+  assert.equal(task.state().revision, before);
+  const now = Date.now();
+  cli(task, ["decision", "record", "--text", "現在", "--source", "chat", "--id", "d2"]);
+  assert.ok(Math.abs(Date.parse(task.state().decisions[1].decidedAt) - now) < 60000);
+});
+
+test("decision text allows 60 cells, question text keeps 28", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(30), "--source", "s"]).status, 0);
+  assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(31), "--source", "s"]).json.code, "INVALID_STATE");
+  assert.equal(cli(task, ["question", "ask", "--text", "中".repeat(15)]).json.code, "INVALID_STATE");
+});
+
+test("a reduced task with a 39-cell title can be renamed, checked and upgraded", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const file = path.join(task.root, "task-state.json");
+  const state = JSON.parse(read(file));
+  state.title = "題".repeat(19) + "a";
+  fs.writeFileSync(file, JSON.stringify(state));
+  const check = (args) => spawnSync(process.execPath, [consoleScript, "task-upgrade", ...args, "--dir", task.root], { encoding: "utf8", env: task.env, timeout: 30000, killSignal: "SIGKILL" });
+  assert.equal(check(["--check"]).status, 1);
+  const renamed = cli(task, ["rename", "--title", "短標題"]);
+  assert.equal(renamed.status, 0, renamed.stdout + renamed.stderr);
+  assert.equal(check(["--check"]).status, 0);
+  assert.equal(check([]).status, 0);
+  assert.equal(task.state().title, "短標題");
+});

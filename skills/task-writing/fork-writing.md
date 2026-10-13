@@ -14,12 +14,12 @@ A field is one logical line. Expanded details may wrap.
 
 | Field | Max cells | Required content |
 |---|---:|---|
-| title | 16 | Task/group: concrete scope; leaf: verb + object. |
+| title | 30 | Task/group: concrete scope; leaf: verb + object. |
 | line label | 12 | Stable subject; no progress, executor, or generation. |
 | nextAction | 26 | One executable verb + object; the next step only. |
 | waitingOn | 26 | Named person/role/system + missing action or condition. |
 | report outcome | 22 | One observed result; preserve any acceptance limit. |
-| decision text | 28 | One chosen rule and its essential boundary. |
+| decision text | 60 | One chosen rule and its essential boundary. |
 | question text | 28 | One choice the recipient can answer. |
 | option | 24 each | Concrete action or consequence, not “A” or “recommended”. |
 | handoff reason | 28 | Why work is being handed off now; not its history. |

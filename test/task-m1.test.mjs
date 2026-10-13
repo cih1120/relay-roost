@@ -288,7 +288,7 @@ test("M1 遠端歷史證據含父層路徑不阻擋正常看板再生成", (t) =
   submit(cmd, { evidence: ["https://example.com/../../board.md"] });
   cmd("item reopen", { id: "leaf", reason: "重新驗收" });
   fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"board.md"}');
-  fs.writeFileSync(path.join(root, "board.md"), "過期看板");
+  fs.writeFileSync(path.join(root, "board.md"), "<!-- GENERATED / 過期 -->\n過期看板");
   const result = spawnSync(process.execPath, [consoleScript, "task", "--dir", root, "read"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /合成小項/);
@@ -321,7 +321,7 @@ test("M1 歷史證據父層變成檔案不阻擋正常看板與待辦指令", (t
   fs.renameSync(artifacts, path.join(root, "saved-artifacts"));
   fs.writeFileSync(artifacts, "不再是目錄");
   fs.writeFileSync(path.join(root, ".console/config.json"), '{"boardPath":"board.md"}');
-  fs.writeFileSync(path.join(root, "board.md"), "過期看板");
+  fs.writeFileSync(path.join(root, "board.md"), "<!-- GENERATED / 過期 -->\n過期看板");
   const env = { ...process.env, WORKTREE_CONSOLE_HOME: path.join(root, ".test-home") };
   writeTaskMode({ enabled: true, task: root }, env);
   const result = spawnSync(process.execPath, [consoleScript, "task-todos"], { encoding: "utf8", env });

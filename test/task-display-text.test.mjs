@@ -10,14 +10,14 @@ import { executeTaskCommand } from "../skills/worktree-console/scripts/task-comm
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 const fixture = () => JSON.parse(fs.readFileSync(new URL("./fixtures/task-state/valid.json", import.meta.url), "utf8"));
 const fields = [
-  ["$.title", 16, s => s, "title"],
-  ["$.items[0].title", 16, s => s.items[0], "title"],
+  ["$.title", 30, s => s, "title"],
+  ["$.items[0].title", 30, s => s.items[0], "title"],
   ["$.lines[0].label", 12, s => s.lines[0], "label"],
   ["$.items[0].nextAction", 26, s => s.items[0], "nextAction"],
   ["$.items[0].review.nextAction", 26, s => (s.items[0].review = { reviewer: "Morgan", requestedAt: s.createdAt, revisitAt: s.updatedAt }), "nextAction"],
   ["$.items[0].waitingOn", 26, s => s.items[0], "waitingOn"],
   ["$.reports[0].outcome", 22, s => s.reports[0], "outcome"],
-  ["$.decisions[0].text", 28, s => s.decisions[0], "text"],
+  ["$.decisions[0].text", 60, s => s.decisions[0], "text"],
   ["$.questions[0].text", 28, s => s.questions[0], "text"],
   ["$.questions[0].options[0]", 24, s => s.questions[0].options, 0],
   ["$.claims[0].handoffRequest.reason", 28, s => (s.claims[0].handoffRequest = { id: "交接", requestedAt: s.updatedAt, sourceGeneration: 1 }), "reason"],
@@ -43,7 +43,7 @@ for (const [field, max, row, key] of fields) {
 }
 test("字寬以完整 emoji 與結合字素計算，模糊寬度符號維持一格", () => {
   for (const [text, width] of [["👩‍💻", 2], ["👨‍👩‍👧‍👦", 2], ["🇹🇼", 2], ["👍🏽", 2], ["1️⃣", 2], ["e\u0301", 1], ["\u0301", 0], ["𠀀", 2], ["Ａ", 2], ["★◆✳…", 4]]) assert.equal(displayWidth(text), width, text);
-  const s = fixture(); s.title = "👩‍💻".repeat(8);
+  const s = fixture(); s.title = "👩‍💻".repeat(15);
   assert.equal(validateTaskState(s).ok, true);
   s.title += "a";
   assert.ok(validateTaskState(s).errors.some(e => e.path === "$.title" && e.code === "display_width_exceeded"));
@@ -59,7 +59,7 @@ test("實際 CLI 拒絕過寬與控制文字，不更動快照或 revision", t =
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const s = fixture(); const file = path.join(dir, "task-state.json"); fs.writeFileSync(file, JSON.stringify(s));
   const before = fs.readFileSync(file, "utf8");
-  for (const title of ["中".repeat(8) + "a", "甲\n乙"]) {
+  for (const title of ["中".repeat(15) + "a", "甲\n乙"]) {
     const input = path.join(dir, "request.json");
     fs.writeFileSync(input, JSON.stringify({ commandId: "拒寫", expectedRevision: s.revision, actor: { host: "synthetic", id: "驗證" }, data: { id: "group", changes: { title } } }));
     const run = spawnSync(process.execPath, [new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url).pathname, "task", "item", "update", "--dir", dir, "--file", input], { encoding: "utf8" });
@@ -67,7 +67,7 @@ test("實際 CLI 拒絕過寬與控制文字，不更動快照或 revision", t =
     const output = JSON.parse(run.stdout);
     assert.equal(output.code, "INVALID_STATE");
     assert.equal(output.errors[0].code, title.includes("\n") ? "invalid_display_text" : "display_width_exceeded");
-    if (!title.includes("\n")) assert.equal(output.message, "items[0].title：17 格，最多 16 格；請縮短名稱，細節移到證據。");
+    if (!title.includes("\n")) assert.equal(output.message, "items[0].title：31 格，最多 30 格；請縮短名稱，細節移到證據。");
     assert.equal(fs.readFileSync(file, "utf8"), before);
     assert.equal(JSON.parse(fs.readFileSync(file)).revision, s.revision);
   }

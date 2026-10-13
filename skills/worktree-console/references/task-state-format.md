@@ -12,6 +12,7 @@ Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 
 三步：`task-mode enable --todo-graph` → `task-new <名稱>` 並由 agent 執行 `task item add` → `task-todos`。
 任務模式的 `task-todos --dir <資料夾>` 與 `--dir=<資料夾>` 都覆蓋目前綁定；重複指定取最後值，依該目錄的正本選核心或 fork 執行器。Fork 保留執行異常並補收 durable 結果；生成或收集失敗將原因輸出 stderr，退出碼為 2。
 新任務只有 README、task-state、`.console/config.json` 與生成 board；不預建工作線或待答／決策台帳。
+Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduced 狀態補成完整 fork 形狀（questions／decisions／authorizations／lines／runs／claims 補 `[]`），commandId `task-upgrade:<taskId>`，重跑為 replay；違反 fork 限制時列出每項並不寫入，`--check` 只列不寫。
 Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
 位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
@@ -44,14 +45,15 @@ All fields below are required unless marked `?`. IDs, text, source references an
 
 | 欄位 | 最大格數 |
 |---|---:|
-| root／items.title | 16 |
+| root／items.title | 30 |
 | lines.label | 12 |
 | items.nextAction／items.review.nextAction／items.waitingOn | 26 |
 | reports.outcome | 22 |
-| decisions.text／questions.text／claims.handoffRequest.reason | 28 |
+| questions.text／claims.handoffRequest.reason | 28 |
+| decisions.text（只出現在生成文件，不進面板） | 60 |
 | questions.options 每項 | 24 |
 
-超長回 `{path,code:"display_width_exceeded",message}`；換行、tab、ANSI／控制字元回 `invalid_display_text`，拒絕而不剝除或截短。CLI 訊息如 `items[2].title：20 格，最多 16 格；請縮短名稱，細節移到證據。`，拒絕不改 state 或 revision。
+超長回 `{path,code:"display_width_exceeded",message}`；換行、tab、ANSI／控制字元回 `invalid_display_text`，拒絕而不剝除或截短。CLI 訊息如 `items[2].title：34 格，最多 30 格；請縮短名稱，細節移到證據。`，拒絕不改 state 或 revision。
 `waitingOn?` 僅為等待摘要，不取代 blockedBy／reviewer／問題關聯；`handoffRequest.reason?` 不取代交接身分。done／cancelled 可省略 nextAction，其餘狀態仍必填；有提供時仍受限制。證據、來源、路徑與授權範圍不受這張摘要上限表限制。
 
 
@@ -98,7 +100,7 @@ Snapshot validation cannot prove ID stability across renames/reordering, that a 
 - 原子寫入在目的檔同目錄使用獨立 `.wtc-<pid>-<base64url 啟動身分>-<UUID>.tmp`，名稱長度不隨目的 basename 增加。停用孤兒暫存與 owner 殘檔清理：Node 無可攜的目錄描述符相對刪除 API，根目錄及子目錄均可能被換成 symlink；因此保留殘檔而不冒險刪除任務外文件。交易鎖回收與前版備份保留規則不變；本次寫入自己的暫存檔仍在 finally 清除。
 - 同一 commandId 且相同 command／actor／data 摘要才回傳原 result／revision，不重做操作；不同內容回 `COMMAND_ID_CONFLICT`。摘要不含 expectedRevision。之後其他指令已提交，也不覆寫回舊版；revision 衝突需重讀並以新 commandId 重新判斷。
 - 生成錯誤回傳 `viewErrors`，不撤回已提交事實；`read`／`validate` 與重播會重試生成。三份文件附 GENERATED、taskId、revision、generatedAt（取正本 updatedAt）、離線快照標頭；內容相同不重寫，遺失或損壞才補寫。
-- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生 `pending-hannah.md` 與 `decisions.md`。
+- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生待回答與決策兩份視圖，預設 `pending-hannah.md`（標題「待 Morgan 回答」）與 `decisions.md`（標題「決策」）；`pendingPath`、`pendingTitle`、`decisionsPath`、`decisionsTitle` 可在同一個 config 改，名稱不得與正本、README、policy、看板或彼此相同。看板有「工作線」區段（每條線：名稱、worktree、綁定葉項 done/total、目前葉項的下一步；綁在 group 上的線算該 group 的葉項，見 `task-fork-lines.mjs` 的 `effectiveLineId`），決策視圖有「有效授權」區段（active 者含來源與到期日，另一行計 used／revoked 數）；空集合不印。每份生成檔第一行是 `<!-- GENERATED /` 標記；既有檔案沒有此標記時不覆寫，改回報 view error（檔案不存在才建立）。決策視圖只列未被取代者，被取代的以「另有 N 項已被取代」一行帶過，正本保留。
 - `runs/<runId>/result.json` 保存完整原始 submission、run／report、submittedAt 與指令摘要。結果落盤後、state 提交前中斷，`read`／`validate` 在同一鎖內驗來源並補收；沿用原 report ID／requestedAt，舊 attempt／spec 只進 history。壞結果回 `collectionErrors`，不隱藏，也不冒充收件成功。
 
 ### CLI
@@ -126,6 +128,10 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
+
+`run abort` 不會停止已啟動的 runner，也不檢查是誰在中止。CLI exit code 2 表示「已提交、但某個視圖寫失敗」，不要重送該指令（重送會多出一筆重複紀錄）；用 `read` 重試生成。`run submit` flags 只有在 run 的 executor 是 CLI 預設（local:task-cli）時才可省略 `--executor`。
+
+Run 狀態：`running`、`unknown`、`interrupted` 仍可交付或中止（非終態，`activeRun`）；`completed`、`aborted` 是終態。上列新指令都需要完整 fork 狀態；reduced 狀態回 `UPGRADE_REQUIRED` 並要求先 `task-upgrade`。
 
 ### 完成規則
 

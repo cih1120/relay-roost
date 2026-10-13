@@ -10,6 +10,7 @@ description: Create and update worktree-console tasks, completion criteria, repo
 1. When asked to enable todo graphs, run `console.mjs task-mode enable --todo-graph`.
 2. Create the requested task with `task-new <title>`. Add items with `task item add --title <verb + object> --criterion <observable completion condition>`; use a group only when it has children (`--parent <group-id>`). Write purpose, scope and specification links in README, not progress.
 3. Run `task-todos`. Show the actual task folder, leaf progress and committed timeline. No manual JSON editing or session registry is needed.
+4. `task-new` creates a reduced state; before runs, questions or claims, convert it once with `task-upgrade [--dir <folder>]` (`--check` only lists fork-limit violations; titles allow 30 cells).
 
 Commands use `node <plugin>/skills/worktree-console/scripts/console.mjs`.
 For a known existing state folder, use `task-bind <folder>`; Markdown-only folders need a separately previewed import, not an overwrite.
@@ -27,6 +28,18 @@ On a revision conflict, reread and decide again. `task-state.json` is authoritat
 board is a generated offline snapshot with taskId, revision and generation time.
 Use README for human context; do not edit board or duplicate progress in README.
 Acceptance does not grant commit, deployment or cleanup permission.
+
+## Fork-only: record runs and owner-facing facts (after `task-upgrade`)
+
+Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state-format.md](../worktree-console/references/task-state-format.md).
+
+- `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
+- `task rename --title <≤30 cells>` (also on a reduced task, so an over-long title can be fixed before `task-upgrade`); `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
+- `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
+- `task decision record --text <≤60> --source <ref> [--supersedes <id>] [--at <past ISO>]`; the decisions view shows only decisions in force.
+- `task authorization record --text <…> --source <ref> [--at <past ISO>] [--expires <ISO>]`; `task authorization use|revoke --id <a>`.
+- Exit code 2 means "committed, a view failed": do not retry the command (a retry adds a duplicate record). `run abort` does not stop an already-launched runner and does not check who aborts. `run submit` needs `--executor` unless the run was started with the default executor.
+- Generated views never overwrite a file without the `<!-- GENERATED /` first line; rename them with `pendingPath`, `pendingTitle`, `decisionsPath` in `.console/config.json`.
 
 ## Fork-only text policy
 

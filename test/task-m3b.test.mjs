@@ -274,7 +274,7 @@ test('task read 生成內容未變時不重寫 board／pending-hannah／decision
   assert.equal(fs.existsSync(path.join(s.root, '.console/live-state.json')), false);
   assert.match(first[0].text, new RegExp(`generatedAt=${readTask(s.root).updatedAt} `));
   fs.rmSync(files[0]);
-  fs.writeFileSync(files[2], '損壞');
+  fs.writeFileSync(files[2], '<!-- GENERATED / 損壞 -->');
   s.cli('task', 'read');
   assert.deepEqual(snapshot().map(entry => entry.text), first.map(entry => entry.text));
 });

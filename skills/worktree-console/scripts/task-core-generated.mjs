@@ -43,6 +43,7 @@ function resolvedPath(file) {
     return path.join(resolvedPath(path.dirname(file)), path.basename(file));
   }
 }
+export const GENERATED_MARKER = "<!-- GENERATED /";
 export function generateCoreViews(root, state, fault = () => {}, { boardPrefix = "", extraFiles = [] } = {}) {
   const errors = [];
   let boardPath = "board.md";
@@ -58,6 +59,17 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
       if (collision || reserved.has(key) || [".console", "runs", "lines", "history"].some((dir) => key === dir || key.startsWith(`${dir}/`))) throw new Error("看板路徑不可覆寫正本、證據或其他生成文件");
     }
   } catch (error) { errors.push(`看板路徑：${error.message}`); boardPath = null; }
-  for (const [relative, body] of [[boardPath, `# ${state.title}\n\n${boardPrefix}## 待辦\n\n${renderTaskGraph(state)}\n`], ...extraFiles]) { if (!relative) continue; try { writeIfChanged(taskPath(root, relative, true), header + body, fault); } catch (error) { errors.push(`${relative}：${error.message}`); } }
+  for (const [relative, body] of [[boardPath, `# ${state.title}\n\n${boardPrefix}## 待辦\n\n${renderTaskGraph(state)}\n`], ...extraFiles]) {
+    if (!relative) continue;
+    try {
+      const file = taskPath(root, relative, true);
+      // A file that does not start with the marker is somebody's own; only an absent or generated file is written.
+      let existing = null;
+      try { existing = fs.readFileSync(file, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      if (existing !== null) existing = existing.replace(/^\uFEFF/, "");
+      if (existing !== null && existing.trim() !== "" && !existing.startsWith(GENERATED_MARKER)) { errors.push(`${relative}：既有檔案沒有生成標記，不覆寫；請改名、移走，或在 .console/config.json 改生成檔名`); continue; }
+      writeIfChanged(file, header + body, fault);
+    } catch (error) { errors.push(`${relative}：${error.message}`); }
+  }
   return errors;
 }

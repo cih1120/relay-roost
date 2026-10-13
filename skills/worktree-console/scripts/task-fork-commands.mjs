@@ -1,0 +1,155 @@
+import { randomUUID, createHash } from "node:crypto";
+import { fail, commitTask } from "./task-store.mjs";
+import { generateCoreViews } from "./task-core-generated.mjs";
+import { sameIdentity } from "./task-claims.mjs";
+import { applyTaskOperation, executeCoreCommand } from "./task-core-commands.mjs";
+
+// Fork-only typed commands for the owner-facing records; the core command set stays untouched.
+export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add"]);
+export const FORK_FLAG_OPTIONS = Object.freeze({
+  label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
+  answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
+  option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+});
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
+/** Commands that need the full fork state; a reduced state must be upgraded first. */
+export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"]));
+export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
+
+const text = (value, name) => { if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`); return value; };
+const keys = (value, allowed) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("INVALID_COMMAND", "指令資料必須是物件");
+  for (const key of Object.keys(value)) if (!allowed.includes(key)) fail("INVALID_COMMAND", `不支援欄位：${key}`);
+};
+const find = (state, collection, id) => {
+  const row = state[collection].find((entry) => entry.id === id);
+  if (!row) fail("NOT_FOUND", `找不到 ${collection}：${id}`);
+  return row;
+};
+const add = (state, collection, row) => {
+  if (state[collection].some((entry) => entry.id === row.id)) fail("DUPLICATE_ID", "ID 已存在");
+  state[collection].push(row);
+  return { id: row.id };
+};
+const identity = (value, fallback) => {
+  if (value === undefined) return fallback;
+  const at = value.indexOf(":");
+  return at > 0 && at < value.length - 1 ? { host: value.slice(0, at), id: value.slice(at + 1) } : { host: "local", id: text(value, "executor") };
+};
+/** --at: when a past decision was made; default now, never in the future. */
+export function recordedAt(at, now) {
+  if (at === undefined) return now;
+  const ms = Date.parse(at);
+  if (typeof at !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(at) || !Number.isFinite(ms)) fail("INVALID_COMMAND", "--at 必須是含時區的 ISO 時間");
+  if (ms > Date.parse(now)) fail("INVALID_COMMAND", "--at 不可是未來時間");
+  return new Date(ms).toISOString();
+}
+const CLI_ACTOR = { host: "local", id: "task-cli" };
+
+/** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
+export function forkFlagEnvelope(operation, v, state) {
+  const one = (name) => (v[name] === undefined ? {} : { [name]: v[name] });
+  switch (operation) {
+    case "run start": {
+      const data = { itemId: v.item, executor: identity(v.executor, CLI_ACTOR), mode: v.mode ?? "independent" };
+      if (v.id) data.id = v.id;
+      if (v.label !== undefined) data.label = v.label;
+      if (v.next !== undefined) data.next = v.next;
+      return { data };
+    }
+    case "run submit": {
+      const run = state.runs?.find((entry) => entry.id === v.id);
+      const data = { id: v.id, outcome: v.outcome ?? "success", evidence: v.evidence ? [v.evidence] : [] };
+      if (v.reviewer) data.review = { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" };
+      return { data, actor: v.executor !== undefined ? identity(v.executor) : (run && sameIdentity(run.executor, CLI_ACTOR) ? run.executor : CLI_ACTOR) };
+    }
+    case "run abort": return { data: { id: v.id, reason: v.reason } };
+    case "rename": return { data: { title: v.title } };
+    case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "question answer": return { data: { id: v.id, answer: v.answer } };
+    case "decision record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "authorization record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...one("scope"), ...(v.expires !== undefined ? { expiresAt: v.expires } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "authorization use": return { data: { id: v.id } };
+    case "authorization revoke": return { data: { id: v.id, ...(v.reason !== undefined ? { reason: v.reason } : {}) } };
+    case "line add": return { data: { label: v.label, ...(v.worktree !== undefined ? { worktree: v.worktree } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "item update":
+      if (v.line === undefined && !v["no-line"]) return null;
+      if (v.line !== undefined && v["no-line"]) fail("INVALID_COMMAND", "--line 與 --no-line 不可同時使用");
+      return { data: { id: v.id, changes: { ...(v.title ? { title: v.title } : {}), ...(v.next ? { nextAction: v.next } : {}), lineId: v["no-line"] ? null : v.line } } };
+    default: return null;
+  }
+}
+
+/** Item <-> line binding; lineId null unbinds. Other changes go through the core update. */
+export function bindItemLine(root, state, data, now) {
+  keys(data, ["id", "changes"]);
+  const { lineId, ...rest } = data.changes;
+  const item = find(state, "items", data.id);
+  if (["done", "cancelled"].includes(item.status)) fail("REOPEN_REQUIRED", "已完成或取消項目須先重開");
+  if (lineId !== null) find(state, "lines", text(lineId, "lineId"));
+  if (Object.keys(rest).length) applyTaskOperation(root, state, "item update", { id: data.id, changes: rest }, now);
+  if (lineId === null) delete item.lineId; else item.lineId = lineId;
+  return { id: item.id, lineId: lineId ?? null };
+}
+
+export function abortRun(state, data, now) {
+  keys(data, ["id", "reason"]);
+  const run = find(state, "runs", data.id);
+  if (!["running", "unknown", "interrupted"].includes(run.status)) fail("RUN_FINISHED", "run 已結束，不可中止");
+  const reason = text(data.reason, "reason");
+  const item = find(state, "items", run.itemId);
+  run.status = "aborted"; run.endedAt = now; run.abortReason = reason;
+  delete run.nextAction; delete run.pendingNotice;
+  // Only an item still waiting on this very attempt goes back; anything the owner moved on stays as it is.
+  if (item.status === "doing" && item.attemptId === run.attemptId) {
+    item.status = run.previousStatus ?? "queued";
+    item.nextAction = run.previousNextAction ?? "依完成條件執行";
+  }
+  return { id: run.id, itemId: item.id, status: run.status, itemStatus: item.status };
+}
+
+export function forkOperation(root, state, command, data, now) {
+  switch (command) {
+    case "run abort": return abortRun(state, data, now);
+    case "rename": {
+      keys(data, ["title"]);
+      state.title = text(data.title, "title");
+      return { title: state.title };
+    }
+    case "question ask": {
+      keys(data, ["id", "text", "options", "recommendation", "sourceRef", "affectedItemIds"]);
+      return add(state, "questions", { id: data.id ?? randomUUID(), text: text(data.text, "text"), options: data.options ?? [], status: "open", affectedItemIds: data.affectedItemIds ?? [],
+        ...(data.recommendation !== undefined ? { recommendation: data.recommendation } : {}), ...(data.sourceRef !== undefined ? { sourceRef: data.sourceRef } : {}) });
+    }
+    case "authorization record": {
+      keys(data, ["id", "text", "sourceRef", "scope", "expiresAt", "supersedes", "affectedItemIds", "at"]);
+      return add(state, "authorizations", { id: data.id ?? randomUUID(), text: text(data.text, "text"), sourceRef: text(data.sourceRef, "sourceRef"), scope: data.scope ?? "task", status: "active",
+        decidedAt: recordedAt(data.at, now), supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [], ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}) });
+    }
+    case "authorization use":
+    case "authorization revoke": {
+      keys(data, ["id", "reason"]);
+      const auth = find(state, "authorizations", data.id);
+      const status = auth.status ?? "active";
+      if (status !== "active") fail("AUTH_CLOSED", `授權已${status === "used" ? "使用" : "撤銷"}`);
+      if (command === "authorization use" && auth.expiresAt && Date.parse(auth.expiresAt) <= Date.parse(now)) fail("AUTH_EXPIRED", "授權已過期");
+      auth.status = command === "authorization use" ? "used" : "revoked"; auth.closedAt = now;
+      if (data.reason !== undefined) auth.closedReason = text(data.reason, "reason");
+      return { id: auth.id, status: auth.status };
+    }
+    case "line add": {
+      keys(data, ["id", "label", "worktree", "ownerRole"]);
+      return add(state, "lines", { id: data.id ?? randomUUID(), label: text(data.label, "label"), ...(data.worktree !== undefined ? { worktree: data.worktree } : {}), ...(data.ownerRole !== undefined ? { ownerRole: data.ownerRole } : {}) });
+    }
+    default: return fail("UNKNOWN_COMMAND", "不支援的 task 指令");
+  }
+}
+
+/** Reduced (core) states only know the title change among the fork commands; the title is a core field. */
+export function executeCoreOrRename(root, command, envelope = {}, options = {}) {
+  if (command !== "rename") return executeCoreCommand(root, command, envelope, options);
+  keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
+  const requestHash = createHash("sha256").update(JSON.stringify({ command, actor: envelope.actor, data: envelope.data })).digest("hex");
+  return commitTask(root, { ...envelope, command, requestHash, fault: options.fault, generate: (state) => generateCoreViews(root, state, options.viewFault),
+    apply: (state, now) => forkOperation(root, state, "rename", envelope.data, now) });
+}

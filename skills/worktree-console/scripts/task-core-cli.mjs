@@ -5,15 +5,15 @@ import { readTask, taskPath, fail } from "./task-store.mjs";
 import { readTaskMode, writeTaskMode, createCoreTask, bindCoreTask, selectedTask } from "./task-core-home.mjs";
 import { executeCoreCommand } from "./task-core-commands.mjs";
 import { renderTaskGraph, taskStateView } from "./task-core-generated.mjs";
-export function parseCoreTaskArgs(args) {
+export function parseCoreTaskArgs(args, extraOptions = {}) {
   const strings = ["dir", "file", "id", "item", "parent", "title", "next", "source", "criterion", "target", "verifier", "evidence-type", "evidence", "reviewer", "revisit", "by", "reason", "attempt", "spec-revision", "order", "outcome", "tasks-dir", "columns"];
   const options = Object.fromEntries(strings.map((key) => [key, { type: "string" }]));
   for (const key of ["todo-graph", "json", "expand", "timeline"]) options[key] = { type: "boolean" };
-  return parseArgs({ args, allowPositionals: true, options });
+  return parseArgs({ args, allowPositionals: true, options: { ...options, ...extraOptions } });
 }
-export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated } = {}) {
+export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated, flagEnvelope, flagOptions } = {}) {
   try {
-    const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args);
+    const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args, flagOptions);
     let result;
     if (command === "task-mode") {
       if (!["enable", "disable", "read"].includes(p[0])) fail("INVALID_COMMAND", "用法：task-mode enable [--todo-graph]、disable 或 read");
@@ -31,10 +31,14 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
         for (const error of [...(result.viewErrors ?? []), ...(result.collectionErrors ?? [])]) console.error(error);
         return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
       }
-      const operation = p.join(" ");
+      let operation = p.join(" ");
       const state = readTask(root);
       let envelope = v.file ? JSON.parse(fs.readFileSync(v.file, "utf8")) : null;
-      if (!envelope && !["read", "validate"].includes(operation)) {
+      const custom = !envelope && !["read", "validate"].includes(operation) ? flagEnvelope?.(operation, v, state) : null;
+      if (custom) {
+        operation = custom.operation ?? operation;
+        envelope = { commandId: randomUUID(), expectedRevision: state.revision, actor: custom.actor ?? { host: "local", id: "task-cli" }, data: custom.data };
+      } else if (!envelope && !["read", "validate"].includes(operation)) {
         const data = {};
         if (v.id) data.id = v.id;
         if (operation === "item add") {

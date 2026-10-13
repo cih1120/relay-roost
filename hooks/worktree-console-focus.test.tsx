@@ -920,6 +920,24 @@ test('綁定任務只有工作線與待辦兩分頁：選中分頁以牆與 ⋄ 
   }
 })
 
+test('待辦分頁 30 格標題在 36／46／80 欄被截斷，所有文字列不超寬', async ($, on) => {
+  const long = '中'.repeat(15)
+  const board = { ...taskBoard(), todos: [node('group-long', 'queued', { title: long, tone: 'doing', progress: { done: 0, total: 1 }, children: [node('leaf-long', 'doing', { title: long })] })] }
+  const w = world(focusOf('perm', [], { sessions: [card('perm')], taskBoard: board }))
+  await start($, on, w)
+  await openPane($)
+  for (const cols of [36, 46, 80]) {
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    await hotkey(ui, 'g')
+    const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+    expect(texts.some(text => text.includes('中'))).toBe(true)
+    for (const text of texts) expect(cardWidth(text)).toBeLessThanOrEqual(cols)
+    if (cols < 80) expect(texts.some(text => text.includes('…'))).toBe(true)
+    await hotkey(ui, 't')
+    await ui.unmount()
+  }
+})
+
 test('新權威 handoff 確認清除按鈕舊失敗', async ($, on) => {
   const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander({ failCommand: true }) }))
   const clock = await start($, on, w)
