@@ -19,7 +19,7 @@ For a known existing state folder, use `task-bind <folder>`; Markdown-only folde
 
 1. Read `task read` and the current evidence. Keep stable IDs independent of names; ordering is not a dependency.
 2. Give each leaf a completion criterion, target, evidence type and verifier before work. Give the next action one executable verb and object. Keep summaries single-line and free of terminal controls; put detail in linked evidence.
-3. Submit results with `task report submit --item <id> --evidence <path> --reviewer <role>`. Attempt/spec identities default to the current item; pass `--attempt` and `--spec-revision` for a delayed result so it stays historical.
+3. Submit results with `task report submit --item <id> --evidence <path> --reviewer <role>`; evidence must be a report file (for example under `lines/`), not a generated board, pending-questions or decisions view. Attempt/spec identities default to the current item; pass `--attempt` and `--spec-revision` for a delayed result so it stays historical.
 4. The assigned reviewer runs `task report accept --id <report-id> --by <role>` or `report reject --reason <unmet condition>`. An exit code, a worker's claim or `report ack` is not acceptance. Successful acceptance completes the leaf and eligible parent in one transaction.
 5. Reopen changed scope with `task item reopen --id <id> --reason <reason>`; old results cannot complete the new attempt. Empty/all-cancelled groups are not 100% complete. Model overall acceptance as another leaf when needed.
 

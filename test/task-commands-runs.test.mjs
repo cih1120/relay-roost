@@ -8,6 +8,54 @@ import { protectOwnerRuns, activeRun } from "../skills/worktree-console/scripts/
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "../skills/worktree-console/scripts/task-schema.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 
+
+for (const kind of ["report", "run"]) {
+  for (const view of ["board.md", "pending-hannah.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD"]) {
+    test(`${kind} 拒絕生成文件證據：${view}`, (t) => {
+      const task = makeTask(t);
+      if (view.startsWith("renamed-")) {
+        const key = { "renamed-board.md": "boardPath", "renamed-pending.md": "pendingPath", "renamed-decisions.md": "decisionsPath" }[view];
+        fs.writeFileSync(path.join(task.root, ".console/config.json"), JSON.stringify({ [key]: view }));
+      }
+      if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "generated-run"]).status, 0);
+      const before = task.state();
+      const evidence = view === "absolute" ? path.join(task.root, "board.md") : view;
+      const args = kind === "run" ? ["run", "submit", "--id", "generated-run"] : ["report", "submit", "--item", "leaf-a"];
+      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "Morgan"]);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.equal(result.json.code, "GENERATED_EVIDENCE");
+      assert.match(result.json.message, /生成.*lines\//);
+      assert.deepEqual(task.state(), before);
+      assert.equal(fs.existsSync(path.join(task.root, "runs/generated-run/result.json")), false);
+    });
+  }
+}
+
+test("報告檔仍可提交，既有看板證據仍可讀取與核對", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]).status, 0);
+  const state = task.state();
+  state.reports[0].evidence = ["board.md"];
+  fs.writeFileSync(path.join(task.root, "task-state.json"), JSON.stringify(state));
+  assert.equal(task.state().reports[0].evidence[0], "board.md");
+  const result = cli(task, ["report", "ack", "--id", state.reports[0].id]);
+  assert.notEqual(result.status, 1, result.stdout + result.stderr);
+  assert.equal(task.state().reports[0].ack, true);
+  assert.equal(task.state().revision, state.revision + 1);
+});
+
+for (const kind of ["report", "run"]) {
+  test(`${kind} 接受工作線報告與遠端證據`, (t) => {
+    for (const evidence of ["lines/a/report.md", "https://example.com/board.md"]) {
+      const task = makeTask(t);
+      if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r"]).status, 0);
+      const args = kind === "run" ? ["run", "submit", "--id", "r"] : ["report", "submit", "--item", "leaf-a"];
+      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "Morgan"]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.deepEqual(task.state().reports[0].evidence, [evidence]);
+    }
+  });
+}
 test("run start by flags then submit by flags", (t) => {
   const task = makeTask(t);
   const started = cli(task, ["run", "start", "--item", "leaf-a", "--label", "子任務一", "--executor", "codex:worker-1", "--mode", "independent", "--next", "等 worker-1 回報", "--id", "run-1"]);

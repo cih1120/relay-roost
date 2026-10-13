@@ -8,7 +8,7 @@ import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
-import { applyTaskOperation } from "./task-core-commands.mjs";
+import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt } from "./task-fork-commands.mjs";
 
@@ -101,6 +101,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       const durable = durableResult(root, run);
       if (durable && (durable.submission.commandId !== submission.commandId || durable.requestHash !== requestHash(command, submission))) fail("DURABLE_RESULT_PENDING", "此 run 已有待補收結果，請先 read，不可另交第二份");
       const submittedAt = durable?.submittedAt ?? now;
+      if (!durable) checkSubmissionEvidence(root, data.evidence);
       const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome: data.outcome, evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
       add(state, "reports", report);
       run.endedAt = submittedAt; run.status = "completed";

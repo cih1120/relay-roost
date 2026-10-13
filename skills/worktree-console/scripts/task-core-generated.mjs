@@ -35,7 +35,7 @@ export function renderTaskGraph(state, { timeline = true, graph = true, glyphs =
   if (timeline) { lines.push("", "時間線（已提交事件）"); for (const event of view.timeline) lines.push(`${event.occurredAt} r${event.revision} ${event.command ?? "更新"}${event.result?.id ? `（${event.result.id}）` : ""}`); }
   return lines.join("\n");
 }
-function resolvedPath(file) {
+export function resolvedPath(file) {
   try { return fs.realpathSync(file); }
   catch (error) {
     // Neither missing entries nor children of a regular file can exist; resolve the parent to preserve aliases.

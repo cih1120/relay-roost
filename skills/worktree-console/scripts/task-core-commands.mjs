@@ -1,13 +1,31 @@
+import fs from "node:fs";
+import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { commitTask, withTaskLock, fail } from "./task-store.mjs";
-import { evaluateCompletion, propagateCompletion, acceptReport, currentReport } from "./task-completion.mjs";
-import { generateCoreViews } from "./task-core-generated.mjs";
+import { evaluateCompletion, propagateCompletion, acceptReport, currentReport, isRemoteEvidence } from "./task-completion.mjs";
+import { generateCoreViews, resolvedPath } from "./task-core-generated.mjs";
 
 const text = (value, name) => { if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`); return value; };
 function keys(value, allowed) { if (!value || typeof value !== "object" || Array.isArray(value)) fail("INVALID_COMMAND", "指令資料必須是物件"); for (const key of Object.keys(value)) if (!allowed.includes(key)) fail("INVALID_COMMAND", `不支援欄位：${key}`); }
 function find(state, collection, id) { const row = state[collection].find((entry) => entry.id === id); if (!row) fail("NOT_FOUND", `找不到 ${collection}：${id}`); return row; }
 function add(state, collection, row) { text(row.id, "id"); if (state[collection].some((entry) => entry.id === row.id)) fail("DUPLICATE_ID", "ID 已存在"); state[collection].push(row); return { id: row.id }; }
 const editable = ["title", "nextAction", "waitingOn", "sourceRef", "lineId", "scheduledFor", "dueAt", "revisitAt", "blockedBy"];
+export function checkSubmissionEvidence(root, evidence) {
+  if (!Array.isArray(evidence) || !evidence.length) return;
+  let config = {};
+  try { config = JSON.parse(fs.readFileSync(path.join(root, ".console/config.json"), "utf8")); } catch {}
+  const taskRoot = fs.realpathSync(root);
+  const defaults = ["board.md", "pending-hannah.md", "decisions.md"];
+  const views = ["boardPath", "pendingPath", "decisionsPath"].map((key, index) => {
+    const name = typeof config?.[key] === "string" ? config[key] : defaults[index];
+    return resolvedPath(path.resolve(taskRoot, name)).toLowerCase();
+  });
+  for (const ref of evidence) {
+    if (typeof ref === "string" && !isRemoteEvidence(ref) && views.includes(resolvedPath(path.resolve(taskRoot, ref)).toLowerCase())) {
+      fail("GENERATED_EVIDENCE", `「${ref}」是生成文件，不可作為證據；請提供報告檔，例如 lines/ 下的報告。`);
+    }
+  }
+}
 export function applyTaskOperation(root, state, command, data, now) {
   switch (command) {
     case "item add": {
@@ -104,6 +122,7 @@ export function applyTaskOperation(root, state, command, data, now) {
       keys(data, ["id", "itemId", "attemptId", "specRevision", "outcome", "evidence", "review"]);
       const item = find(state, "items", data.itemId);
       if (item.kind !== "leaf") fail("REPORT_ITEM", "報告必須指向小項");
+      checkSubmissionEvidence(root, data.evidence);
       const report = { id: data.id ?? randomUUID(), itemId: item.id, attemptId: data.attemptId ?? item.attemptId, specRevision: data.specRevision ?? item.specRevision, outcome: data.outcome, evidence: data.evidence ?? [], ack: false, acceptance: { status: "pending" } };
       add(state, "reports", report);
       evaluateCompletion(root, item, report, now, data.review);
