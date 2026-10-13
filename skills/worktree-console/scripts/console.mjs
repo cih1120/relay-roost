@@ -48,7 +48,7 @@ import {
   readNames,
   writeNames,
 } from "./lib.mjs";
-import { consoleSessionOk, focusPayload, focusPick, focusReplied, focusSkip, loadFocus, markReported, modsActive, saveFocus, saveTitles, syncFocus, waitLine } from "./focus.mjs";
+import { consoleSessionOk, focusPayload, focusPick, focusReplied, focusSkip, loadFocus, modsActive, saveFocus, saveTitles, syncFocus, waitLine } from "./focus.mjs";
 import { usageLines } from "./console-usage.mjs";
 import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
@@ -393,16 +393,13 @@ function archived() {
 }
 
 // The focus band's data for the mod, as JSON; only the console's own screen gets it, and each poll marks the band as drawn.
-// `announce` names the question to print in the conversation: a new one on screen, or the one a press just put there; it counts as shown only after `focus-shown`.
-async function focusOut(data, { change = null, show = false } = {}) {
+async function focusOut(data, { change = null } = {}) {
   const { keys, self } = data;
-  // Task boards need the self session to label 本視窗; the band must never announce its own command turns.
+  // Task boards need the self session to label 本視窗; the band must never show its own command turns.
   const rows = data.rows.map(row => ({ ...row, sessions: row.sessions.filter(session => !(self.handle && session.handle === self.handle || self.paneKey && session.paneKey === self.paneKey)) }));
   const now = Date.now();
   const view = syncFocus(rows, { now, change, heartbeat: true, scope: data.scope });
-  const fresh = view.current && !view.state.reported.includes(view.current.key);
-  const announced = view.current && (show || fresh) ? view.current : null;
-  const { payload, titles, firsts } = focusPayload(rows, view, { now, keys, announce: announced?.item.tag ?? null, announceKey: announced?.key ?? null });
+  const { payload, titles, firsts } = focusPayload(rows, view, { now, keys });
   const liveSessions = new Map(rows.flatMap(row => row.sessions.map(session => [session.paneKey, { session, worktree: row.path }])));
   payload.sessions = payload.sessions.map(card => {
     const live = liveSessions.get(card.key.split("@")[0]);
@@ -441,23 +438,15 @@ async function commanderCommand() {
   if (!result.ok) process.exitCode = 1;
 }
 
-// The mod ran /focus-show; it printed only if the question was still on the band, so one that left waits to be printed when it is back.
-function focusShown() {
-  if (!positionals[0]) fail("缺少題目代號");
-  const scope = readCommanderScope();
-  const state = loadFocus(scope);
-  if (state.current === positionals[0]) saveFocus(markReported(state, positionals[0]), scope);
-}
-
 // A queue button, or a card picked on the pane's 待回覆 tab: that question goes on screen.
 function focusPickCommand() {
   if (!positionals[0]) fail("缺少題目代號");
-  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusPick(state, positionals[0]), show: true });
+  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusPick(state, positionals[0]) });
 }
 
 // 8 on the band: the question on screen goes behind the queue and the first one in the queue comes up.
 function focusLater() {
-  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusSkip(state), show: true });
+  return focusOut(load({}, { repoOptional: true }), { change: (state) => focusSkip(state) });
 }
 
 function detail() {
@@ -1502,7 +1491,6 @@ const commands = {
   focus,
   "focus-pick": focusPickCommand,
   "focus-later": focusLater,
-  "focus-shown": focusShown,
   reply,
   distilled,
   open,

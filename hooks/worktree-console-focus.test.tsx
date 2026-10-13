@@ -55,9 +55,8 @@ const SESSIONS = [
 
 const STATS = '等待回應 3 | 等待授權 1 | 回覆完畢 1 | 執行中 1 | 封存 1 | 閒置 1'
 const keyOf = (tag: string) => `${tag}@1`
-const stopId = (key: string) => [...key].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36)
 
-type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; sticky?: boolean; showFails?: boolean; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
+type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
 type AppearanceConfig = { appearance?: string; theme?: string; motion?: boolean | string }
 const appearanceConfig = new WeakMap<World, AppearanceConfig | string>()
 
@@ -65,7 +64,6 @@ const focusOf = (current: string, queue: string[], extra: object = {}) => ({
   active: true,
   home: HOME,
   current: keyOf(current),
-  announce: null,
   waiting: null,
   queue: queue.map(t => ({ key: keyOf(t), isNew: false })),
   stats: STATS,
@@ -84,10 +82,10 @@ function fakeConsole(on: On, world: World) {
     const f = world.focus
     if (args[0] === 'focus-pick' && f.active) {
       const keys = [f.current, ...f.queue.map((q: any) => q.key)]
-      world.focus = { ...f, current: args[1], queue: keys.filter(k => k !== args[1]).map(key => ({ key, isNew: false })), announce: f.sessions.find((s: Card) => s.key === args[1]).tag }
+      world.focus = { ...f, current: args[1], queue: keys.filter(k => k !== args[1]).map(key => ({ key, isNew: false })) }
     } else if (args[0] === 'focus-later' && f.active) {
       const [next, ...rest] = f.queue
-      world.focus = { ...f, current: next.key, queue: [...rest, { key: f.current, isNew: false }], announce: f.sessions.find((s: Card) => s.key === next.key).tag }
+      world.focus = { ...f, current: next.key, queue: [...rest, { key: f.current, isNew: false }] }
     } else if (args[0] === 'unarchive') {
       world.focus = { ...f, sessions: f.sessions.map((s: Card) => (s.tag === args[1] ? { ...s, archived: false } : s)) }
       return { value: { exitCode: 0, stdout: `[${args[1]}] 已取消封存\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -98,7 +96,6 @@ function fakeConsole(on: On, world: World) {
     }
     const stdout = JSON.stringify(world.focus)
     if (args[0] === 'focus') world.served = world.focus
-    if (args[0] === 'focus' && !world.sticky) world.focus = { ...world.focus, announce: null }
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 }
@@ -163,8 +160,8 @@ async function start($: any, on: On, world: World, env: Record<string, string> =
     }
     world.shown.push(e.args)
     world.sequence.push(`show:${e.args}`)
-    const [tag, id] = e.args.split(' ')
-    return { text: world.writes[`${HOME}/show/${encodeURIComponent(tag)}${id ? `@${id}` : ''}.md`] ?? `[${tag}] 沒有可印的題目` }
+    const [tag] = e.args.split(' ')
+    return { text: world.writes[`${HOME}/show/${encodeURIComponent(tag)}.md`] ?? `[${tag}] 沒有可印的題目` }
   })
   on('ui.render', async ($, e) => {
     if (e.component === 'PromptHint') world.hints.push((e.props as any).tail)
@@ -311,23 +308,21 @@ test('待回答換形與待授權呼吸分開，工作與警示靜止且所有�
   expect(statusIcon('未知' as Parameters<typeof statusIcon>[0], 0, {}).glyph).toBe('?')
 })
 
-test('band keys: 1–5 switch to that question and print it, 8 (延後處理) sends it behind the queue and prints the next, 9 (顯示問題) and the nickname print the one on screen, 0 opens the pane with the keyboard', async ($, on) => {
+test('band keys: 1–5 switch to that question and 8 (延後處理) sends it behind the queue, neither prints; 9 (顯示問題) and the nickname print the one on screen, 0 opens the pane with the keyboard', async ($, on) => {
   const w = world(pending())
   await start($, on, w)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   await ui.press({ key: 'queue:2' })
   expect(w.calls.at(-1)).toEqual(['focus-pick', keyOf('PROJ-6668')])
-  expect(w.shown).toEqual(['PROJ-6668'])
-  expect(w.writes[`${HOME}/show/PROJ-6668.md`]).toContain('### 💬 PROJ-6668 等你回應')
   await ui.press({ key: 'later' })
   expect(w.calls.at(-1)).toEqual(['focus-later'])
-  expect(w.shown.at(-1)).toBe('perm')
+  expect(w.shown).toEqual([])
   await ui.press({ key: 'queue:3' })
   expect((await ui.find({ key: 'show-tag' }))?.props.label).toBe('PROJ-6668')
   expect((await ui.find({ key: 'show' }))?.props).toMatchObject({ hotkey: '9', label: '查看問題' })
   await ui.press({ key: 'show' })
   await ui.press({ key: 'show-tag' })
-  expect(w.shown.slice(-2)).toEqual(Array(2).fill(`PROJ-6668 ${stopId(keyOf('PROJ-6668'))}`))
+  expect(w.shown).toEqual(Array(2).fill('PROJ-6668'))
   expect(w.writes[`${HOME}/show/PROJ-6668.md`]).toBe(SESSIONS.find(s => s.tag === 'PROJ-6668')!.report)
   await ui.press({ key: 'pane' })
   expect(w.opened.at(-1)).toMatchObject({ id: PANE, focus: true })
@@ -352,134 +347,82 @@ test('新問題保留目前問題，以新到數量提示且只通知一次', as
   expect(w.toasts).toHaveLength(1)
 })
 
-test('the question on screen changing by itself is printed once through /focus-show, never through the model', async ($, on) => {
-  const w = world({ ...focusOf('perm', ['focusui']), announce: 'perm' })
+test('輪詢換題、1–5 切題、8 延後都不送 /focus-show', async ($, on) => {
+  const w = world(pending())
   const clock = await start($, on, w)
-  expect(w.shown).toEqual(['perm'])
+  w.focus = focusOf('focusui', ['perm', 'logging', 'PROJ-6668', 'upgrade#2'])
   await clock.advance(5_000)
-  expect(w.shown).toEqual(['perm'])
-  w.focus = { ...focusOf('focusui', []), announce: 'focusui' }
+  w.focus = focusOf('logging', ['perm', 'focusui', 'PROJ-6668', 'upgrade#2'])
   await clock.advance(5_000)
-  expect(w.shown).toEqual(['perm', 'focusui'])
-  expect(w.writes[`${HOME}/show/focusui.md`]).toContain('### 💬 focusui 等你回應')
-})
-
-test('an announce is printed once though polls repeat it, then reported with focus-shown; the poll carries the session id', async ($, on) => {
-  const w = { ...world({ ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') }), sticky: true }
-  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  await ui.press({ key: 'queue:2' })
+  await ui.press({ key: 'later' })
   await clock.advance(5_000)
-  await clock.advance(5_000)
-  expect(w.shown).toEqual([`perm ${stopId(keyOf('perm'))}`])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')]])
-  const poll = w.calls.find(c => c[0] === 'focus')!
-  expect(poll.slice(1)).toEqual(['--session', 'console-session'])
-})
-
-test('a stop that left the band and came back is announced again, so a print skipped while it was away is not lost', async ($, on) => {
-  const w = { ...world({ ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') }), sticky: true }
-  const clock = await start($, on, w)
-  w.focus = { ...focusOf('focusui', ['perm']), announce: 'focusui', announceKey: keyOf('focusui') }
-  await clock.advance(5_000)
-  w.focus = { ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') }
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  const id = stopId(keyOf('perm'))
-  expect(w.shown).toEqual([`perm ${id}`, `focusui ${stopId(keyOf('focusui'))}`, `perm ${id}`])
-})
-
-test('an announced stop is printed with its id from a file of its own, and the plain 代號 file stays fresh for a hand-typed /focus-show', async ($, on) => {
-  const w = world({ ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') })
-  await start($, on, w)
-  const id = stopId(keyOf('perm'))
-  expect(w.shown).toEqual([`perm ${id}`])
-  expect(w.writes[`${HOME}/show/perm@${id}.md`]).toBe(SESSIONS.find(s => s.tag === 'perm')!.report)
-  expect(w.writes[`${HOME}/show/perm.md`]).toBe(SESSIONS.find(s => s.tag === 'perm')!.report)
-})
-
-test('漏印重送: a /focus-show the console drops (it answers without the report) is not reported as shown and goes again on the next poll; printed once, then focus-shown once', async ($, on) => {
-  const w = { ...world({ ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') }), sticky: true, lost: 1 }
-  const clock = await start($, on, w)
-  const id = stopId(keyOf('perm'))
-  expect(w.dropped).toEqual([`perm ${id}`])
+  expect(w.calls.filter(c => c[0] === 'focus-pick' || c[0] === 'focus-later')).toHaveLength(2)
   expect(w.shown).toEqual([])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([])
-  await clock.advance(5_000)
-  expect(w.shown).toEqual([`perm ${id}`])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')]])
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  expect(w.shown).toEqual([`perm ${id}`])
-  expect(w.toasts).toEqual([])
-})
-
-test('漏印重送三次提示 9 查看問題，仍重送直到確認成功', async ($, on) => {
-  const w = { ...world({ ...focusOf('perm', ['focusui']), announce: 'perm', announceKey: keyOf('perm') }), sticky: true, lost: 4 }
-  const clock = await start($, on, w)
-  const id = stopId(keyOf('perm'))
-  await clock.advance(5_000)
-  expect(w.toasts).toEqual([])
-  await clock.advance(5_000)
-  expect(w.toasts).toEqual(['[perm] 題目沒印出，按 9 查看問題'])
-  await clock.advance(5_000)
-  expect(w.toasts).toEqual(['[perm] 題目沒印出，按 9 查看問題'])
-  expect(w.shown).toEqual([])
-  await clock.advance(5_000)
-  expect(w.dropped).toEqual(Array(4).fill(`perm ${id}`))
-  expect(w.shown).toEqual([`perm ${id}`])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')]])
-  await clock.advance(5_000)
-  expect(w.shown).toEqual([`perm ${id}`])
-})
-
-test('漏印後可明確查看問題，確認已印後輪詢不再重送', async ($, on) => {
-  const lone = { ...world({ ...focusOf('perm', []), announce: 'perm', announceKey: keyOf('perm') }), sticky: true, lost: 3 }
-  const clock = await start($, on, lone)
-  const id = stopId(keyOf('perm'))
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  expect(lone.toasts).toEqual(['[perm] 題目沒印出，按 9 查看問題'])
-  await openPane($)
-  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
-  await ui.press({ key: `show:${keyOf('perm')}` })
-  expect(lone.shown).toEqual([`perm ${id}`])
-  expect(lone.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')]])
+  expect(w.dropped).toBeUndefined()
+  expect(Object.keys(w.writes).filter(k => k.startsWith(`${HOME}/show/`))).toEqual([])
   await ui.unmount()
-  lone.focus = { ...lone.focus, announce: null, announceKey: null }
-  await clock.advance(5_000)
-  expect(lone.shown).toEqual([`perm ${id}`])
 })
 
-test('漏印重送: a rejected /focus-show is never reported as shown; it is tried every poll and after 3 tries the toast says focus-show is missing', async ($, on) => {
-  const w = { ...world({ ...focusOf('perm', []), announce: 'perm', announceKey: keyOf('perm') }), sticky: true, showFails: true }
+test('按 9 送出的指令參數只有代號', async ($, on) => {
+  const w = world(focusOf('perm', ['focusui']))
+  await start($, on, w)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  await ui.press({ key: 'show' })
+  await ui.press({ key: 'show-tag' })
+  expect(w.shown).toEqual(['perm', 'perm'])
+  expect(Object.keys(w.writes).filter(k => k.startsWith(`${HOME}/show/`))).toEqual([`${HOME}/show/perm.md`])
+  expect(w.writes[`${HOME}/show/perm.md`]).toBe(SESSIONS.find(s => s.tag === 'perm')!.report)
+  expect(w.calls.some(c => c[0] === 'focus-shown')).toBe(false)
+  await ui.unmount()
+})
+
+test('按 9 而沒印出：跳一次『<代號> 的題目沒印出，按 9 重印』，不自動重送', async ($, on) => {
+  const w = { ...world(focusOf('perm', ['focusui'])), lost: 1 }
   const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  await ui.press({ key: 'show' })
+  expect(w.dropped).toEqual(['perm'])
+  expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
   await clock.advance(5_000)
-  expect(w.toasts).toEqual([])
+  await clock.advance(5_000)
+  await clock.advance(5_000)
+  expect(w.dropped).toEqual(['perm'])
+  expect(w.shown).toEqual([])
+  expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
+  await ui.press({ key: 'show' })
+  expect(w.shown).toEqual(['perm'])
+  expect(w.toasts).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('按 9 而 focus-show 沒裝：只跳一次安裝提示，不重送', async ($, on) => {
+  const w = { ...world(focusOf('perm', [])), showFails: true }
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  await ui.press({ key: 'show' })
   await clock.advance(5_000)
   await clock.advance(5_000)
   expect(w.toasts).toEqual(['印不出題目：需要另外安裝 focus-show'])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([])
+  await ui.unmount()
 })
 
-test('漏印重送: 回完答案後 60 秒內同一 session 又出題 while the console is still on its turn; /focus-show <代號> <編號> of the new stop is sent again and printed once', async ($, on) => {
-  const first = focusOf('perm', ['focusui'])
-  const w = { ...world({ ...first, announce: 'perm', announceKey: keyOf('perm') }), sticky: true }
-  const clock = await start($, on, w)
-  expect(w.shown).toEqual([`perm ${stopId(keyOf('perm'))}`])
-  w.focus = { ...first, current: null, waiting: { tag: 'perm', seconds: 60 }, announce: null, announceKey: null }
-  await clock.advance(5_000)
-  const next = 'perm@2'
-  const report = '### 🔐 perm 等你授權\n\n> Bash rm -rf dist'
-  const sessions = SESSIONS.map(s => (s.tag === 'perm' ? { ...s, key: next, question: 'Bash rm -rf dist', report } : s))
-  w.focus = { ...first, current: next, sessions, waiting: null, announce: 'perm', announceKey: next }
-  w.lost = 1
-  await clock.advance(5_000)
-  expect(w.dropped).toEqual([`perm ${stopId(next)}`])
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')]])
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  expect(w.shown).toEqual([`perm ${stopId(keyOf('perm'))}`, `perm ${stopId(next)}`])
-  expect(w.writes[`${HOME}/show/perm@${stopId(next)}.md`]).toBe(report)
-  expect(w.calls.filter(c => c[0] === 'focus-shown')).toEqual([['focus-shown', keyOf('perm')], ['focus-shown', next]])
+test('面板卡片的查看問題對不在橫條上的待回覆題：先切題再印', async ($, on) => {
+  const w = world(pending())
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await ui.press({ key: `name:${keyOf('logging')}` })
+  await hotkey(ui, 'v')
+  await personFocus($, `name:${keyOf('logging')}`)
+  await ringReach($, ui, w, `show:${keyOf('logging')}`)
+  w.sequence.length = 0
+  await enterFocused(ui, w)
+  expect(w.focus.current).toBe(keyOf('logging'))
+  expect(w.sequence.filter(item => item.startsWith('process:focus-pick') || item.startsWith('show:'))).toEqual([`process:focus-pick ${keyOf('logging')}`, 'show:logging'])
+  expect(w.shown).toEqual(['logging'])
+  await ui.unmount()
 })
 
 test('the console\'s prompt hint ends with 「執行中 N  回覆完畢 M」 after auto mode on: archived not counted, zeros written, kept fresh by the poll', async ($, on) => {
@@ -604,7 +547,7 @@ test('outside Orca, or in a session that is not the console, nothing is drawn', 
 })
 
 const EMPTY = '目前沒有符合條件的 session'
-const nothing = () => ({ active: true, home: HOME, current: null, announce: null, waiting: { tag: 'perm', seconds: 3 }, queue: [], stats: STATS, sessions: [] })
+const nothing = () => ({ active: true, home: HOME, current: null, waiting: { tag: 'perm', seconds: 3 }, queue: [], stats: STATS, sessions: [] })
 const cells = (t: string) => [...t].reduce((n, c) => n + (c.codePointAt(0)! > 0x2e80 ? 2 : 1), 0)
 
 test('empty pane: every tab says 目前沒有符合條件的 session, never a bare 目前沒有', async ($, on) => {
@@ -1181,7 +1124,7 @@ test('清單方向鍵不投遞，v 進出操作後 ring 可翻上下段、查看
   expect((await ui.find({ key: 'detail-body' }))!.text).toContain('第一段')
   await ringReach($, ui, w, `show:${items[0]!.key}`)
   await enterFocused(ui, w)
-  expect(w.shown).toEqual([`甲 ${stopId(items[0]!.key)}`])
+  expect(w.shown).toEqual(['甲'])
   await hotkey(ui, 'v')
   expect((await ui.find({ key: 'detail-mode' }))!.props.label).toBe('操作')
   await personFocus($, `name:${items[0]!.key}`)

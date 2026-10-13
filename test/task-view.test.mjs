@@ -242,7 +242,7 @@ test("focus 已綁定時攜帶任務看板與未連工作線，未綁定時不�
   }
 });
 
-test("專注不把已綁定中控台自己的空輸出停下放上帶或再次 announce", (t) => {
+test("專注不把已綁定中控台自己的空輸出停下放上帶", (t) => {
   const f = integration(t, true);
   const script = path.resolve("skills/worktree-console/scripts/console.mjs");
   assert.equal(f.run([script, "board", "--repo", path.join(f.root, "app")]).status, 0);
@@ -253,7 +253,6 @@ test("專注不把已綁定中控台自己的空輸出停下放上帶或再次 a
     assert.equal(result.status, 0, result.stderr);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.sessions.some(session => session.sessionId === "self"), false, "本視窗不是工作 session 卡片");
-    assert.equal(payload.announce, "PROJ-1", "只能 announce worker 的停下，不回報自己");
     assert.equal(payload.sessions.find(session => session.key === payload.current)?.sessionId, "worker");
     assert.equal(payload.taskBoard.current, "總指揮");
     assert.equal(payload.taskBoard.workers, 1);

@@ -11,7 +11,7 @@ const CONSOLE_SESSIONS_MAX = 10;
 const REPLIED_MAX = 20;
 
 export function emptyFocus() {
-  return { modsAt: 0, current: null, currentAt: 0, reported: [], wait: null, answered: [], replied: [], back: {}, bumped: {}, seen: {}, titles: {}, firsts: {} };
+  return { modsAt: 0, current: null, currentAt: 0, wait: null, answered: [], replied: [], back: {}, bumped: {}, seen: {}, titles: {}, firsts: {} };
 }
 
 // Each task scope keeps its own band state; the global scope (and a caller with no scope) keeps <home>/focus.json.
@@ -94,7 +94,6 @@ export function focusStep(prev, entries, now = Date.now(), busy = []) {
   const state = {
     ...prev,
     answered: (prev.answered ?? []).filter((k) => live.has(k)),
-    reported: (prev.reported ?? []).filter((k) => live.has(k)),
     replied: replied.filter((s) => !returned.some((e) => sameSession(s, e))),
     back: { ...keepLive(prev.back), ...Object.fromEntries(returned.map((e) => [e.key, replied.find((s) => after(s, e)).at ?? true])) },
     bumped: keepLive(prev.bumped),
@@ -154,11 +153,6 @@ export function focusPick(prev, key, now = Date.now()) {
   return { ...prev, wait: null, current: key, bumped: left ? { ...prev.bumped, [left]: now } : prev.bumped };
 }
 
-// Marks a question as shown once the mod has printed it, so an automatic change never prints the same stop twice.
-export function markReported(state, key) {
-  return state.reported.includes(key) ? state : { ...state, reported: [...state.reported, key] };
-}
-
 function queueLine(n) {
   return n > 0 ? `還有 ${n} 題排隊` : null;
 }
@@ -206,7 +200,7 @@ function plainReport(tag, status) {
 }
 
 // The focus band's and pane's data: every session as a card, the question on screen, the queue in order and the counts.
-export function focusPayload(rows, view, { now = Date.now(), home = consoleHome(), announce = null, announceKey = null, keys = new Set() } = {}) {
+export function focusPayload(rows, view, { now = Date.now(), home = consoleHome(), keys = new Set() } = {}) {
   const items = new Map(pendingItems(rows).map((item) => [item.session, item]));
   const keyOf = new Map([view.current, ...view.queue].filter(Boolean).map((e) => [e.item.session, e.key]));
   const titles = { ...(view.state.titles ?? {}) };
@@ -248,8 +242,6 @@ export function focusPayload(rows, view, { now = Date.now(), home = consoleHome(
       active: true,
       home,
       current: view.current?.key ?? null,
-      announce,
-      announceKey,
       waiting: view.wait ? { tag: view.wait.tag, seconds: Math.max(0, Math.ceil((view.wait.until - now) / 1000)) } : null,
       queue: view.queue.map((e) => ({ key: e.key, isNew: (view.state.seen?.[e.key] ?? 0) > since })),
       stats: `${count(STATUS.anomaly[1]) ? `session 異常 ${count(STATUS.anomaly[1])} | ` : ""}等待回應 ${count("等待回應")} | 等待授權 ${count("等待授權")} | 回覆完畢 ${count("回覆完畢")} | 執行中 ${count("執行中")} | 封存 ${sessions.filter((s) => s.archived).length} | 閒置 ${count("閒置")}`,
