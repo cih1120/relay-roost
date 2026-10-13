@@ -575,3 +575,12 @@ test("時間線讀不懂一筆記錄（狀態裡的 reports 有 null）時，時
   assert.equal(model.buckets.lines.length, 1);
   assert.ok(taskBoardText(model, 46).length > 0);
 });
+
+test("a lineless session card counts a leaf unbound with --no-line the same as a never-bound leaf", () => {
+  const folder = canonical([{ id: "a", status: "queued" }, { id: "b", status: "done" }]);
+  folder.state.items.find((item) => item.id === "a").lineId = null;
+  const lonely = { handle: "lone", cwd: "/work/lone", branch: "lone", status: { kind: "idle" }, agent: { stateStartedAt: now } };
+  const model = taskBoardModel({ folder, sessions: [lonely], self: { handle: "console" }, now });
+  const card = model.sections.flatMap((section) => section.cards).find((candidate) => candidate.session === lonely);
+  assert.equal(card.lineState, "unknown");
+});

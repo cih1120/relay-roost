@@ -217,7 +217,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
         sections.push(section = { key, symbol, label, cards: [] });
       }
       const line = lineOf(session);
-      const items = folder.state.items.filter(item => item.kind === "leaf" && item.lineId === line?.line);
+      const items = folder.state.items.filter(item => item.kind === "leaf" && (item.lineId ?? null) === (line?.line ?? null));
       section.cards.push({ key: session.paneKey, name: session.branch ?? line?.["白話任務名"] ?? "session", line: line?.line ?? null, lineState: items.length && items.every(item => item.status === "done") ? "done" : "unknown", sessionState: key, detail: session.status?.raw ?? "", star: 0, session, sessionId: session.agent?.sessionId, at: session.agent?.stateStartedAt ?? null });
     }
     // The 工作線 rows are extra to the board: one record they cannot read leaves them empty instead of failing the text board and the events too.
