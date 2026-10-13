@@ -658,7 +658,8 @@ async function show($: EngineInterface, tag: string) {
 
 async function apply($: EngineInterface, next: Focus) {
   // Only the console reads config.json, so another tab never toasts about it.
-  if (next.active && !focus.active) await loadPreferences($)
+  // session.start clears preferencesLoaded, so a load or reload re-reads config.json at the first apply even though the panel never went inactive.
+  if (next.active && (!focus.active || !preferencesLoaded)) await loadPreferences($)
   if (next.active) {
     const live = [next.current, ...(next.queue ?? []).map(q => q.key)].filter((k): k is string => !!k)
     for (const q of next.queue ?? []) {

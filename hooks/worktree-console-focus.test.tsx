@@ -2388,6 +2388,22 @@ test('設定檔：不是中控台的分頁不讀 config.json，設定錯了也�
   expect(w.toasts).toEqual(['config.json 的 theme 不認得：不存在，改用 neutral'])
 })
 
+test('設定檔：綁定任務的面板在外掛重新載入後還原，不必重開窗格就採用 config.json 的 theme', async ($, on) => {
+  const w = world(panelFocus())
+  const config: AppearanceConfig = { motion: false }
+  appearanceConfig.set(w, config)
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80, 40), surface: 'terminal' })
+  expect((await ui.find({ key: 'task-card:lines:0' }))?.props.backgroundColor).toBe(BOARD_PALETTES.dracula.SEL)
+  config.theme = 'gruvbox'
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect((await ui.find({ key: 'task-card:lines:0' }))?.props.backgroundColor).toBe(BOARD_PALETTES.gruvbox.SEL)
+  expect(w.toasts).toEqual([])
+  await ui.unmount()
+})
+
 test('設定檔：config.json 不是有效的 JSON 時跳一次提示並用預設外觀，重開面板不再重複', async ($, on) => {
   const w = world(pending())
   appearanceConfig.set(w, '{ "theme": "dracula", ')
