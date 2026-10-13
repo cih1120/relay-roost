@@ -16,7 +16,7 @@ function dateOnly(value) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-function datetime(value) {
+export function datetime(value) {
   if (typeof value !== "string") return false;
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
   return !!match && dateOnly(match[1]) && +match[2] < 24 && +match[3] < 60 && +match[4] < 60

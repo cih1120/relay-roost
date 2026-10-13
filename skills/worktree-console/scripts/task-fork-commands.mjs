@@ -4,6 +4,7 @@ import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
 import { applyTaskOperation, executeCoreCommand } from "./task-core-commands.mjs";
 import { displayWidth } from "./display-width.mjs";
+import { datetime } from "./task-core-schema.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
 export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add"]);
@@ -40,8 +41,8 @@ const identity = (value, fallback) => {
 /** --at: when a past decision was made; default now, never in the future. */
 export function recordedAt(at, now) {
   if (at === undefined) return now;
+  if (!datetime(at)) fail("INVALID_COMMAND", "--at 必須是含時區的有效 ISO 時間");
   const ms = Date.parse(at);
-  if (typeof at !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(at) || !Number.isFinite(ms)) fail("INVALID_COMMAND", "--at 必須是含時區的 ISO 時間");
   if (ms > Date.parse(now)) fail("INVALID_COMMAND", "--at 不可是未來時間");
   return new Date(ms).toISOString();
 }

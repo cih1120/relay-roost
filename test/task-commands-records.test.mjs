@@ -178,3 +178,17 @@ test("reduced rename rejects a 31-cell title and leaves task-state.json byte-ide
   assert.equal(result.json.code, "INVALID_COMMAND");
   assert.deepEqual(fs.readFileSync(file), before);
 });
+
+for (const command of ["decision", "authorization"]) {
+  for (const at of ["2026-02-30T09:00:00Z", "2026-10-01T09:00:00", "2026-10-01"]) {
+    test(`${command} record --at ${at} is INVALID_COMMAND, file byte-identical`, (t) => {
+      const task = makeTask(t);
+      const file = path.join(task.root, "task-state.json");
+      const before = fs.readFileSync(file);
+      const result = cli(task, [command, "record", "--text", "舊紀錄", "--source", "chat", "--at", at]);
+      assert.equal(result.json.code, "INVALID_COMMAND", result.stdout + result.stderr);
+      assert.equal(result.status, 1);
+      assert.deepEqual(fs.readFileSync(file), before);
+    });
+  }
+}
