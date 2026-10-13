@@ -397,6 +397,19 @@ test('按 9 而沒印出：跳一次『<代號> 的題目沒印出，按 9 重�
   await ui.unmount()
 })
 
+test('按 9 時該代號已不在清單：跳一次提示，不送指令', async ($, on) => {
+  const w = world(focusOf('perm', ['focusui']))
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
+  w.focus = { ...w.focus, home: '' }
+  await clock.advance(5_000)
+  await ui.press({ key: 'show' })
+  expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
+  expect(w.shown).toEqual([])
+  expect(w.dropped).toBeUndefined()
+  await ui.unmount()
+})
+
 test('按 9 而 focus-show 沒裝：只跳一次安裝提示，不重送', async ($, on) => {
   const w = { ...world(focusOf('perm', [])), showFails: true }
   const clock = await start($, on, w)

@@ -636,7 +636,10 @@ function run($: EngineInterface, args: string[]) {
 // The command carries the tag alone; a result that is not the report gets one toast and no retry.
 async function show($: EngineInterface, tag: string) {
   const s = sessions().find(x => x.tag === tag)
-  if (!s || !focus.home) return
+  if (!s || !focus.home) {
+    $.ui.toast(`${tag} 的題目沒印出，按 9 重印`)
+    return
+  }
   await $.fs.write(`${focus.home}/show/${encodeURIComponent(tag)}.md`, s.report)
   const res = await $.command.run({ command: 'focus-show', args: tag }).catch(() => null)
   if (!res) $.ui.toast('印不出題目：需要另外安裝 focus-show')

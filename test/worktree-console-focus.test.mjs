@@ -30,6 +30,7 @@ for (const name of [
   "輪詢換題、1–5 切題、8 延後都不送 /focus-show",
   "按 9 送出的指令參數只有代號",
   "按 9 而沒印出：跳一次『<代號> 的題目沒印出，按 9 重印』，不自動重送",
+  "按 9 時該代號已不在清單：跳一次提示，不送指令",
   "按 9 而 focus-show 沒裝：只跳一次安裝提示，不重送",
   "面板卡片的查看問題對不在橫條上的待回覆題：先切題再印",
   "the pane follows the band while it is open: a switch, a defer or a new question on the band reorders 待回覆 at once",
