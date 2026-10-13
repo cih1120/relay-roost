@@ -112,6 +112,12 @@ export function validateTaskState(state, { validateFields = () => {}, displayLim
     displayText(item.title, `${path}.title`);
     if (item.nextAction !== undefined || !["done", "cancelled"].includes(item.status)) displayText(item.nextAction, `${path}.nextAction`);
     if (item.waitingOn !== undefined) displayText(item.waitingOn, `${path}.waitingOn`);
+    if (item.selfStarted !== undefined && record(item.selfStarted, `${path}.selfStarted`)) {
+      const marker = item.selfStarted;
+      string(marker.attemptId, `${path}.selfStarted.attemptId`);
+      enumValue(marker.previousStatus, `${path}.selfStarted.previousStatus`, ["queued", "todo"]);
+      displayText(marker.previousNextAction, `${path}.selfStarted.previousNextAction`);
+    }
     number(item.specRevision, `${path}.specRevision`);
     number(item.order, `${path}.order`);
     if (item.parentId !== undefined) {

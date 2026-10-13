@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { taskBoardModel, taskBoardText, rekeyBuckets } from "../skills/worktree-console/scripts/task-view.mjs";
+import { makeTask, cli } from "./fixtures/task-cli.mjs";
 
 const now = new Date(2026, 9, 7, 14, 6).getTime();
 const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
@@ -418,24 +419,31 @@ const leaf = (id, parentId, status, extra = {}) => ({ id, parentId, title: id, s
 const group = (id, status, extra = {}) => ({ id, title: id, status, kind: "group", order: 0, nextAction: "依完成條件執行", blockedBy: [], attemptId: `a-${id}`, specRevision: 1, ...extra });
 const reduced = (items, extra = {}) => ({ taskId: "t", revision: 1, title: "任務", createdAt: "2026-10-07T01:00:00Z", items, reports: [], events: [], ...extra });
 
-test("待驗收工作線保留時間與驗收詳情，依受阻、待驗收、工作中、排隊穩定排序", () => {
-  const state = reduced([
-    group("parent", "queued"),
-    leaf("queued", "parent", "queued", { lineId: "queued" }),
-    leaf("review-a", "parent", "review", { lineId: "review-a" }),
-    leaf("done", "parent", "done", { lineId: "review-a" }),
-    leaf("doing", "parent", "doing", { lineId: "doing" }),
-    leaf("blocked", "parent", "blocked", { lineId: "blocked" }),
-    leaf("review-b", "parent", "review", { lineId: "review-b" }),
-  ], { lines: ["queued", "review-a", "doing", "blocked", "review-b"].map(id => ({ id, label: id })), runs: [] });
-  const view = forkTaskStateView(state);
-  view.tree[0].children.find(item => item.id === "review-a").review = { reviewer: "總指揮", nextAction: "驗收整合" };
-  const { buckets } = bucketsOf(state, [], { view });
+test("待驗收工作線保留時間與驗收詳情，依受阻、待驗收、工作中、排隊穩定排序", (t) => {
+  const task = makeTask(t, { leaves: ["queued", "review-a", "done", "doing", "blocked", "review-b"] });
+  const ok = (args) => {
+    const result = cli(task, args);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  };
+  for (const id of ["queued", "review-a", "doing", "blocked", "review-b"]) {
+    ok(["line", "add", "--id", id, "--label", id]);
+    ok(["item", "update", "--id", id, "--line", id]);
+  }
+  ok(["item", "update", "--id", "done", "--line", "review-a"]);
+  for (const id of ["review-a", "review-b", "done", "blocked"]) {
+    ok(["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "總指揮", "--next", "驗收整合"]);
+  }
+  const reportId = (id) => task.state().reports.find(report => report.itemId === id).id;
+  ok(["report", "accept", "--id", reportId("done"), "--by", "總指揮"]);
+  ok(["report", "reject", "--id", reportId("blocked"), "--by", "總指揮", "--reason", "需修正"]);
+  ok(["item", "start", "--id", "doing"]);
+  const state = task.state();
+  const { buckets } = bucketsOf(state);
   assert.deepEqual(buckets.lines.map(line => [line.name, line.state]), [
     ["blocked", "blocked"], ["review-a", "review"], ["review-b", "review"], ["doing", "working"], ["queued", "queued"],
   ]);
   const review = buckets.lines[1];
-  assert.equal(review.at, Date.parse(state.createdAt));
+  assert.equal(review.at, Date.parse(state.events.findLast(event => event.command === "report accept").occurredAt));
   assert.equal(review.detail, "待驗收：總指揮；驗收整合");
   assert.deepEqual(review.progress, { done: 1, total: 2 });
   assert.equal(buckets.lines.at(-1).at, null);

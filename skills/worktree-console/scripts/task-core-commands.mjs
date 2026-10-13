@@ -59,7 +59,7 @@ export function applyTaskOperation(root, state, command, data, now) {
       if ((state.runs ?? []).some((run) => run.itemId === item.id && ["running", "unknown", "interrupted"].includes(run.status))) fail("RUN_ACTIVE", "此項目已有未收回 run，由 run 接手；不可自行開始或撤銷");
       if (data.undo) {
         const from = item.selfStarted;
-        if (!from || from.attemptId !== item.attemptId) fail("NOT_SELF_STARTED", "此項目不是以 item start 開始的，無法撤銷");
+        if (!from || from.attemptId !== item.attemptId || !["queued", "todo"].includes(from.previousStatus)) fail("NOT_SELF_STARTED", "此項目沒有有效的自行開始紀錄，無法撤銷");
         if (item.status !== "doing") fail("STATUS_CHANGED", `項目狀態已變為 ${item.status}，不可撤銷`);
         item.status = from.previousStatus; item.nextAction = from.previousNextAction;
         delete item.selfStarted;
