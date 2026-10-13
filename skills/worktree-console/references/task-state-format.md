@@ -133,7 +133,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
-| `digest` | 唯讀，旗標 `--dir`、`--section <lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations\|due>`；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。 |
+| `digest` | 與 `task read` 一樣先對帳（取鎖、可能提交待收的 run 結果），旗標 `--dir`、`--section <lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations\|due>`；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
 
 `run abort` 不會停止已啟動的 runner，也不檢查是誰在中止。CLI exit code 2 表示「已提交、但某個視圖寫失敗」，不要重送該指令（重送會多出一筆重複紀錄）；用 `read` 重試生成。`run submit` flags 只有在 run 的 executor 是 CLI 預設（local:task-cli）時才可省略 `--executor`。

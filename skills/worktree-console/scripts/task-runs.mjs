@@ -6,6 +6,8 @@ import { generateTaskViews } from "./task-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 
+// `run start` without --next writes this onto the leaf; task-view treats it as a placeholder, not as a stated next action.
+export const RUN_START_NEXT = "等待 run 交付結果";
 export const activeRun = (run) => ["running", "unknown", "interrupted"].includes(run.status);
 const belongsToOwner = (run, owner) => !run.owner || sameIdentity(run.owner, owner);
 export function runAlerts(state) {

@@ -6,7 +6,7 @@ import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTa
 import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
-import { activeRun, launchTaskRun } from "./task-runs.mjs";
+import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
@@ -86,7 +86,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       }
       checkQueueOwner(state, run.owner);
       add(state, "runs", run);
-      item.status = "doing"; item.nextAction = startNext ?? "等待 run 交付結果";
+      item.status = "doing"; item.nextAction = startNext ?? RUN_START_NEXT;
       delete item.selfStarted;
       checked(state, validateTaskState);
       atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);

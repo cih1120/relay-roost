@@ -2,7 +2,7 @@ import path from "node:path";
 import os from "node:os";
 import { normalize } from "./commander-scope.mjs";
 import { displayWidth as cells, graphemes } from "./display-width.mjs";
-import { activeRun } from "./task-runs.mjs";
+import { activeRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
@@ -29,8 +29,8 @@ const isSelf = (session, self) => !!session && !!self && (session.handle === sel
 
 
 const list = (value) => Array.isArray(value) ? value : [];
-// task-core writes these onto a group; they restate the criterion or the n/m the row already shows.
-const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成"]);
+// task-core writes the first three onto a group (they restate the criterion or the n/m the row already shows); `run start` writes the last onto a leaf.
+const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成", RUN_START_NEXT]);
 const LINE_STATE = { doing: "working", review: "review", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
 const SESSION_STATE = { busy: "working", waiting: "decision", permission: "authorization", anomaly: "anomaly", idle: "idle", offline: "offline" };
 const leavesOf = (node) => node.children.length ? node.children.flatMap(leavesOf) : [node];

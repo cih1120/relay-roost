@@ -470,6 +470,22 @@ test("進行中工作線的子項只有預設下一步時，卡片沿用群組�
   assert.equal(line.detail, "完成傳播 · ETA 20 分");
 });
 
+for (const [title, next, expected] of [
+  ["run start 沒給 --next 的預設文字不蓋掉群組自己寫的下一步", [], "完成傳播 · ETA 20 分"],
+  ["run start 明確給的 --next 優先於群組的下一步", ["--next", "某句"], "某句"],
+]) {
+  test(`派出 run 的工作線：${title}`, (t) => {
+    const task = commandTask(t);
+    const stated = task.command("item", "update", "--id", "parent", "--next", "完成傳播 · ETA 20 分");
+    assert.equal(stated.status, 0, stated.stdout + stated.stderr);
+    const started = task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent", ...next);
+    assert.equal(started.status, 0, started.stdout + started.stderr);
+    const [line] = commandTaskModel(task).buckets.lines;
+    assert.equal(line.state, "working");
+    assert.equal(line.detail, expected);
+  });
+}
+
 test("受阻葉子優先於進行與待驗收，工作線時間保留最新變更", () => {
   const at = "2026-10-07T08:30:00Z";
   const state = reduced([
