@@ -528,6 +528,35 @@ export function recordMisjudge(fields) {
   fs.appendFileSync(path.join(consoleHome(), AUDIT), `${JSON.stringify({ ts: new Date().toISOString(), event: "misjudge", ...fields })}\n`);
 }
 
+// A 7-day report reads about 27 MB at the recorded rate (135k lines a week); keeping 32 MiB leaves about a day of margin,
+// and trimming only past 40 MiB means the file is rewritten roughly every other day, not at every watcher start.
+export const AUDIT_MAX_BYTES = 40 * 1024 * 1024;
+export const AUDIT_KEEP_BYTES = 32 * 1024 * 1024;
+
+/** Keeps the newest AUDIT_KEEP_BYTES of whole lines once the file passes AUDIT_MAX_BYTES; published by rename. Lines another process appends during the copy are lost. */
+export function capAudit({ max = AUDIT_MAX_BYTES, keep = AUDIT_KEEP_BYTES } = {}) {
+  const file = path.join(consoleHome(), AUDIT);
+  let fd;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    if (size <= max) return false;
+    // One byte before the window tells whether the window starts on a line boundary; otherwise drop up to the first newline.
+    const buffer = Buffer.alloc(keep + 1);
+    const read = fs.readSync(fd, buffer, 0, keep + 1, size - keep - 1);
+    const cut = buffer.subarray(0, read);
+    const kept = cut[0] === 0x0a ? cut.subarray(1) : cut.subarray(cut.indexOf(0x0a) + 1);
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, kept);
+    fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 export function readAudit(since = 0) {
   let text;
   try {

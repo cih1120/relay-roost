@@ -21,6 +21,7 @@ import {
   writeKeepalive,
 } from "./lib.mjs";
 import { terminals } from "./terminals.mjs";
+import { capAudit } from "./herdr.mjs";
 import { handedOver, keepaliveStep, keepaliveUsage, sessionEntries } from "./keepalive.mjs";
 import { sweepDisposable } from "./disposable.mjs";
 import { loadFocus, modsActive } from "./focus.mjs";
@@ -88,6 +89,7 @@ for (;;) {
       process.exit(lock.running ? 0 : 1);
     }
     process.on("exit", lock.release);
+    capAudit();
     process.on("SIGTERM", () => process.exit(0));
     registerCollected(data);
   }
