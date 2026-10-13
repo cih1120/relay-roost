@@ -343,7 +343,7 @@ test("本任務 watcher 授權的快取交棒照原策略完成，說明與事�
 });
 
 // The commander pane w1:p1 (bound to task A in the fixture) hands off by hand.
-function consoleHandoff(f, w, { consoles }) {
+function consoleHandoff(f, w, { consoles, mode }) {
   f.env.HERDR_PANE_ID = "w1:p1";
   f.env.CLAUDE_CODE_SESSION_ID = "self";
   f.env.FAKE_HERDR_TRANSCRIPTS = f.env.CLAUDE_PROJECTS_DIR;
@@ -357,7 +357,7 @@ function consoleHandoff(f, w, { consoles }) {
     { type: "user", uuid: "m1", entrypoint: "cli", message: { role: "user", content: "<command-name>/handoff</command-name>" } },
     { type: "assistant", uuid: "m2", message: { role: "assistant", content: [{ type: "text", text: "好。" }] } },
   ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-  const input = { session_id: "self", cwd: w.app, transcript_path: transcript };
+  const input = { session_id: "self", cwd: w.app, transcript_path: transcript, ...(mode ? { permission_mode: mode } : {}) };
   const scope = f.scope({ selfHandle: "w1:p1", sessionId: "self" });
   const stop = () => w.run(hook, ["stop"], { input: JSON.stringify(input) });
   const registryHandles = () => fs.readdirSync(f.registry).map((n) => JSON.parse(fs.readFileSync(path.join(f.registry, n), "utf8")).handle);
@@ -375,6 +375,39 @@ function consoleHandoff(f, w, { consoles }) {
   const taskOf = (pane) => f.scope({ selfHandle: pane, sessionId: null }).task;
   return { run, event, prompts, registryHandles, panes, taskOf, consolesFile, consoles: () => JSON.parse(fs.readFileSync(consolesFile, "utf8")) };
 }
+
+test("中控台交棒模型：綁定任務的中控台使用 Opus 1M 與 high，保留名稱及權限模式", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"], mode: "acceptEdits" });
+  h.run();
+  assert.equal(h.event().status, "done");
+  const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
+});
+
+test("中控台交棒模型：綁定任務但不是中控台的啟動參數不變", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const h = consoleHandoff(f, w, { consoles: [], mode: "acceptEdits" });
+  h.run();
+  assert.equal(h.event().status, "done");
+  const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
+});
+
+test("中控台交棒模型：未綁定的中控台與一般 session 啟動參數不變", (t) => {
+  for (const consoles of [["w1:p1"], []]) {
+    const f = fixture(t);
+    const w = world(f);
+    fs.rmSync(path.join(f.registry, "a.json"));
+    const h = consoleHandoff(f, w, { consoles });
+    h.run();
+    assert.equal(h.event().status, "done");
+    const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
+    assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2"]);
+  }
+});
 
 test("綁定任務且登記過的中控台交棒：新 pane 在送出接手指令前已綁到同一任務，consoles.json 換成新 pane", (t) => {
   const f = fixture(t);
