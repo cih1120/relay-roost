@@ -13,6 +13,7 @@ import {
   needsYou,
   parseBaseline,
   readKeepalive,
+  registerCollected,
   reportBlock,
   reportLines,
   snapshot,
@@ -88,6 +89,7 @@ for (;;) {
     }
     process.on("exit", lock.release);
     process.on("SIGTERM", () => process.exit(0));
+    registerCollected(data);
   }
   if (first) registerConsole({ handle: data.self.handle, paneKey: data.self.paneKey, repo: path.basename(mainCheckout(process.cwd())) });
   if (data.scope.key !== scope.key || data.scope.reason) {

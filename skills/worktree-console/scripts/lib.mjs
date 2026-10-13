@@ -56,17 +56,20 @@ export function isConsole(handle) {
   return !!handle && readRegistry().includes(handle);
 }
 
+function rememberConsole(self, handles) {
+  if (!self.handle || !isConsoleSession()) return;
+  try {
+    fs.mkdirSync(consoleHome(), { recursive: true });
+    fs.writeFileSync(path.join(consoleHome(), REGISTRY), JSON.stringify([...new Set([...handles, self.handle])]));
+  } catch {}
+}
+
 // Handles of other console sessions; `register` records this one (only a real console, see isConsoleSession)
 // and drops handles Orca no longer lists.
 export function consoleHandles(terminals, self, register = false) {
   const alive = new Set(terminals.map((t) => t.handle));
   const handles = readRegistry().filter((h) => alive.has(h));
-  if (register && self.handle && isConsoleSession()) {
-    try {
-      fs.mkdirSync(consoleHome(), { recursive: true });
-      fs.writeFileSync(path.join(consoleHome(), REGISTRY), JSON.stringify([...new Set([...handles, self.handle])]));
-    } catch {}
-  }
+  if (register) rememberConsole(self, handles);
   return new Set(handles.filter((h) => h !== self.handle));
 }
 
@@ -972,13 +975,20 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   applyKeepalive(rows, readKeepalive(scope));
   applyDisposable(rows);
 
-  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, scope, terminals: terminalRows };
+  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, scope, terminals: terminalRows , hidden };
   rows.scopeReason = scope.reason;
   rows.scopeNotice = scope.notice;
   decorate(data, { withStage, withTitles });
   manager.audit(rows);
   if (register) writeManaged(managedState(data, [...hidden]));
   return data;
+}
+
+// Registers the tab from a snapshot taken before the watcher held its lock, so registration does not wait for a second poll.
+export function registerCollected(data) {
+  const alive = new Set(data.terminals.map((t) => t.handle));
+  rememberConsole(data.self, readRegistry().filter((h) => alive.has(h)));
+  writeManaged(managedState(data, [...data.hidden]));
 }
 
 // Worktrees, repos and tabs the console manages, for the logging hooks and scripts that only know a path or handle.

@@ -660,6 +660,16 @@ test("被拒絕的 --takeover 不會把這個分頁寫進 consoles.json，也不
   assert.equal(g.alive(old), false);
 });
 
+test("watcher 在第一輪 poll 就逾時退出，這個分頁也已寫進 consoles.json", async (t) => {
+  const g = globalConsole(t);
+  g.f.env.WATCH_TIMEOUT_MS = "1";
+  g.f.env.WATCH_INTERVAL_MS = "50";
+  const res = g.watchRun([]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /\[watch\] timeout/);
+  assert.ok(JSON.parse(fs.readFileSync(g.consolesFile, "utf8")).includes("w3:p1"));
+});
+
 test("global 範圍 --takeover-global：停掉身分吻合的舊 watcher 並接手", async (t) => {
   const g = globalConsole(t);
   const old = await g.hold("global");
