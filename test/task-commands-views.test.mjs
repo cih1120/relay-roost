@@ -121,6 +121,7 @@ test("the board lists each line with bound leaves done/total and the current lea
   assert.match(read(file(task, "board.md")), /登入線｜\/tmp\/wt-login｜0\/2｜下一步：B 跑中/);
   const stateFile = file(task, "task-state.json");
   const state = JSON.parse(read(stateFile));
+  // The CLI has no light way to complete a leaf: this proves the board counts done leaves, not that the CLI can produce the state.
   state.items.find((item) => item.id === "leaf-a").status = "done";
   fs.writeFileSync(stateFile, JSON.stringify(state));
   assert.equal(cli(task, ["read"]).status, 0);
