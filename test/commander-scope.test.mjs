@@ -746,6 +746,27 @@ test("已綁定任務的分頁，cwd 在任務資料夾內照常運作", (t) => 
   assert.doesNotMatch(board.stdout + board.stderr, /沒有綁定：先/);
 });
 
+test("任務資料夾 /a/task 已登記時，未綁定分頁在 /a/task-2 不被拒絕", (t) => {
+  const g = globalConsole(t);
+  const sibling = `${g.f.taskA}-2`;
+  fs.mkdirSync(sibling);
+  const board = g.w.run(path.join(scripts, "console.mjs"), ["board", "--repo", g.w.app], { timeout: 30000, cwd: sibling });
+  assert.equal(board.status, 0, board.stdout + board.stderr);
+  assert.doesNotMatch(board.stdout + board.stderr, /沒有綁定：先/);
+  const watch = g.watchRun([], { cwd: sibling });
+  assert.doesNotMatch(watch.stdout, /沒有綁定：先/);
+  assert.equal(watch.status, 0, watch.stdout + watch.stderr);
+});
+
+test("已綁定的分頁在自己的任務資料夾內：watch 也照常啟動", (t) => {
+  const g = globalConsole(t);
+  g.f.env.HERDR_PANE_ID = "w1:p1";
+  g.f.env.CLAUDE_CODE_SESSION_ID = "self";
+  const watch = g.watchRun([], { cwd: g.f.taskA });
+  assert.doesNotMatch(watch.stdout, /沒有綁定：先/);
+  assert.equal(watch.status, 0, watch.stdout + watch.stderr);
+});
+
 const consoleScript = path.join(scripts, "console.mjs");
 
 // An unclaimed worktree with its own live session, next to the two tasks' worktrees.
