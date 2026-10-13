@@ -118,6 +118,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `item add` | `kind,title,order,nextAction,sourceRef`；leaf 必須有 completionPolicy；可選 waitingOn、id、attemptId、specRevision（預設 1）、parentId、lineId、blockedBy、日期欄位。初始 queued。 |
 | `item update` | `id,changes`；只允許 title、nextAction、waitingOn、sourceRef、lineId（`null` 取消綁定且不再繼承父項的線；需完整 fork 狀態）、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
 | `item move` | `id,order,parentId?`；parentId:null 移至根層；撞同層 order 或非法階層拒絕，不自動重排。 |
+| `item start` | `id,next?,undo?`；leaf 的 queued 改 doing 但不建 run（核心指令）；`next` 是新的 nextAction；開始前的狀態與下一步存在 item.selfStarted。`undo:true` 在 selfStarted 仍屬目前 attempt、狀態仍是 doing 且沒有進行中 run 時還原。拒絕 group、非 queued、有進行中 run；之後 `run start` 接手並清掉 selfStarted，`run abort` 回到 doing。 |
 | `item reopen` | `id,reason,attemptId?`；新 attempt；可帶更大的 specRevision 與新 completionPolicy，變更條件須增加 specRevision。既有舊報告標 history。完整理由保存於 reopened.reason；nextAction 固定為「依重開理由重新執行」。 |
 | `item cancel` | `id,reason`；group 尚有未完成有效子項時拒絕，須明確先取消子項。 |
 | `question answer` | `id,answer,operations?`；operations 為 `{command,data}[]`，只接受上述 item 指令與 decision record，原子提交。 |
@@ -132,6 +133,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。 |
+| `digest` | 唯讀，旗標 `--dir`、`--section <lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations\|due>`；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
 
 `run abort` 不會停止已啟動的 runner，也不檢查是誰在中止。CLI exit code 2 表示「已提交、但某個視圖寫失敗」，不要重送該指令（重送會多出一筆重複紀錄）；用 `read` 重試生成。`run submit` flags 只有在 run 的 executor 是 CLI 預設（local:task-cli）時才可省略 `--executor`。

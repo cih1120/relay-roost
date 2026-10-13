@@ -45,3 +45,4 @@
 4. 首則指令：
    - **做需求訪談**：`<KEY-n>：<票名與摘要>`，有母票時寫成 `<KEY-n>（母票 <母票號>）：<子票名與摘要>`（沒有票時以暱稱代替票號），後面接這段交代：「slug 用 <這張票的票號小寫或暱稱>（有母票時也用子票號，不用母票號）；先完整讀 <`console.mjs prompt` 印的檔案絕對路徑>，照其中〈需求訪談〉一段做，定稿前不動手實作；定稿後回報『定稿完成』後等待」。訪談問題會經 watcher 以 `### 💬 <票號> 等你回應` 的回報轉來，使用者的回答照〈指揮〉送回。收到「定稿完成」就讀 `<base>/references/handoff.md` 照做。
    - **不做**：首則指令＝`<KEY-n>`（或暱稱）開頭，有母票時寫成 `<KEY-n>（母票 <母票號>）：`，接著＋對齊時確認過的任務交代（要做什麼、範圍、branch 名稱）。
+5. 任務模式已啟用時，外派的工作在啟動前先 `console.mjs task run start --item <leaf> --id <runId> --executor <host:id>`；交給 worker 的首則指令帶 run id 與 `task run submit --id <runId> --evidence <path> --reviewer <role>`，工作回來時以 `run submit` 收件。
