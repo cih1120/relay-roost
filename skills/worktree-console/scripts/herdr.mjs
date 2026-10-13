@@ -533,10 +533,27 @@ export function recordMisjudge(fields) {
 export const AUDIT_MAX_BYTES = 40 * 1024 * 1024;
 export const AUDIT_KEEP_BYTES = 32 * 1024 * 1024;
 
+function cleanAuditTemps(home) {
+  let names;
+  try { names = fs.readdirSync(home); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith(`${AUDIT}.tmp-`)) continue;
+    const suffix = name.slice(`${AUDIT}.tmp-`.length);
+    if (!/^[1-9]\d*$/.test(suffix) || !Number.isSafeInteger(Number(suffix))) continue;
+    try { process.kill(Number(suffix), 0); } catch (error) {
+      if (error.code === "ESRCH") {
+        try { fs.unlinkSync(path.join(home, name)); } catch {}
+      }
+    }
+  }
+}
+
 /** Keeps the newest AUDIT_KEEP_BYTES of whole lines once the file passes AUDIT_MAX_BYTES; published by rename. Lines another process appends during the copy are lost. */
 export function capAudit({ max = AUDIT_MAX_BYTES, keep = AUDIT_KEEP_BYTES } = {}) {
-  const file = path.join(consoleHome(), AUDIT);
-  let fd;
+  const home = consoleHome();
+  cleanAuditTemps(home);
+  const file = path.join(home, AUDIT);
+  let fd, tmp;
   try {
     fd = fs.openSync(file, "r");
     const size = fs.fstatSync(fd).size;
@@ -545,15 +562,19 @@ export function capAudit({ max = AUDIT_MAX_BYTES, keep = AUDIT_KEEP_BYTES } = {}
     const buffer = Buffer.alloc(keep + 1);
     const read = fs.readSync(fd, buffer, 0, keep + 1, size - keep - 1);
     const cut = buffer.subarray(0, read);
-    const kept = cut[0] === 0x0a ? cut.subarray(1) : cut.subarray(cut.indexOf(0x0a) + 1);
-    const tmp = `${file}.tmp-${process.pid}`;
+    const start = cut[0] === 0x0a ? 1 : cut.indexOf(0x0a) + 1;
+    const end = cut.lastIndexOf(0x0a) + 1;
+    if (start === 0 || end <= start) return false;
+    const kept = cut.subarray(start, end);
+    tmp = `${file}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, kept);
     fs.renameSync(tmp, file);
     return true;
   } catch {
     return false;
   } finally {
-    if (fd !== undefined) fs.closeSync(fd);
+    if (tmp !== undefined) { try { fs.unlinkSync(tmp); } catch {} }
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
   }
 }
 
