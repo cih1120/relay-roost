@@ -373,6 +373,27 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
   });
 }
 
+// Folding is the act that needs the host's focus on the row: Enter reaches only the focused element's press.
+test("真實終端：host 焦點確實在選中的待辦列，Enter 只收合那一組", { timeout: 30_000 }, async () => {
+  const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
+  try {
+    await terminal.open();
+    await taskStep(terminal, "g", "todo", "group0");
+    await taskStep(terminal, "Down", "todo", "group1");
+    await taskStep(terminal, "Down", "todo", "group2");
+    await taskStep(terminal, "Up", "todo", "group1");
+    terminal.tmux("send-keys", "-t", "fixture:0.0", "Enter");
+    await terminal.waitFor(() => {
+      const { screen } = taskSelection(terminal);
+      return /group1 ▸/.test(screen) && !screen.includes("待辦1");
+    }, "Enter 後 group1 應收合");
+    const { screen } = taskSelection(terminal);
+    assert.match(screen, /group0 ▾/, screen);
+    assert.match(screen, /group2 ▾/, screen);
+    assert.ok(screen.includes("待辦0") && screen.includes("待辦2"), screen);
+  } finally { await terminal.close(); }
+});
+
 test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁與選取留著", { timeout: 60_000 }, async () => {
   const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
   try {
