@@ -33,9 +33,9 @@ Acceptance does not grant commit, deployment or cleanup permission.
 
 Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state-format.md](../worktree-console/references/task-state-format.md).
 
-- `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
+- `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --executor codex:w1 --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
 - 指揮自己做的葉項：`task item start --id <leaf> [--next <≤26 cells>]`（不建 run，核心指令，reduced 也可用）；`--undo` 還原開始前的狀態（只限自己開始、狀態沒變、沒有進行中 run）。`task digest [--dir <folder>] [--section <name>]` 印一屏現況，被截的群組會附列出其餘的指令。
-- 外派的工作：啟動前 `run start`，回來時 `run submit`；交給 worker 的交接帶它的 run id 與 `run submit` 指令。
+- 外派的工作：啟動前 `run start`，回來時 `run submit`；交給 worker 的交接帶它的 run id、原 executor 與含相同 `--executor` 的 `run submit` 指令。
 - `task rename --title <≤30 cells>` (also on a reduced task, so an over-long title can be fixed before `task-upgrade`); `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
 - `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
 - `task decision record --text <≤60> --source <ref> [--supersedes <id>] [--at <past ISO>]`; the decisions view shows only decisions in force.
