@@ -142,8 +142,11 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
       throw new Error(`等待 ${key} 分頁選取標記與內容逾時\n${frame}`);
     },
     async close() {
+      const pids = spawnSync("tmux", ["-L", socket, "list-panes", "-a", "-F", "#{pane_pid}"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
       spawnSync("tmux", ["-L", socket, "kill-server"]);
-      await delay(500);
+      // claude keeps writing into its home (plugin marketplace staging) until it exits; removing the home earlier races it.
+      const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      for (const deadline = Date.now() + 15_000; pids.some(alive) && Date.now() < deadline;) await delay(50);
       fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
   };
