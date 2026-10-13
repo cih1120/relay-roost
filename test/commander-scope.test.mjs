@@ -693,6 +693,26 @@ test("watcher 執行中重新綁定任務立即退出並釋放原鎖", async (t)
   assert.equal(fs.existsSync(taskLock), false);
 });
 
+test("watcher 後續輪詢無法確認範圍時保留原鎖直到重試結束", async (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  f.env.WATCH_TIMEOUT_MS = "60000";
+  f.env.WATCH_SCOPE_RETRY_MS = "500";
+  const watcher = startScopeWatcher(t, f, w);
+  const taskLock = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: f.taskA });
+  await waitScopeFile(() => fs.existsSync(taskLock), watcher);
+  fs.rmSync(f.registry, { recursive: true });
+  fs.writeFileSync(f.registry, "不是目錄");
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.equal(watcher.child.exitCode, null, watcher.output());
+  assert.equal(fs.existsSync(taskLock), true);
+  assert.equal(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: "global" })), false);
+  const [code] = await watcher.exited;
+  assert.equal(code, 1, watcher.output());
+  assert.match(watcher.output(), /^\[watch\] 任務範圍無法確認：.*ENOTDIR/m);
+  assert.equal(fs.existsSync(taskLock), false);
+});
+
 // A console pane (w3:p1, session gcons) that loaded the skill and is not bound to any task.
 function globalConsole(t) {
   const f = fixture(t);
