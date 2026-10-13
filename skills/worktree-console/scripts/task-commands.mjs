@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { coreTaskMain } from "./task-core-cli.mjs";
+import { DIGEST_COMMANDS } from "./task-digest.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
@@ -164,7 +165,7 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
   return commitTask(root, transaction(root, command, envelope, options));
 }
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: DIGEST_COMMANDS, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);

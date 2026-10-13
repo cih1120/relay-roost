@@ -11,7 +11,7 @@ export function parseCoreTaskArgs(args, extraOptions = {}) {
   for (const key of ["todo-graph", "json", "expand", "timeline", "undo"]) options[key] = { type: "boolean" };
   return parseArgs({ args, allowPositionals: true, options: { ...options, ...extraOptions } });
 }
-export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated, flagEnvelope, flagOptions } = {}) {
+export async function coreTaskMain(command, args, { env = process.env, execute = executeCoreCommand, parsed, render = renderTaskGraph, view = taskStateView, bindCreated, flagEnvelope, flagOptions, extraCommands = {} } = {}) {
   try {
     const { values: v, positionals: p } = parsed ?? parseCoreTaskArgs(args, flagOptions);
     let result;
@@ -32,16 +32,7 @@ export async function coreTaskMain(command, args, { env = process.env, execute =
         return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
       }
       let operation = p.join(" ");
-      if (operation === "digest") {
-        const result = await execute(root, "read");
-        const errors = [...(result.viewErrors ?? []), ...(result.collectionErrors ?? [])];
-        if (errors.length) {
-          console.log(JSON.stringify({ ok: false, viewErrors: result.viewErrors, collectionErrors: result.collectionErrors }));
-          return 2;
-        }
-        console.log((await import("./task-digest.mjs")).renderDigest(result.state, { dir: root, section: v.section }));
-        return 0;
-      }
+      if (Object.hasOwn(extraCommands, operation)) return await extraCommands[operation]({ root, values: v, execute });
       const state = readTask(root);
       let envelope = v.file ? JSON.parse(fs.readFileSync(v.file, "utf8")) : null;
       const custom = !envelope && !["read", "validate"].includes(operation) ? flagEnvelope?.(operation, v, state) : null;

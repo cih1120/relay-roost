@@ -119,3 +119,18 @@ export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
   }
   return out.join("\n");
 }
+
+/** `task digest` is a fork command: it reads through the caller's `execute` exactly as `task read` does, so it also reconciles pending run results. */
+export const DIGEST_COMMANDS = Object.freeze({
+  async digest({ root, values, execute }) {
+    const result = await execute(root, "read");
+    if (result.collectionErrors?.length) {
+      console.log(JSON.stringify({ ok: false, viewErrors: result.viewErrors, collectionErrors: result.collectionErrors }));
+      return 2;
+    }
+    console.log(renderDigest(result.state, { dir: root, section: values.section }));
+    if (!result.viewErrors?.length) return 0;
+    console.error(JSON.stringify({ ok: false, code: "VIEW_ERROR", message: result.viewErrors.join("；"), errors: result.viewErrors }));
+    return 2;
+  },
+});
