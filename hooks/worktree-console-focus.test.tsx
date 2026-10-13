@@ -56,7 +56,7 @@ const SESSIONS = [
 const STATS = '等待回應 3 | 等待授權 1 | 回覆完畢 1 | 執行中 1 | 封存 1 | 閒置 1'
 const keyOf = (tag: string) => `${tag}@1`
 
-type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
+type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; vanishesOnPick?: string; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
 type AppearanceConfig = { appearance?: string; theme?: string; motion?: boolean | string }
 const appearanceConfig = new WeakMap<World, AppearanceConfig | string>()
 
@@ -83,6 +83,7 @@ function fakeConsole(on: On, world: World) {
     if (args[0] === 'focus-pick' && f.active) {
       const keys = [f.current, ...f.queue.map((q: any) => q.key)]
       world.focus = { ...f, current: args[1], queue: keys.filter(k => k !== args[1]).map(key => ({ key, isNew: false })) }
+      if (world.vanishesOnPick) world.focus.sessions = f.sessions.filter((s: Card) => s.tag !== world.vanishesOnPick)
     } else if (args[0] === 'focus-later' && f.active) {
       const [next, ...rest] = f.queue
       world.focus = { ...f, current: next.key, queue: [...rest, { key: f.current, isNew: false }] }
@@ -405,6 +406,25 @@ test('按 9 時 task home 未設定：跳一次提示，不送指令', async ($,
   await clock.advance(5_000)
   await ui.press({ key: 'show' })
   expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
+  expect(w.shown).toEqual([])
+  expect(w.dropped).toBeUndefined()
+  await ui.unmount()
+})
+
+test('按 9 時 session 已消失而 task home 仍有效：同樣只跳一次提示，不送指令', async ($, on) => {
+  const w = { ...world(pending()), vanishesOnPick: 'logging' }
+  await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
+  await ui.press({ key: `name:${keyOf('logging')}` })
+  await hotkey(ui, 'v')
+  await personFocus($, `name:${keyOf('logging')}`)
+  await ringReach($, ui, w, `show:${keyOf('logging')}`)
+  w.toasts.length = 0
+  await enterFocused(ui, w)
+  expect(w.focus.sessions.some((s: Card) => s.tag === 'logging')).toBe(false)
+  expect(w.focus.home).toBeTruthy()
+  expect(w.toasts).toEqual(['logging 的題目沒印出，按 9 重印'])
   expect(w.shown).toEqual([])
   expect(w.dropped).toBeUndefined()
   await ui.unmount()
