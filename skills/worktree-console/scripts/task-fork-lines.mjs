@@ -1,5 +1,4 @@
-// Fork-only line helpers. The panel keeps its own reading until integration wires effectiveLineId in.
-/** The item's own lineId, else the nearest ancestor's; undefined when nothing binds it. */
+/** Undefined inherits the nearest ancestor's line; null stops inheritance. */
 export function effectiveLineId(state, item) {
   const seen = new Set();
   for (let current = item; current && !seen.has(current.id); current = state.items.find((entry) => entry.id === current.parentId)) {

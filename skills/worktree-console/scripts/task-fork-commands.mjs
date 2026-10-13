@@ -90,7 +90,7 @@ export function bindItemLine(root, state, data, now) {
   if (["done", "cancelled"].includes(item.status)) fail("REOPEN_REQUIRED", "已完成或取消項目須先重開");
   if (lineId !== null) find(state, "lines", text(lineId, "lineId"));
   if (Object.keys(rest).length) applyTaskOperation(root, state, "item update", { id: data.id, changes: rest }, now);
-  if (lineId === null) delete item.lineId; else item.lineId = lineId;
+  item.lineId = lineId;
   return { id: item.id, lineId: lineId ?? null };
 }
 

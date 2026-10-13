@@ -107,7 +107,7 @@ export function validateTaskState(state) {
         }
       });
       each("items", (item, path) => {
-        if (item.lineId !== undefined) reference(item.lineId, `${path}.lineId`, "lines");
+        if (item.lineId !== undefined && item.lineId !== null) reference(item.lineId, `${path}.lineId`, "lines");
         if (item.blockedBy === undefined) references(item.blockedBy, `${path}.blockedBy`, "items");
       });
     },

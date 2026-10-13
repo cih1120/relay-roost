@@ -51,7 +51,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     return runs.find((run) => ids.has(run.itemId) && activeRun(run));
   };
   const lineCard = (key, name, nodes, line, progress) => {
-    const leaves = nodes.flatMap(leavesOf);
+    const leaves = nodes.flatMap(leavesOf).filter((node) => !line || node.kind === "leaf");
     // A waiting leaf does not hide its line: the line takes the state of the leaves that are not waiting, and one with none is not a line.
     const statuses = new Set(leaves.map((leaf) => leaf.status));
     const status = ["blocked", "review", "doing", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
@@ -71,6 +71,13 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   };
   const stateLines = list(state.lines);
   const itemOf = (node) => items.find((item) => item.id === node.id) ?? node;
+  const onLine = (node, lineId) => {
+    if (effectiveLineId(state, itemOf(node)) !== lineId) return null;
+    return { ...node, children: node.children.flatMap((child) => {
+      const bound = onLine(child, lineId);
+      return bound ? [bound] : [];
+    }) };
+  };
   const candidates = stateLines.length
     ? stateLines.flatMap((line) => {
       const bound = view.tree.flatMap(nodesOf).filter((node) => {
@@ -78,7 +85,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
         const parent = items.find((entry) => entry.id === item.parentId);
         return effectiveLineId(state, item) === line.id && effectiveLineId(state, parent) !== line.id;
       });
-      return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound, line: { line: line.id } }] : [];
+      return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound.map((node) => onLine(node, line.id)), line: { line: line.id } }] : [];
     })
     : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
   const carded = candidates.map((candidate) => ({ candidate, card: lineCard(candidate.key, candidate.name, candidate.nodes, candidate.line, candidate.progress) }));

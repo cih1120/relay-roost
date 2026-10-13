@@ -98,7 +98,7 @@ test("line add and item bind then unbind", (t) => {
   assert.equal(task.state().items[0].lineId, "l1");
   assert.equal(cli(task, ["item", "update", "--id", "leaf-a", "--no-line", "--next", "改做別的"]).status, 0);
   const item = task.state().items[0];
-  assert.equal(item.lineId, undefined);
+  assert.equal(item.lineId, null);
   assert.equal(item.nextAction, "改做別的");
   assert.equal(cli(task, ["line", "add", "--label", "超過十二個字的工作線名稱"]).json.code, "INVALID_STATE");
 });
