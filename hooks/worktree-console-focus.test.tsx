@@ -3638,6 +3638,28 @@ for (const cols of [46, 80]) for (const count of [3, 12]) test(`待辦分頁：�
   await ui.unmount()
 })
 
+for (const [done, total] of [[10, 10], [12, 34]]) {
+  test(`80 欄：工作線卡片進度 ${done}/${total} 完整顯示，時間欄靠右留在欄數內`, async ($, on) => {
+    const lines = [{ key: 'line:p', name: '線', state: 'working', detail: '細節', executor: null, at: minutesAgo(3), progress: { done, total } }]
+    const { ui } = await demoUi($, on, 80, 40, {}, { buckets: liveBuckets({ lines }) })
+    const row = (await ui.find({ key: 'task-row:lines:0' }))!.text
+    expect(row.trimEnd()).toMatch(new RegExp(`${done}/${total} 項 {3}3 分$`))
+    expect(cardWidth(row)).toBe(80)
+    await ui.unmount()
+  })
+  test(`80 欄：待辦群組列進度 ${done}/${total} 完整顯示，時間欄靠右留在欄數內`, async ($, on) => {
+    const todos = [node('g', 'doing', { tone: 'doing', progress: { done, total }, at: minutesAgo(3) }), node('ref', 'doing', { tone: 'doing', progress: { done: 1, total: 3 }, at: minutesAgo(3) })]
+    const { ui } = await demoUi($, on, 80, 40, {}, { todos })
+    await hotkey(ui, 'g')
+    const row = (await ui.find({ key: 'todo-row:g' }))!.text
+    const reference = (await ui.find({ key: 'todo-row:ref' }))!.text
+    expect(row.trimEnd()).toMatch(new RegExp(`${done}/${total} 項 {4}3 分前$`))
+    expect(cardWidth(row)).toBe(cardWidth(reference))
+    expect(cardWidth(row)).toBeLessThanOrEqual(80)
+    await ui.unmount()
+  })
+}
+
 const manyLines = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `line:m${i}`, name: `線${i}`, state: 'working', detail: `細節${i}`, executor: null, at: minutesAgo(3), progress: { done: 1, total: 3 } }))
 const drawnLines = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).map(box => box.key ?? '').filter(key => /^task-card:lines:\d+$/.test(key)).map(key => Number(key.split(':')[2]))
 const selectedCards = async (ui: Mounted) => (await ui.findAll({ type: 'Box' })).filter(box => box.props.backgroundColor === BOARD_THEME.SEL && /^task-card:/.test(box.key ?? '')).map(box => box.key!)

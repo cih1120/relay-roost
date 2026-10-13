@@ -1535,7 +1535,8 @@ export const register: Register = on => {
         const countText = card.progress && card.progress.total > 0 && card.state !== 'running' ? `${card.progress.done}/${card.progress.total} 項` : ''
         const time = ageText(card.at, now)
         const timeSlot = Math.max(5, width(time))
-        const tailBar = wide && hasBar ? BAR + 1 + 6 + 2 : 0
+        const countSlot = Math.max(6, width(countText))
+        const tailBar = wide && hasBar ? BAR + 1 + countSlot + 2 : 0
         const tailWidth = tailBar + timeSlot
         const label = card.executor ? `${card.name} · ${card.executor}` : card.name
         const lead = dense ? 0 : 1
@@ -1555,7 +1556,7 @@ export const register: Register = on => {
             <Text>{' '.repeat(spacer)}</Text>
             {wide && hasBar && segments('bar', parts)}
             {wide && hasBar && <Text>{' '}</Text>}
-            {wide && hasBar && (countText ? <Box key="count-slot" width={6} flexDirection="row" flexShrink={0}>{count('n', `${card.progress!.done}/${card.progress!.total}`)}{quiet('unit', ' 項')}</Box> : <Text>{' '.repeat(6)}</Text>)}
+            {wide && hasBar && (countText ? <Box key="count-slot" width={countSlot} flexDirection="row" flexShrink={0}>{count('n', `${card.progress!.done}/${card.progress!.total}`)}{quiet('unit', ' 項')}</Box> : <Text>{' '.repeat(countSlot)}</Text>)}
             {wide && hasBar && <Text>{'  '}</Text>}
             {quiet('time', ' '.repeat(timeSlot - width(time)) + time)}
             {!!lead && <Text> </Text>}
@@ -1832,7 +1833,9 @@ export const register: Register = on => {
           const tone = node.tone === 'waiting' ? BOARD_THEME.waiting : node.tone === 'doing' ? BOARD_THEME.busy : BOARD_THEME.text3
           const barParts2 = hasBar ? barParts(node.progress!.done, node.progress!.total, tone, ['queued', 'todo'].includes(node.tone) ? 'queued' : '') : []
           const timeSlot = Math.max(8, width(time))
-          const tailBar = wide && hasBar ? BAR + 1 + 6 + 2 : 0
+          const countText = hasBar ? `${node.progress!.done}/${node.progress!.total} 項` : ''
+          const countSlot = Math.max(6, width(countText))
+          const tailBar = wide && hasBar ? BAR + 1 + countSlot + 2 : 0
           const tail = tailBar + timeSlot
           const toggle = node.children.length ? 2 : 0
           const connector = last ? '╰─ ' : '├─ '
@@ -1852,7 +1855,7 @@ export const register: Register = on => {
               <Text>{' '.repeat(spacer)}</Text>
               {wide && hasBar && segments('bar', barParts2)}
               {wide && hasBar && <Text> </Text>}
-              {wide && hasBar && <Box key="count-slot" width={6} flexDirection="row" flexShrink={0}>{count('n', `${node.progress!.done}/${node.progress!.total}`)}{quiet('unit', ' 項')}</Box>}
+              {wide && hasBar && <Box key="count-slot" width={countSlot} flexDirection="row" flexShrink={0}>{count('n', `${node.progress!.done}/${node.progress!.total}`)}{quiet('unit', ' 項')}</Box>}
               {wide && hasBar && <Text>{'  '}</Text>}
               {quiet('time', ' '.repeat(timeSlot - width(time)) + time)}
             </Box>
