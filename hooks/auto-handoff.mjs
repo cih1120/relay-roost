@@ -619,6 +619,9 @@ function renameHandoffTab(ctx, pane, name, step) {
   if (tab) namingError(ctx, step, herdr(["tab", "rename", tab, name]));
 }
 
+// Bound commander successors must not inherit the machine's global model or effort.
+const COMMANDER_SUCCESSOR_ARGS = ["--model", "opus[1m]", "--effort", "high"];
+
 // herdr's version of the same steps: a tab in this workspace, claude started in it, prompts through `agent prompt`.
 async function herdrHandoff(ctx) {
   const { session, oldHandle, cwd, mode, note, goal, question, role, cache } = ctx;
@@ -681,7 +684,7 @@ async function herdrHandoff(ctx) {
 
   const name = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
   if (!allowed(true)) return;
-  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", "-n", newName, ...(mode ? ["--permission-mode", mode] : [])]);
+  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
   if (!allowed(true)) return;
