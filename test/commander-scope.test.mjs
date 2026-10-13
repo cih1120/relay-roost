@@ -623,6 +623,76 @@ test("receipt 使用 symlink 路徑時，實體 cwd 仍正確歸屬且其他任�
   assert.equal(f.scope({ selfHandle: "w2:p1", sessionId: "other" }).mutation(target("w1:p2", f.workA)).ok, false);
 });
 
+function startScopeWatcher(t, f, w) {
+  const child = spawn(process.execPath, [path.join(scripts, "watch.mjs")], { env: f.env, cwd: w.app, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  child.stdout.on("data", (bytes) => { output += bytes; });
+  child.stderr.on("data", (bytes) => { output += bytes; });
+  const exited = once(child, "exit");
+  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+  return { child, exited, output: () => output };
+}
+
+async function waitScopeFile(check, watcher) {
+  const deadline = Date.now() + 10000;
+  while (!check()) {
+    assert.equal(watcher.child.exitCode, null, watcher.output());
+    assert.ok(Date.now() < deadline, "等待 watcher 狀態逾時");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test("watcher 無法確認範圍時重試後退出，不建立任何鎖或登記", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  fs.rmSync(f.registry, { recursive: true });
+  fs.writeFileSync(f.registry, "不是目錄");
+  f.env.WATCH_SCOPE_RETRY_MS = "10";
+  const result = w.run(path.join(scripts, "watch.mjs"), [], { timeout: 10000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /^\[watch\] 任務範圍無法確認：.*ENOTDIR/m);
+  assert.equal(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: "global" })), false);
+  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "scopes")), false);
+  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json")), false);
+});
+
+test("watcher 首輪範圍讀取失敗，重試恢復後只鎖定任務", async (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const saved = `${f.registry}-saved`;
+  fs.renameSync(f.registry, saved);
+  fs.writeFileSync(f.registry, "不是目錄");
+  f.env.WATCH_SCOPE_RETRY_MS = "2000";
+  f.env.WATCH_TIMEOUT_MS = "60000";
+  const watcher = startScopeWatcher(t, f, w);
+  await waitScopeFile(() => w.calls().some((call) => call[0] === "api" && call[1] === "snapshot"), watcher);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(watcher.child.exitCode, null, watcher.output());
+  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json")), false);
+  fs.unlinkSync(f.registry);
+  fs.renameSync(saved, f.registry);
+  const taskLock = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: f.taskA });
+  await waitScopeFile(() => fs.existsSync(taskLock), watcher);
+  assert.equal(fs.existsSync(scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: "global" })), false);
+  watcher.child.kill("SIGTERM");
+  await watcher.exited;
+  assert.doesNotMatch(watcher.output(), /任務範圍無法確認|任務範圍已變更/);
+});
+
+test("watcher 執行中重新綁定任務立即退出並釋放原鎖", async (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  f.env.WATCH_TIMEOUT_MS = "60000";
+  const watcher = startScopeWatcher(t, f, w);
+  const taskLock = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: f.taskA });
+  await waitScopeFile(() => fs.existsSync(taskLock), watcher);
+  f.register("a", f.taskB, "w1:p1", "self");
+  const [code] = await watcher.exited;
+  assert.equal(code, 1, watcher.output());
+  assert.match(watcher.output(), /^\[watch\] 任務範圍已變更，停止 watcher$/m);
+  assert.equal(fs.existsSync(taskLock), false);
+});
+
 // A console pane (w3:p1, session gcons) that loaded the skill and is not bound to any task.
 function globalConsole(t) {
   const f = fixture(t);
@@ -907,13 +977,13 @@ test("console.mjs reply：綁任務的中控台回覆橫條上的題目時只動
   assert.ok(Object.keys(JSON.parse(fs.readFileSync(scoped, "utf8")).seen).length > 0, "題目記在自己範圍的檔");
 });
 
-test("範圍讀不到時 --takeover 被拒，訊息說的是無法確認範圍，不說沒有綁定任務", async (t) => {
+test("範圍讀不到時 --takeover 重試後退出，訊息說明無法確認範圍", async (t) => {
   const g = globalConsole(t);
   const broken = path.join(g.f.root, "registry-file");
   fs.writeFileSync(broken, "not a directory");
   g.f.env.COMMANDER_REGISTRY_DIR = broken;
   const res = g.watchRun(["--takeover"]);
   assert.equal(res.status, 1, res.stdout + res.stderr);
-  assert.match(res.stdout, /拒絕接手：無法確認這個分頁的任務範圍/);
+  assert.match(res.stdout, /\[watch\] 任務範圍無法確認：.*ENOTDIR/);
   assert.doesNotMatch(res.stdout, /沒有綁定任務/);
 });
