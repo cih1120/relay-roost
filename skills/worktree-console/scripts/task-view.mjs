@@ -59,11 +59,13 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     if (!state) return null;
     const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
     const current = leaves.find((leaf) => leaf.status === status);
-    const next = current?.nextAction;
+    // The leaf that set the state names the detail; the leaf of a group with a stated next action only fills in the placeholder the group's own text would otherwise replace.
+    const useful = (text) => text && !FILLER_NEXT.has(text) ? text : undefined;
+    const next = useful(current?.nextAction) ?? (nodes.length === 1 ? useful(nodes[0].nextAction) : undefined);
     const run = activeRunOf(nodes);
     const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
     return {
-      key, name, state, detail: current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next && !FILLER_NEXT.has(next) ? next : current?.title ?? "",
+      key, name, state, detail: state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.title ?? "",
       executor: run?.executor?.id ?? (live ? "Claude" : null),
       at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
       progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },

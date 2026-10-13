@@ -460,6 +460,16 @@ test("同線進行中優先於待驗收，詳情取進行中子項而非父項�
   assert.equal(line.detail, "實作摘要");
 });
 
+test("進行中工作線的子項只有預設下一步時，卡片沿用群組自己寫的下一步", () => {
+  const state = reduced([
+    group("parent", "doing", { lineId: "busy", nextAction: "完成傳播 · ETA 20 分" }),
+    leaf("doing", "parent", "doing", { nextAction: "依完成條件執行" }),
+  ], { lines: [{ id: "busy", label: "進行線" }], runs: [] });
+  const [line] = bucketsOf(state).buckets.lines;
+  assert.equal(line.state, "working");
+  assert.equal(line.detail, "完成傳播 · ETA 20 分");
+});
+
 test("受阻葉子優先於進行與待驗收，工作線時間保留最新變更", () => {
   const at = "2026-10-07T08:30:00Z";
   const state = reduced([
