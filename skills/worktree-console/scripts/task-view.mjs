@@ -31,7 +31,7 @@ const isSelf = (session, self) => !!session && !!self && (session.handle === sel
 const list = (value) => Array.isArray(value) ? value : [];
 // task-core writes these onto a group; they restate the criterion or the n/m the row already shows.
 const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成"]);
-const LINE_STATE = { doing: "working", review: "working", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
+const LINE_STATE = { doing: "working", review: "review", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
 const SESSION_STATE = { busy: "working", waiting: "decision", permission: "authorization", anomaly: "anomaly", idle: "idle", offline: "offline" };
 const leavesOf = (node) => node.children.length ? node.children.flatMap(leavesOf) : [node];
 const nodesOf = (node) => [node, ...node.children.flatMap(nodesOf)];
@@ -54,16 +54,16 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     const leaves = nodes.flatMap(leavesOf).filter((node) => !line || node.kind === "leaf");
     // A waiting leaf does not hide its line: the line takes the state of the leaves that are not waiting, and one with none is not a line.
     const statuses = new Set(leaves.map((leaf) => leaf.status));
-    const status = ["blocked", "review", "doing", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
+    const status = ["blocked", "doing", "review", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
     const state = LINE_STATE[status];
     if (!state) return null;
     const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
-    const current = leaves.find((leaf) => ["doing", "review"].includes(leaf.status)) ?? leaves.find((leaf) => leaf.status === "blocked") ?? leaves.find((leaf) => ["queued", "todo"].includes(leaf.status));
-    const next = nodes.length === 1 ? nodes[0].nextAction : undefined;
+    const current = leaves.find((leaf) => leaf.status === status);
+    const next = current?.nextAction;
     const run = activeRunOf(nodes);
     const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
     return {
-      key, name, state, detail: next && !FILLER_NEXT.has(next) ? next : current?.title ?? "",
+      key, name, state, detail: current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next && !FILLER_NEXT.has(next) ? next : current?.title ?? "",
       executor: run?.executor?.id ?? (live ? "Claude" : null),
       at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
       progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },
@@ -90,6 +90,8 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
   const carded = candidates.map((candidate) => ({ candidate, card: lineCard(candidate.key, candidate.name, candidate.nodes, candidate.line, candidate.progress) }));
   const lines = carded.flatMap(({ card }) => card ? [card] : []);
+  const lineOrder = { blocked: 0, review: 1, working: 2, queued: 3 };
+  lines.sort((a, b) => lineOrder[a.state] - lineOrder[b.state]);
   // A group that waits on the owner and has no line card, waiting session or open question behind it would otherwise appear nowhere.
   const asked = new Set(list(state.questions).filter((question) => question.status === "open").flatMap((question) => list(question.affectedItemIds)));
   const waitingGroups = carded.filter(({ candidate, card }) => {

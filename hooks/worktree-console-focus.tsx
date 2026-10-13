@@ -312,9 +312,10 @@ const attentionRows = () => panelBuckets().attention
 
 // The demo's status words: a glyph, a six-cell word and a tone token per card state; `bar` tints the progress bar.
 // Tones are palette token names, resolved when drawn, because the palette follows the config theme.
-type Token = 'busy' | 'waiting' | 'blocked' | 'error' | 'text3'
+type Token = 'busy' | 'waiting' | 'blocked' | 'error' | 'text3' | 'self'
 const CARD_STATE: Record<string, { glyph: string; word: string; tone: Token; bar: Token }> = {
   working: { glyph: '✳', word: '工作中', tone: 'busy', bar: 'busy' },
+  review: { glyph: '⍚', word: '待驗收', tone: 'self', bar: 'text3' },
   decision: { glyph: '◊', word: '待回答', tone: 'waiting', bar: 'waiting' },
   authorization: { glyph: '⊛', word: '待授權', tone: 'blocked', bar: 'text3' },
   idle: { glyph: '-', word: '閒置', tone: 'text3', bar: 'text3' },

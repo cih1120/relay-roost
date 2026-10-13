@@ -418,12 +418,60 @@ const leaf = (id, parentId, status, extra = {}) => ({ id, parentId, title: id, s
 const group = (id, status, extra = {}) => ({ id, title: id, status, kind: "group", order: 0, nextAction: "依完成條件執行", blockedBy: [], attemptId: `a-${id}`, specRevision: 1, ...extra });
 const reduced = (items, extra = {}) => ({ taskId: "t", revision: 1, title: "任務", createdAt: "2026-10-07T01:00:00Z", items, reports: [], events: [], ...extra });
 
+test("待驗收工作線保留時間與驗收詳情，依受阻、待驗收、工作中、排隊穩定排序", () => {
+  const state = reduced([
+    group("parent", "queued"),
+    leaf("queued", "parent", "queued", { lineId: "queued" }),
+    leaf("review-a", "parent", "review", { lineId: "review-a" }),
+    leaf("done", "parent", "done", { lineId: "review-a" }),
+    leaf("doing", "parent", "doing", { lineId: "doing" }),
+    leaf("blocked", "parent", "blocked", { lineId: "blocked" }),
+    leaf("review-b", "parent", "review", { lineId: "review-b" }),
+  ], { lines: ["queued", "review-a", "doing", "blocked", "review-b"].map(id => ({ id, label: id })), runs: [] });
+  const view = forkTaskStateView(state);
+  view.tree[0].children.find(item => item.id === "review-a").review = { reviewer: "總指揮", nextAction: "驗收整合" };
+  const { buckets } = bucketsOf(state, [], { view });
+  assert.deepEqual(buckets.lines.map(line => [line.name, line.state]), [
+    ["blocked", "blocked"], ["review-a", "review"], ["review-b", "review"], ["doing", "working"], ["queued", "queued"],
+  ]);
+  const review = buckets.lines[1];
+  assert.equal(review.at, Date.parse(state.createdAt));
+  assert.equal(review.detail, "待驗收：總指揮；驗收整合");
+  assert.deepEqual(review.progress, { done: 1, total: 2 });
+  assert.equal(buckets.lines.at(-1).at, null);
+});
+
+test("同線進行中優先於待驗收，詳情取進行中子項而非父項或較早的驗收子項", () => {
+  const state = reduced([
+    group("parent", "queued", { lineId: "mixed", nextAction: "父項摘要" }),
+    leaf("review", "parent", "review", { nextAction: "驗收摘要" }),
+    leaf("doing", "parent", "doing", { nextAction: "實作摘要" }),
+  ], { lines: [{ id: "mixed", label: "混合工作線" }], runs: [] });
+  const [line] = bucketsOf(state).buckets.lines;
+  assert.equal(line.state, "working");
+  assert.equal(line.detail, "實作摘要");
+});
+
+test("受阻葉子優先於進行與待驗收，工作線時間保留最新變更", () => {
+  const at = "2026-10-07T08:30:00Z";
+  const state = reduced([
+    group("parent", "queued", { lineId: "mixed" }),
+    leaf("review", "parent", "review", { nextAction: "驗收摘要" }),
+    leaf("doing", "parent", "doing", { nextAction: "實作摘要" }),
+    leaf("blocked", "parent", "blocked", { nextAction: "等後端確認" }),
+  ], { lines: [{ id: "mixed", label: "混合工作線" }], runs: [], events: [{ command: "item update", result: { id: "blocked" }, occurredAt: at }] });
+  const [line] = bucketsOf(state).buckets.lines;
+  assert.equal(line.state, "blocked");
+  assert.equal(line.detail, "等後端確認");
+  assert.equal(line.at, Date.parse(at));
+});
+
 test("demo 的範例任務：三個桶與待決列照 demo 的內容", () => {
   const { buckets, timelineRows } = demoBoard().taskBoard;
   assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["waiting", "fork panel v2"], ["permission", "Ghostty 安裝版更新"]]);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.executor, line.detail, line.progress]), [
-    ["task-state M1", "working", "Codex", "完成傳播 · ETA 20 分", { done: 1, total: 3 }],
-    ["M2 在途與交接", "queued", null, "M1 驗收後", { done: 0, total: 5 }],
+  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.executor, line.progress]), [
+    ["task-state M1", "working", "Codex", { done: 1, total: 3 }],
+    ["M2 在途與交接", "queued", null, { done: 0, total: 5 }],
   ]);
   assert.equal(buckets.lines[1].at, null);
   assert.deepEqual(buckets.sessions.map((s) => [s.name, s.state, s.detail]), [["reviewer（S3）", "idle", "D3 未回"], ["observer（S5）", "unknown", "狀態讀不到"]]);
@@ -443,9 +491,7 @@ test("只有 items／reports／events 的精簡狀態：每個頂層群組當一
     group("finished", "done", { order: 5 }), leaf("f1", "finished", "done"),
   ]);
   const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state]), [["working", "working"], ["queued", "queued"], ["blocked", "blocked"]]);
-  // No ETA and no filler: the line says its group's own next action, else its current leaf.
-  assert.deepEqual(buckets.lines.map((line) => line.detail), ["w1", "M1 驗收後", "b1"]);
+  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state]), [["blocked", "blocked"], ["working", "working"], ["queued", "queued"]]);
   assert.deepEqual(buckets.lines.map((line) => line.executor), [null, null, null]);
   assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["question", "waiting"]]);
   assert.deepEqual([buckets.sessions, buckets.runs], [[], []]);

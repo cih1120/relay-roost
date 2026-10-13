@@ -2693,6 +2693,19 @@ async function demoUi($: Engine, on: On, cols: number, rows: number, extra: obje
 const rowText = async (ui: Mounted, key: string) => (await ui.find({ key }))!.text.trimEnd()
 const textNode = async (ui: Mounted, value: string, within?: string) => (await ui.findAll({ type: 'Text' })).find(node => node.text === value)!
 
+test('待驗收工作線顯示既有符號、驗收詳情、時間與圖例配色', async ($, on) => {
+  const lines = [{ key: 'line:review', name: '魔改版整合', state: 'review', detail: '待驗收：總指揮；驗收整合', at: minutesAgo(3), progress: { done: 3, total: 4 } }]
+  const { ui } = await demoUi($, on, 46, 40, {}, { buckets: { attention: [], lines, sessions: [], runs: [] } })
+  expect(await rowText(ui, 'task-row:lines:0')).toMatch(/⍚ 待驗收 魔改版整合.*3 分$/)
+  expect(await rowText(ui, 'task-detail:lines:0')).toContain('待驗收：總指揮；驗收整合')
+  expect((await textNode(ui, '⍚ ')).props.color).toBe(BOARD_THEME.self)
+  const fills = (await ui.findAll({ type: 'Text' })).filter(node => node.text.startsWith('⣿'))
+  expect(fills[0]!.props.color).toBe(BOARD_THEME.text3)
+  await hotkey(ui, 'l')
+  expect((await textNode(ui, '⍚')).props.color).toBe(BOARD_THEME.self)
+  await ui.unmount()
+})
+
 test('工作線 46 欄：待決框、三個區段與卡片列照 demo 逐列相同', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
   expect(await rowText(ui, 'task-header')).toBe(`▐✷ acme-storefront▌                 更新 ${new Date(demoNow).toTimeString().slice(0, 5)}`)
