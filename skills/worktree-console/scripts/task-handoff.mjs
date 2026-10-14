@@ -1,22 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readTask, withTaskLock, fail } from "./task-store.mjs";
-import { prepareHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
+import { prepareHandoff, adoptHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
+import { currentCommander } from "./commander-scope.mjs";
 import { protectOwnerRuns } from "./task-runs.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 
 export const handoffPayloadHash = (value) => createHash("sha256").update(value).digest("hex");
+
+function herdrSnapshot() {
+  const res = spawnSync(process.env.HERDR_BIN || "herdr", ["api", "snapshot"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  try { return res.status === 0 ? JSON.parse(res.stdout).result?.snapshot ?? null : null; } catch { return null; }
+}
+
+// A commander that took over outside the mod (doc relay, manual session, resume) is not the recorded successor.
+// It may continue the chain only when proven current; the host snapshot must come from the server the claim names.
+function provenCommander(root, owner, hostIds = {}) {
+  if (owner.host !== "herdr" || hostIds.socket !== (process.env.HERDR_SOCKET_PATH ?? "") || hostIds.scope !== (process.env.HERDR_SESSION ?? "")) return false;
+  return currentCommander(root, { pane: hostIds.pane, session: owner.id, socket: hostIds.socket, scope: hostIds.scope }, herdrSnapshot());
+}
 
 // Legacy task folders and non-task sessions keep their existing host flow.
 export function beginTaskHandoff(root, owner, requestId, hostIds, role = "commander") {
   if (!root || !fs.existsSync(path.join(root, "task-state.json"))) return null;
   const state = readTask(root);
   const previous = state.claims.filter((claim) => claim.role === role).sort((a, b) => b.generation - a.generation)[0];
-  const generation = previous?.phase === "confirmed" && sameIdentity(previous.successor, owner) ? previous.generation + 1 : previous?.generation ?? 0;
-  const result = prepareHandoff(root, { owner, role, sourceGeneration: generation, requestId, hostIds, reason: "接續任務" });
+  const relay = previous?.phase === "confirmed" && sameIdentity(previous.successor, owner);
+  const adopt = !relay && previous?.phase === "confirmed" && !sameIdentity(previous.owner, owner) && provenCommander(root, owner, hostIds);
+  const request = { owner, role, sourceGeneration: relay || adopt ? previous.generation + 1 : previous?.generation ?? 0, requestId, hostIds, reason: "接續任務" };
+  const result = adopt ? adoptHandoff(root, request) : prepareHandoff(root, request);
   return { root, owner, ...result };
 }
 

@@ -210,6 +210,15 @@ test("claim 交接請求需 generation 吻合且 successor 有執行身分", () 
   rejects((s) => { s.claims[0].successor = {}; }, "required", "$.claims[0].successor.id");
 });
 
+test("old state without the new field stays valid", () => {
+  const state = fixture();
+  assert.equal(state.claims[0].adoptedFrom, undefined);
+  assert.deepEqual(validateTaskState(state), { ok: true, errors: [] });
+  state.claims[0].adoptedFrom = { host: "synthetic", id: "recorded-successor" };
+  assert.deepEqual(validateTaskState(state), { ok: true, errors: [] });
+  rejects((s) => { s.claims[0].adoptedFrom = "recorded-successor"; }, "invalid_value", "$.claims[0].adoptedFrom");
+});
+
 test("event 引用存在且 revision 不超過正本", () => {
   rejects((s) => { s.events[0].revision = 4; }, "future_revision", "$.events[0].revision");
   rejects((s) => { s.events[0].entity.id = "missing"; }, "missing_reference", "$.events[0].entity.id");

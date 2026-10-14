@@ -91,6 +91,7 @@ export function validateTaskState(state) {
     identity(claim.owner, `${path}.owner`);
     number(claim.generation, `${path}.generation`);
     if (claim.successor !== null) identity(claim.successor, `${path}.successor`);
+    if (claim.adoptedFrom !== undefined) identity(claim.adoptedFrom, `${path}.adoptedFrom`);
     if (claim.handoffRequest !== null && record(claim.handoffRequest, `${path}.handoffRequest`)) {
       string(claim.handoffRequest.id, `${path}.handoffRequest.id`);
       if (claim.handoffRequest.reason !== undefined) displayText(claim.handoffRequest.reason, `${path}.handoffRequest.reason`, 28);

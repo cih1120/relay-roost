@@ -14,6 +14,7 @@ import { launchTaskRun, protectOwnerRuns, inspectLocalRun } from "../skills/work
 import { beginTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { readTaskFolder } from "../skills/worktree-console/scripts/task-board.mjs";
 import { taskBoardModel, taskBoardText } from "../skills/worktree-console/scripts/task-view.mjs";
+import { validateTaskState } from "../skills/worktree-console/scripts/task-schema.mjs";
 
 const owner = { host: "herdr", id: "source-session" };
 const successor = { host: "herdr", id: "next-session" };
@@ -652,6 +653,106 @@ for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省�
   assert.equal(JSON.parse(replay.stdout).result.status, "interrupted");
   assert.equal(readTask(root).runs[0].nextAction, "核對日誌並重開工作");
   assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行中斷/);
+});
+
+// A commander that took over outside the mod (doc relay, manual session, resume) is not the recorded successor.
+const stranger = { host: "herdr", id: "stranger-session" };
+function brokenChain(t) {
+  const task = setup(t);
+  const { root, request } = task;
+  confirmed(root, request);
+  const host = path.join(root, "host");
+  const registry = path.join(root, "registry");
+  fs.mkdirSync(host); fs.mkdirSync(registry);
+  const socket = path.join(root, "herdr.sock");
+  fs.writeFileSync(socket, "");
+  const panes = [];
+  const live = (pane, identity) => {
+    panes.push({ pane, identity });
+    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
+      panes: panes.map(({ pane: pane_id }) => ({ pane_id, tab_id: pane_id, cwd: root, foreground_cwd: root, workspace_id: "w1" })),
+      agents: panes.map(({ pane: pane_id, identity: { id } }) => ({ pane_id, agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: id } })),
+    }));
+  };
+  const bind = (pane, boundTask = root) => fs.writeFileSync(path.join(registry, `${pane.replace(/:/g, "_")}.json`), JSON.stringify({ host: "herdr", handle: pane, task: boundTask,
+    scope: { socket_path: socket, session: "test" }, session_id: null, at: Date.now() / 1000 }));
+  const saved = Object.fromEntries(["HERDR_BIN", "FAKE_HERDR_DIR", "HERDR_SOCKET_PATH", "HERDR_SESSION", "COMMANDER_REGISTRY_DIR"].map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { HERDR_BIN: fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url)), FAKE_HERDR_DIR: host,
+    HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", COMMANDER_REGISTRY_DIR: registry });
+  t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  const ids = (pane, identity) => ({ pane, session: identity.id, socket, scope: "test" });
+  const begin = (pane, identity) => beginTaskHandoff(root, identity, `handoff:${identity.id}`, ids(pane, identity));
+  return { ...task, live, bind, begin };
+}
+
+test("bound commander adopts a chain broken outside the mod", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("new:pane", stranger);
+  bind("new:pane");
+  const context = begin("new:pane", stranger);
+  assert.equal(context.launch, true);
+  assert.equal(context.claim.generation, 1);
+  assert.equal(context.claim.phase, "launching");
+  assert.deepEqual(context.claim.owner, stranger);
+  const third = { host: "herdr", id: "third-session" };
+  recordHandoff(root, context.claim.id, stranger, { phase: "launched", successor: third });
+  acceptHandoff(root, context.claim.id, third);
+  const relay = beginTaskHandoff(root, third, `handoff:${third.id}`, {});
+  assert.equal(relay.claim.generation, 2);
+  assert.equal(relay.claim.adoptedFrom, undefined);
+});
+
+test("an unbound former commander is still refused", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("new:pane", stranger);
+  assert.throws(() => begin("new:pane", stranger), { code: "OWNER_MISMATCH" }, "沒綁定的 pane");
+  bind("new:pane", path.join(root, "other-task"));
+  assert.throws(() => begin("new:pane", stranger), { code: "OWNER_MISMATCH" }, "綁到其他任務的 pane");
+  bind("new:pane");
+  bind("dead:pane");
+  assert.throws(() => begin("dead:pane", stranger), { code: "OWNER_MISMATCH" }, "session 不在宣稱的 pane");
+  assert.throws(() => begin("new:pane", { host: "herdr", id: "impostor" }), { code: "OWNER_MISMATCH" }, "pane 裡活著的是別的 session");
+  assert.throws(() => beginTaskHandoff(root, stranger, "handoff:x", { pane: "new:pane", session: stranger.id, socket: "/other.sock", scope: "test" }), { code: "OWNER_MISMATCH" }, "其他 herdr server");
+  const context = begin("new:pane", stranger);
+  const third = { host: "herdr", id: "third-session" };
+  recordHandoff(root, context.claim.id, stranger, { phase: "launched", successor: third });
+  acceptHandoff(root, context.claim.id, third);
+  live("next:pane", successor);
+  bind("next:pane");
+  assert.throws(() => begin("next:pane", successor), { code: "GENERATION_CONFLICT" }, "被接管的原 successor");
+  assert.equal(readTask(root).claims.length, 2);
+});
+
+test("adopted claim records where the chain was adopted from", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("new:pane", stranger);
+  bind("new:pane");
+  const context = begin("new:pane", stranger);
+  assert.deepEqual(context.claim.adoptedFrom, successor);
+  assert.deepEqual(readTask(root).claims.find((claim) => claim.generation === 1).adoptedFrom, successor);
+  assert.deepEqual(validateTaskState(readTask(root)), { ok: true, errors: [] });
+  const replay = begin("new:pane", stranger);
+  assert.equal(replay.launch, false);
+  assert.equal(replay.claim.id, context.claim.id);
+});
+
+test("no second launching claim", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  const rival = { host: "herdr", id: "rival-session" };
+  live("new:pane", stranger);
+  live("rival:pane", rival);
+  bind("new:pane");
+  bind("rival:pane");
+  assert.equal(begin("new:pane", stranger).launch, true);
+  assert.throws(() => begin("rival:pane", rival), { code: "OWNER_MISMATCH" });
+  assert.throws(() => prepareHandoff(root, { owner: rival, role: "commander", sourceGeneration: 2, requestId: "handoff:rival", adopt: true }), { code: "GENERATION_CONFLICT" });
+  assert.deepEqual(readTask(root).claims.filter((claim) => claim.phase === "launching").map((claim) => claim.owner), [stranger]);
+});
+
+test("handoff prepare 指令不能自稱接管", (t) => {
+  const { root } = brokenChain(t);
+  assert.throws(() => prepareHandoff(root, { owner: stranger, role: "commander", sourceGeneration: 1, requestId: "handoff:x", adopt: true, adoptedFrom: successor }), { code: "GENERATION_CONFLICT" });
+  assert.equal(readTask(root).claims.length, 1);
 });
 
 test.after(() => {
