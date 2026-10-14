@@ -403,7 +403,7 @@ function orca(args) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const POLL = () => Number(process.env.AUTO_HANDOFF_POLL_MS || 2000);
 
-async function until(check, timeoutMs) {
+export async function until(check, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const hit = check();
@@ -558,7 +558,7 @@ function herdrBin() {
   return process.env.HERDR_BIN || "herdr";
 }
 
-function herdr(args, { raw = false } = {}) {
+export function herdr(args, { raw = false } = {}) {
   const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (res.error) return { ok: false, error: { code: "unreachable", message: res.error.message } };
   const parse = (t) => {
@@ -581,7 +581,7 @@ function projectsDir() {
 }
 
 // The new pane's conversation, through the session id herdr reports for it.
-function paneTranscript(pane) {
+export function paneTranscript(pane) {
   const got = herdr(["agent", "get", pane]);
   const id = got.ok && got.result?.agent?.agent_session?.kind === "id" ? got.result.agent.agent_session.value : null;
   if (!id) return { status: got.ok ? got.result?.agent?.agent_status : null, entries: [] };
@@ -595,7 +595,7 @@ function paneTranscript(pane) {
   return { status: got.result.agent.agent_status, entries: entries.filter((e) => !e.isSidechain && (e.type === "user" || e.type === "assistant")) };
 }
 
-const received = (entries, instruction) => entries.some((e) => e.type === "user" && !e.isMeta && textOf(e.message?.content).trim() === instruction.trim());
+export const received = (entries, instruction) => entries.some((e) => e.type === "user" && !e.isMeta && textOf(e.message?.content).trim() === instruction.trim());
 
 function herdrScreen(pane) {
   const res = herdr(["pane", "read", pane, "--source", "visible"], { raw: true });
@@ -620,7 +620,7 @@ function renameHandoffTab(ctx, pane, name, step) {
 }
 
 // Bound commander successors must not inherit the machine's global model or effort.
-const COMMANDER_SUCCESSOR_ARGS = ["--model", "opus[1m]", "--effort", "high"];
+export const COMMANDER_SUCCESSOR_ARGS = ["--model", "opus[1m]", "--effort", "high"];
 
 // herdr's version of the same steps: a tab in this workspace, claude started in it, prompts through `agent prompt`.
 async function herdrHandoff(ctx) {

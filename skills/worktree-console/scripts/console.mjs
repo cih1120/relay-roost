@@ -193,6 +193,7 @@ const { values, positionals } = parseArgs({
     json: { type: "boolean", default: false },
     columns: { type: "string" },
     apply: { type: "boolean", default: false },
+    gen: { type: "string" },
   },
 });
 
@@ -1468,7 +1469,13 @@ function prune() {
   if (failed) process.exit(1);
 }
 
+async function commanderOpenCommand() {
+  const { commanderOpen } = await import("./commander-open.mjs");
+  process.exit(await commanderOpen({ dir: values.dir, name: values.name, gen: values.gen }));
+}
+
 const commands = {
+  "commander-open": commanderOpenCommand,
   "task-new": taskHomeCommand,
   "task-bind": taskHomeCommand,
   "task-unbind": taskHomeCommand,
@@ -1513,7 +1520,7 @@ const commands = {
   nickname,
   prune,
 };
-const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune"]);
+const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune", "commander-open"]);
 if (!commands[command]) fail(`未知指令：${command ?? "（未指定）"}\n用法：console.mjs <${Object.keys(commands).join("|")}> ...`);
 if (!OFFLINE.has(command)) manager();
 await commands[command]();
