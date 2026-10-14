@@ -159,7 +159,7 @@ test("--notes puts the README line 1 instruction in", (t) => {
   const res = f.run("--dir", f.task, "--notes", notes);
   assert.equal(res.code, 0, res.out + res.err);
   const [prompt] = f.sends().filter((s) => s.via === "prompt");
-  assert.ok(prompt.text.includes(`${notes}/README.md 第 1 行`) && prompt.text.includes("把結帳占用…｜總指揮 v1"));
+  assert.ok(prompt.text.includes(`${notes}/README.md 第 1 行`) && prompt.text.includes("notes｜總指揮 v1"), "no README field: the notes folder name");
   const plain = fixture(t);
   assert.equal(plain.run("--dir", plain.task).code, 0);
   assert.ok(!plain.sends().find((x) => x.via === "prompt").text.includes("README.md 第 1 行"));
@@ -189,4 +189,14 @@ process.exit(res.status);
   assert.equal(newPanes(f)[0].pane_id, "w1:p101");
   assert.equal(JSON.parse(fs.readFileSync(f.bindingFile("w1:p101"), "utf8")).session_id, "the-new-session");
   assert.ok(!res.out.includes("已移除這次的預綁定"));
+});
+
+test("with --notes and no --name the base name is the notes README's 任務 field", (t) => {
+  const f = fixture(t, { labels: ["claude-pers…｜總指揮 v42"] });
+  const notes = path.join(f.dir, "notes-folder");
+  fs.mkdirSync(notes);
+  fs.writeFileSync(path.join(notes, "README.md"), "home: /x\n任務：acme-storefront\n\n# 別的標題\n");
+  const res = f.run("--dir", f.task, "--notes", notes);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /name: claude-pers…｜總指揮 v43\n/);
 });

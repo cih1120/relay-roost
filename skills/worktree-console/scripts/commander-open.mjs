@@ -17,6 +17,14 @@ function taskTitle(task) {
   } catch { return ""; }
 }
 
+// Relay launch names a task's tabs from the notes README's 任務／Task field, else the folder name.
+function notesLabel(notes) {
+  let text = "";
+  try { text = fs.readFileSync(path.join(notes, "README.md"), "utf8"); } catch {}
+  const field = (key) => new RegExp(`^${key}[:：]\\s*(.+)$`, "m").exec(text)?.[1].trim();
+  return field("任務") || field("Task") || path.basename(path.resolve(notes));
+}
+
 // A title wider than the limit shows as 11 cells plus an ellipsis, the way the other tab labels are clipped.
 function shortName(text, cells) {
   if (displayWidth(text) <= cells) return text;
@@ -79,7 +87,7 @@ export async function commanderOpen({ dir, name, gen, notes, env = process.env, 
 
   const snapshot = herdr(["api", "snapshot"]);
   if (!snapshot.ok) return fail("讀取分頁清單", snapshot.error?.code ?? "unreachable");
-  const base = (name ?? shortName(taskTitle(task) || path.basename(task), NAME_CELLS)).trim();
+  const base = (name ?? shortName(notes ? notesLabel(notes) : taskTitle(task) || path.basename(task), NAME_CELLS)).trim();
   if (!base) return fail("決定分頁名稱", "名稱是空的");
   const open = openGenerations(snapshot.result?.snapshot, base);
   if (gen !== undefined && open.includes(Number(gen))) return fail("決定分頁名稱", `${base} 的 v${gen} 已存在`);
