@@ -57,7 +57,9 @@ function converse(agent, text) {
   fs.appendFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
 }
 
-if (cmd === "api snapshot") ok({ type: "session_snapshot", snapshot: { panes: state.panes, agents: state.agents, workspaces: state.workspaces ?? [] } });
+// Like the real snapshot, tab labels live in tabs[]; panes carry only their tab_id.
+const tabsOf = () => [...new Map(state.panes.map((p) => [p.tab_id, { tab_id: p.tab_id, workspace_id: p.workspace_id, label: p.label }])).values()];
+if (cmd === "api snapshot") ok({ type: "session_snapshot", snapshot: { panes: state.panes, tabs: tabsOf(), agents: state.agents, workspaces: state.workspaces ?? [] } });
 if (cmd === "pane read") {
   const file = screenFile(args[2]);
   if (!state.panes.some((p) => p.pane_id === args[2])) error("pane_not_found");

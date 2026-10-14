@@ -23,7 +23,7 @@ export function consoleRoleFor({ handle, sessionId, env = process.env } = {}) {
   return task ? { kind: "bound", task } : { kind: "global", task: null };
 }
 
-const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+export const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 export function boundConsoleText(task, consoleScript) {
   return `你是任務 ${task} 的 worktree-console 中控台，只管這個任務：讀完後先執行 \`node ${quote(consoleScript)} task-bind ${quote(task)}\`（印出的路徑要等於 ${task}；失敗或不同就停下回報，不要啟動中控台），再載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉啟動，第 6 步掛 watcher 時直接加 --takeover。`;

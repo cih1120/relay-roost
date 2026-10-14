@@ -36,6 +36,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 | `console.mjs answer --repo R <票號>[#n] <答案>` | 代按子 session 開著的選單，或回 🔐 授權請求 `允許`／`拒絕`（見〈指揮〉），送完等它離開等待狀態；輸出 `[票號] 已選擇：…`／`[票號] 已允許`／`[票號] 已拒絕`，失敗 exit 1 且不送任何按鍵 |
 | `console.mjs send --terminal H --tag T -- <文字>` | 把文字送進子 session 並讀畫面確認（見〈指揮〉第 1 步）：`[T] 已送出`、`[T] 已送出（排隊中）`、`[T] 已送出（已按 Esc 退回對話後重送）`；子 session 執行中卻還沒在畫面上看到那句時印未確認狀態 `[T] 已送出（子 session 執行中，畫面上還沒看到這句，等它停下再確認）` 並 exit 0；未送達印 `[T] 未送達：<原因>` 加畫面最後幾行並 exit 1 |
 | `console.mjs nickname --repo R <branch 或代號> <暱稱>` | 存中控台替 worktree 取的暱稱（3～5 個英文小寫字母）：`[<暱稱>] 已存暱稱：<branch>（<repo>）`；格式不對印 `[<暱稱>] 暱稱要 3～5 個英文小寫字母`、跟任何 repo 已有的暱稱或代號撞名印 `[<暱稱>] 暱稱已被使用，請換一個`，都 exit 1；這個 worktree 的 session 被別的任務認領時同樣拒絕（和封存一樣是範圍內的變更） |
+| `console.mjs commander-open --dir <任務資料夾> [--name <分頁名>] [--gen <N>]` | 只在 herdr：開一個不搶焦點的新分頁，命名 `<名稱>｜總指揮 v<N>`（名稱預設任務標題前 12 格寬，N 預設同名最高版加 1）、預綁任務、啟動總指揮 claude 並送出接手指令，等它在 transcript 出現；印 `terminal: <pane>` 與 `name: <分頁名>`。任一步失敗印 `commander-open 失敗：<步驟>：<原因>` 並 exit 1，只復原這次的預綁定，分頁留著 |
 | `watch.mjs [--baseline <快照>] [--takeover] [--takeover-global]` | 每個任務範圍一支常駐監看，未綁任務使用 global 範圍；有 session 進入待你處理的狀態就輸出回報＋完整看板並結束；暫存 worktree 的最後一個分頁關掉後，乾淨的自動移除（見 `references/ask.md`） |
 
 狀態只有五種（herdr 模式多一種 ⚠️ session 異常，需手動排程，見 `references/herdr.md`）：🔄 執行中（子 session 正在做事）、🔐 等待授權（等你允許它執行工具）、💬 等待回應（問了問題或開了選單在等你答）、⏸ 回覆完畢（這一輪回完，等你下一步指令）、💤 閒置（沒有在跑）；「待你處理」包含等待授權、等待回應、回覆完畢三種。
