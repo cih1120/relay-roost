@@ -80,16 +80,37 @@ test("待驗收 run 回報先 ack 再 accept，board 未核對數歸零且項目
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
 });
 
-test("獨立 run 的 executor 對應已計入 session 時不重複，pane handle 不冒充 session 身分", t => {
-  const task = startedTask(t);
-  const folder = readTaskFolder(task.root);
-  for (const view of [folder.view, taskStateView(folder.state)]) {
-    const session = { handle: "pane-worker", paneKey: "pane-worker", agent: { sessionId: "w1" }, status: { kind: "busy" } };
-    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [session] }).workers, 1);
-    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [{ ...session, handle: "w1", agent: { sessionId: "other" } }] }).workers, 2);
-    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [session], self: { handle: session.handle } }).workers, 1);
-  }
+const workerSession = (handle, sessionId) => ({
+  handle, paneKey: handle, agent: { sessionId }, status: { kind: "busy" },
 });
+
+for (const { title, hostIds, sessions, workers, secondRunner } of [
+  { title: "runner pane 對應已計入 session 時只算一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-runner", "real-session")], workers: 1 },
+  { title: "runner pane 沒有對應 session 時仍算一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [], workers: 1 },
+  { title: "兩個 runner pane 各自對應 session 時只算兩個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-runner", "real-session"), workerSession("pane-runner-2", "real-session-2")], workers: 2, secondRunner: true },
+  { title: "其他 pane 的 session id 恰等於 executor 別名時仍加一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-other", "w1")], workers: 2 },
+  { title: "在 owner pane 啟動的 run 與無關 session 合計兩個 worker", hostIds: { pane: "pane-commander", ownerPane: "pane-commander" }, sessions: [workerSession("pane-commander", "w1")], workers: 2 },
+  { title: "沒有 hostIds 的 run 與無關 session 合計兩個 worker", sessions: [workerSession("pane-other", "w1")], workers: 2 },
+]) {
+  test(title, t => {
+    const task = startedTask(t);
+    if (secondRunner) {
+      task.command("item", "add", "--id", "leaf-2", "--title", "第二個項目", "--criterion", "人工驗收");
+      task.command("run", "start", "--item", "leaf-2", "--id", "run-2", "--executor", "codex:w2", "--mode", "independent");
+    }
+    const folder = readTaskFolder(task.root);
+    // Use the persisted hostIds shape; launch receipts replace pane while retaining ownerPane.
+    const state = { ...folder.state, runs: folder.state.runs.map((run, index) => {
+      const row = { ...run };
+      if (hostIds) row.hostIds = { ...hostIds, pane: index ? "pane-runner-2" : hostIds.pane };
+      else delete row.hostIds;
+      return row;
+    }) };
+    for (const view of [folder.view, taskStateView(state)]) {
+      assert.equal(taskBoardModel({ folder: { ...folder, state, view }, sessions }).workers, workers);
+    }
+  });
+}
 
 test("run 已交付完成後不再計入 worker", t => {
   const task = startedTask(t);

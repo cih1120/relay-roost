@@ -231,9 +231,10 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     const countedSessions = sessions.filter(session => !isSelf(session, self));
-    const sessionIds = new Set(countedSessions.map(session => session.agent?.sessionId).filter(Boolean));
+    const sessionHandles = new Set(countedSessions.map(session => session.handle).filter(Boolean));
     const independentWorkers = list(folder.state.runs).filter(run =>
-      run.status === "running" && run.mode === "independent" && !sessionIds.has(run.executor?.id)).length;
+      run.status === "running" && run.mode === "independent" &&
+      !(run.hostIds?.pane && run.hostIds.pane !== run.hostIds.ownerPane && sessionHandles.has(run.hostIds.pane))).length;
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
       commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
