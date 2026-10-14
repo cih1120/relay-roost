@@ -6,6 +6,7 @@ import { validateTaskState as validateFork } from "./task-schema.mjs";
 import { validateTaskState as validateCore } from "./task-core-schema.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { readTaskMode } from "./task-core-home.mjs";
+import { readCommanderScope } from "./commander-scope.mjs";
 
 const FORK_COLLECTIONS = ["questions", "decisions", "authorizations", "lines", "runs", "claims"];
 const isFull = (state) => FORK_COLLECTIONS.every((name) => state?.[name] !== undefined);
@@ -56,8 +57,14 @@ export function upgradeTask(root) {
 export function taskUpgradeMain(args, env = process.env) {
   try {
     const { values } = parseArgs({ args, options: { dir: { type: "string" }, check: { type: "boolean" } } });
-    const dir = values.dir ?? (env.HERDR_PANE_ID ? null : readTaskMode(env).task);
-    if (!dir) fail("TASK_REQUIRED", "用法：task-upgrade [--dir <資料夾>] [--check]；Herdr pane 內必須明確給 --dir");
+    let dir = values.dir;
+    if (!dir && env.HERDR_PANE_ID) {
+      const scope = readCommanderScope({ env });
+      if (scope.reason || !scope.task) fail("TASK_REQUIRED", `${scope.reason ? `任務綁定失效：${scope.reason}` : "本 pane 尚未綁定任務"}；請 task-bind <資料夾> 或 --dir <資料夾>。`);
+      dir = scope.task;
+    }
+    dir ??= readTaskMode(env).task;
+    if (!dir) fail("TASK_REQUIRED", "用法：task-upgrade [--dir <資料夾>] [--check]");
     const root = fs.realpathSync(dir);
     const result = values.check ? checkTask(root) : upgradeTask(root);
     if (!result.ok) {

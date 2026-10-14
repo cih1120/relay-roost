@@ -256,12 +256,14 @@ test('Herdr pane 綁定 A 後 task-new B，之後新增項目只落在 B', t => 
   assert.equal(readTask(s.root).revision, a.revision);
 });
 
-test('完成分區 ✶ 為未核對報告數：兩個無工作線的完成項各一份未核對報告，board 與 Focus 同為 ✶2', t => {
+test('兩個無工作線的完成項驗收通過即已核對，board 與 Focus 完成分區均無未核對星號', t => {
   const s = doneStarsScenario(); t.after(s.cleanup);
-  assert.match(s.board(), /✓ 已完成 2 ✶2/);
+  assert.match(s.board(), /✓ 已完成 2(?:\n|$)/);
+  assert.doesNotMatch(s.board(), /✶ \d+ 份回報未核對/);
   const done = s.payload.taskBoard.sections.find(section => section.key === 'done');
-  assert.deepEqual(done.cards.filter(card => card.star).map(card => card.line), [null, null]);
-  assert.equal(done.stars, 2);
+  assert.deepEqual(done.cards.map(card => [card.line, card.star]), [[null, 0], [null, 0]]);
+  assert.equal(done.stars, 0);
+  assert.equal(s.payload.taskBoard.unacked, 0);
 });
 
 test('task read 生成內容未變時不重寫 board／pending-hannah／decisions／事件鏡像，遺失或損壞時補寫', async t => {

@@ -19,7 +19,7 @@ For a known existing state folder, use `task-bind <folder>`; Markdown-only folde
 
 1. Read `task read` and the current evidence. Keep stable IDs independent of names; ordering is not a dependency.
 2. Give each leaf a completion criterion, target, evidence type and verifier before work. Give the next action one executable verb and object. Keep summaries single-line and free of terminal controls; put detail in linked evidence.
-3. Submit results with `task report submit --item <id> --evidence <path> --reviewer <role>`. Attempt/spec identities default to the current item; pass `--attempt` and `--spec-revision` for a delayed result so it stays historical.
+3. Submit results with `task report submit --item <id> --evidence <path> --reviewer <role>`; evidence must be a report file (for example under `lines/`), not a generated board, pending-questions or decisions view. Attempt/spec identities default to the current item; pass `--attempt` and `--spec-revision` for a delayed result so it stays historical.
 4. The assigned reviewer runs `task report accept --id <report-id> --by <role>` or `report reject --reason <unmet condition>`. An exit code, a worker's claim or `report ack` is not acceptance. Successful acceptance completes the leaf and eligible parent in one transaction.
 5. Reopen changed scope with `task item reopen --id <id> --reason <reason>`; old results cannot complete the new attempt. Empty/all-cancelled groups are not 100% complete. Model overall acceptance as another leaf when needed.
 
@@ -35,7 +35,7 @@ Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state
 
 - `task run start --item <leaf> --label <≤12 cells> --executor codex:w1 --mode independent --next <≤26 cells>`; `task run submit --id <run> --executor codex:w1 --outcome success --evidence <path> --reviewer <role>`; `task run abort --id <run> --reason <text>` when the worker is lost or superseded (item returns to its prior status).
 - 指揮自己做的葉項：`task item start --id <leaf> [--next <≤26 cells>]`（不建 run，核心指令，reduced 也可用）；`--undo` 還原開始前的狀態（只限自己開始、狀態沒變、沒有進行中 run）。`task digest [--dir <folder>] [--section <name>]` 印一屏現況（讀取方式同 `task read`：會取鎖、可能補收並提交待收的 run 結果），被截的群組會在底部附列出其餘的指令。
-- 外派的工作：啟動前 `run start`，回來時 `run submit`；交給 worker 的交接帶它的 run id、原 executor 與含相同 `--executor` 的 `run submit` 指令。
+- 外派的工作：啟動前 `run start`，回來時 `run submit`；交給 worker 的交接帶它的 run id、原 executor 與含相同 `--executor` 的 `run submit` 指令。看板 worker 數為非總指揮 sessions 加上 running 的 independent runs；已核實在另一個 runner pane 執行、且該 pane 的 session 已計入的 run 不重複計數。
 - `task rename --title <≤30 cells>` (also on a reduced task, so an over-long title can be fixed before `task-upgrade`); `task line add --label <≤12 cells> [--worktree <path>]`; `task item update --id <leaf> --line <lineId>` (`--no-line` unbinds).
 - `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
 - `task decision record --text <≤60> --source <ref> [--supersedes <id>] [--at <past ISO>]`; the decisions view shows only decisions in force.

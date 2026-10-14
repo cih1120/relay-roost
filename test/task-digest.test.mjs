@@ -244,17 +244,21 @@ test("digest 只有檢視檔寫入失敗時仍印摘要，錯誤走 stderr、結
   assert.match(error.message, /事件鏡像/);
 });
 
-test("digest 重開後仍列未核對歷史報告，已驗收且核對者隱藏", (t) => {
-  const task = makeTask(t);
-  for (const id of ["leaf-a", "leaf-b"]) {
+test("digest 重開後列出從未驗收的歷史報告，已驗收（驗收即核對）或只核對的歷史報告隱藏", (t) => {
+  const task = makeTask(t, { leaves: ["leaf-a", "leaf-b", "leaf-c"] });
+  for (const id of ["leaf-a", "leaf-b", "leaf-c"]) {
     assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "Morgan"]).status, 0);
     const report = task.state().reports.find((entry) => entry.itemId === id);
-    assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "Morgan"]).status, 0);
-    if (id === "leaf-b") assert.equal(cli(task, ["report", "ack", "--id", report.id]).status, 0);
+    if (id === "leaf-b") assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "Morgan"]).status, 0);
+    if (id === "leaf-c") assert.equal(cli(task, ["report", "ack", "--id", report.id]).status, 0);
     assert.equal(cli(task, ["item", "reopen", "--id", id, "--reason", "重做"]).status, 0);
   }
+  const reports = task.state().reports;
+  assert.equal(reports.find((entry) => entry.itemId === "leaf-a").history, true);
+  assert.equal(reports.find((entry) => entry.itemId === "leaf-b").ack, true);
   const result = digest(task, ["--section", "reports"]);
   assert.equal(result.status, 0, result.out);
   assert.match(result.out, /leaf-a.*history.*not acked/);
   assert.doesNotMatch(result.out, /leaf-b/);
+  assert.doesNotMatch(result.out, /leaf-c/);
 });

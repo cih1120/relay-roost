@@ -79,6 +79,7 @@ export function acceptReport(root, state, report, by, now) {
   if (item.review.reviewer !== by) fail("REVIEWER_MISMATCH", "必須由指定驗收者驗收");
   if (report.outcome !== "success" || report.unmetCriteria?.length || unmetMechanical(root, item, report).length) fail("UNMET_CRITERIA", "完成條件尚未滿足");
   report.acceptance = { status: "accepted", by, at: now };
+  report.ack = true;
   item.status = "done";
   item.nextAction = "保留完成證據";
   delete item.review;

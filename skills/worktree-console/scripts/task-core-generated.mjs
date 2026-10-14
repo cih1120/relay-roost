@@ -5,7 +5,7 @@ import { computeProgress } from "./task-core-schema.mjs";
 import { currentReport, isRemoteEvidence } from "./task-completion.mjs";
 
 const historical = (state, report) => !!report.history || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
-// Acceptance does not mark a report read: ★ follows ack alone, and history never claims the current ★.
+// Explicit acceptance also acknowledges the report; ★ follows ack, and history never claims the current ★.
 const unread = (state, report) => !report.ack && !historical(state, report);
 
 export function taskTree(state) {
@@ -35,7 +35,7 @@ export function renderTaskGraph(state, { timeline = true, graph = true, glyphs =
   if (timeline) { lines.push("", "時間線（已提交事件）"); for (const event of view.timeline) lines.push(`${event.occurredAt} r${event.revision} ${event.command ?? "更新"}${event.result?.id ? `（${event.result.id}）` : ""}`); }
   return lines.join("\n");
 }
-function resolvedPath(file) {
+export function resolvedPath(file) {
   try { return fs.realpathSync(file); }
   catch (error) {
     // Neither missing entries nor children of a regular file can exist; resolve the parent to preserve aliases.
