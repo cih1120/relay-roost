@@ -84,9 +84,12 @@ const workerSession = (handle, sessionId) => ({
   handle, paneKey: handle, agent: { sessionId }, status: { kind: "busy" },
 });
 
-for (const { title, hostIds, sessions, workers, secondRunner } of [
+for (const { title, hostIds, sessions, self, workers, secondRunner } of [
   { title: "runner pane 對應已計入 session 時只算一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-runner", "real-session")], workers: 1 },
   { title: "runner pane 沒有對應 session 時仍算一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [], workers: 1 },
+  { title: "未 launch 的 run 即使來源 pane session 已計入仍加一個 worker", hostIds: { pane: "pane-source" }, sessions: [workerSession("pane-source", "source-session")], workers: 2 },
+  { title: "未 launch 的 run 來源為總指揮自己的 pane 時只計入 run", hostIds: { pane: "pane-commander" }, sessions: [workerSession("pane-commander", "commander-session")], self: { handle: "pane-commander" }, workers: 1 },
+  { title: "launch receipt 尚未合併時來源 pane session 與 run 分別計入 worker", hostIds: { pane: "pane-owner", ownerPane: "pane-owner" }, sessions: [workerSession("pane-owner", "owner-session")], workers: 2 },
   { title: "兩個 runner pane 各自對應 session 時只算兩個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-runner", "real-session"), workerSession("pane-runner-2", "real-session-2")], workers: 2, secondRunner: true },
   { title: "其他 pane 的 session id 恰等於 executor 別名時仍加一個 worker", hostIds: { pane: "pane-runner", ownerPane: "pane-commander" }, sessions: [workerSession("pane-other", "w1")], workers: 2 },
   { title: "在 owner pane 啟動的 run 與無關 session 合計兩個 worker", hostIds: { pane: "pane-commander", ownerPane: "pane-commander" }, sessions: [workerSession("pane-commander", "w1")], workers: 2 },
@@ -107,7 +110,7 @@ for (const { title, hostIds, sessions, workers, secondRunner } of [
       return row;
     }) };
     for (const view of [folder.view, taskStateView(state)]) {
-      assert.equal(taskBoardModel({ folder: { ...folder, state, view }, sessions }).workers, workers);
+      assert.equal(taskBoardModel({ folder: { ...folder, state, view }, sessions, self }).workers, workers);
     }
   });
 }

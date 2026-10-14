@@ -234,7 +234,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     const sessionHandles = new Set(countedSessions.map(session => session.handle).filter(Boolean));
     const independentWorkers = list(folder.state.runs).filter(run =>
       run.status === "running" && run.mode === "independent" &&
-      !(run.hostIds?.pane && run.hostIds.pane !== run.hostIds.ownerPane && sessionHandles.has(run.hostIds.pane))).length;
+      !(run.hostIds?.ownerPane && run.hostIds.pane && run.hostIds.pane !== run.hostIds.ownerPane && sessionHandles.has(run.hostIds.pane))).length;
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
       commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
