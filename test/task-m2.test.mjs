@@ -674,8 +674,8 @@ function brokenChain(t) {
       agents: panes.map(({ pane: pane_id, identity: { id } }) => ({ pane_id, agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: id } })),
     }));
   };
-  const bind = (pane, boundTask = root) => fs.writeFileSync(path.join(registry, `${pane.replace(/:/g, "_")}.json`), JSON.stringify({ host: "herdr", handle: pane, task: boundTask,
-    scope: { socket_path: socket, session: "test" }, session_id: null, at: Date.now() / 1000 }));
+  const bind = (pane, boundTask = root, session = panes.find((entry) => entry.pane === pane)?.identity.id ?? stranger.id) => fs.writeFileSync(path.join(registry, `${pane.replace(/:/g, "_")}.json`), JSON.stringify({ host: "herdr", handle: pane, task: boundTask,
+    scope: { socket_path: socket, session: "test" }, session_id: session, at: Date.now() / 1000 }));
   const saved = Object.fromEntries(["HERDR_BIN", "FAKE_HERDR_DIR", "HERDR_SOCKET_PATH", "HERDR_SESSION", "COMMANDER_REGISTRY_DIR"].map((key) => [key, process.env[key]]));
   Object.assign(process.env, { HERDR_BIN: fileURLToPath(new URL("./fixtures/worktree-console/fake-herdr.mjs", import.meta.url)), FAKE_HERDR_DIR: host,
     HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", COMMANDER_REGISTRY_DIR: registry });
@@ -684,6 +684,45 @@ function brokenChain(t) {
   const begin = (pane, identity) => beginTaskHandoff(root, identity, `handoff:${identity.id}`, ids(pane, identity));
   return { ...task, live, bind, begin };
 }
+
+test("M2 同 pane 舊登記 session 與新 live session 不得接管", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("new:pane", stranger);
+  for (const session of [owner.id, null]) {
+    bind("new:pane", root, session);
+    assert.throws(() => begin("new:pane", stranger), { code: "OWNER_MISMATCH" });
+    assert.equal(readTask(root).claims.length, 1);
+  }
+});
+
+test("M2 現任已換人尚未 adoption，舊 successor 不得 relay", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("next:pane", successor);
+  bind("next:pane", root, stranger.id);
+  live("new:pane", stranger);
+  bind("new:pane");
+  assert.throws(() => begin("next:pane", successor), { code: "OWNER_MISMATCH" });
+  assert.equal(readTask(root).claims.length, 1);
+  assert.equal(begin("new:pane", stranger).claim.generation, 1);
+});
+
+test("M2 證明後換綁定，鎖內不得保留下一代交棒", (t) => {
+  const { root, live, bind, begin } = brokenChain(t);
+  live("new:pane", stranger);
+  bind("new:pane");
+  const read = fs.readFileSync;
+  let changed = false;
+  t.mock.method(fs, "readFileSync", function (file, ...args) {
+    if (!changed && file === path.join(root, "task-state.json") && fs.existsSync(path.join(root, ".console/transaction.lock"))) {
+      changed = true;
+      bind("new:pane", path.join(root, "other-task"));
+    }
+    return read.call(this, file, ...args);
+  });
+  assert.throws(() => begin("new:pane", stranger), { code: "OWNER_MISMATCH" });
+  assert.equal(changed, true, "取得交易鎖時已換綁定");
+  assert.equal(readTask(root).claims.length, 1);
+});
 
 test("bound commander adopts a chain broken outside the mod", (t) => {
   const { root, live, bind, begin } = brokenChain(t);
@@ -697,7 +736,9 @@ test("bound commander adopts a chain broken outside the mod", (t) => {
   const third = { host: "herdr", id: "third-session" };
   recordHandoff(root, context.claim.id, stranger, { phase: "launched", successor: third });
   acceptHandoff(root, context.claim.id, third);
-  const relay = beginTaskHandoff(root, third, `handoff:${third.id}`, {});
+  live("third:pane", third);
+  bind("third:pane");
+  const relay = begin("third:pane", third);
   assert.equal(relay.claim.generation, 2);
   assert.equal(relay.claim.adoptedFrom, undefined);
 });

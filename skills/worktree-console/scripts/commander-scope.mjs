@@ -197,7 +197,7 @@ export function currentCommander(task, { pane, session, socket, scope = "" } = {
   const registry = readCommanderScope({ env, selfHandle: pane, sessionId: session, socketPath: socket, socketSession: scope });
   if (registry.reason) return false;
   const binding = registry.entries.find((r) => r.handle === pane && r.scope.socket_path === normalize(socket) && r.scope.session === scope);
-  if (!binding || taskIdentity(binding.task, env) !== taskIdentity(normalize(task), env)) return false;
+  if (!binding || binding.session_id !== session || taskIdentity(binding.task, env) !== taskIdentity(normalize(task), env)) return false;
   const agent = snapshot?.agents?.find((entry) => entry.pane_id === pane);
   return agent?.agent_session?.kind === "id" && agent.agent_session.value === session;
 }

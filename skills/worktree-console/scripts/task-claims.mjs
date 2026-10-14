@@ -27,14 +27,17 @@ export function prepareHandoff(root, request) {
   return reserveHandoff(root, request, false);
 }
 
-// Only for a caller already proven to be the task's current commander (see beginTaskHandoff): it takes over a
-// confirmed chain whose recorded successor never handed off through the mod. `handoff prepare` cannot reach it.
-export function adoptHandoff(root, request) {
-  return reserveHandoff(root, request, true);
+// The host proof is acquired inside the reservation lock, never carried in as a boolean.
+export function reserveCommanderHandoff(root, request, prove) {
+  return reserveHandoff(root, request, prove);
 }
 
-function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }, adopt) {
+function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }, prove) {
   return mutate(root, owner, (state) => {
+    const chain = state.claims.filter((claim) => claim.role === role);
+    const previous = chain.sort((a, b) => b.generation - a.generation)[0];
+    const continuing = !!prove && previous?.phase === "confirmed" && !sameIdentity(previous.owner, owner);
+    if (prove) sourceGeneration = continuing ? previous.generation + 1 : previous?.generation ?? 0;
     const existing = state.claims.find((claim) => claim.role === role && claim.generation === sourceGeneration);
     const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
     if (existing) {
@@ -42,14 +45,13 @@ function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner,
       if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
     }
     checkQueueOwner(state, owner);
-    const chain = state.claims.filter((claim) => claim.role === role);
-    const previous = chain.sort((a, b) => b.generation - a.generation)[0];
+    if (continuing && !prove(previous)) fail("OWNER_MISMATCH", "交棒來源不是本任務現任總指揮");
     // A session the chain already named (as owner or successor) was superseded; it cannot adopt the chain back.
-    const adopting = adopt && !existing && previous && !chain.some((claim) => sameIdentity(claim.owner, owner) || sameIdentity(claim.successor, owner));
+    const adopting = continuing && !existing && !chain.some((claim) => sameIdentity(claim.owner, owner) || sameIdentity(claim.successor, owner));
     if (previous && previous !== existing && (previous.phase !== "confirmed" || sourceGeneration !== previous.generation + 1 || !(adopting || sameIdentity(previous.successor, owner)))) {
       fail("GENERATION_CONFLICT", "交棒 generation 或 owner 不符");
     }
-    if (adopt && !adopting) fail("GENERATION_CONFLICT", "接管須接在已確認的交棒之後");
+    if (continuing && !sameIdentity(previous.successor, owner) && !adopting) fail("GENERATION_CONFLICT", "接管須接在已確認的交棒之後");
     if (!previous && sourceGeneration !== 0) fail("GENERATION_CONFLICT", "首個交棒須從 generation 0 開始");
     if (typeof requestId !== "string" || !requestId.trim()) fail("REQUEST_REQUIRED", "交棒須提供 requestId");
     return { commandId: `claim:${id}:prepare`, apply(next, now) {

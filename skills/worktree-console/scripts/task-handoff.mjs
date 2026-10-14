@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readTask, withTaskLock, fail } from "./task-store.mjs";
-import { prepareHandoff, adoptHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
+import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
 import { currentCommander } from "./commander-scope.mjs";
 import { protectOwnerRuns } from "./task-runs.mjs";
 import { validateTaskState } from "./task-schema.mjs";
@@ -26,12 +26,9 @@ function provenCommander(root, owner, hostIds = {}) {
 // Legacy task folders and non-task sessions keep their existing host flow.
 export function beginTaskHandoff(root, owner, requestId, hostIds, role = "commander") {
   if (!root || !fs.existsSync(path.join(root, "task-state.json"))) return null;
-  const state = readTask(root);
-  const previous = state.claims.filter((claim) => claim.role === role).sort((a, b) => b.generation - a.generation)[0];
-  const relay = previous?.phase === "confirmed" && sameIdentity(previous.successor, owner);
-  const adopt = !relay && previous?.phase === "confirmed" && !sameIdentity(previous.owner, owner) && provenCommander(root, owner, hostIds);
-  const request = { owner, role, sourceGeneration: relay || adopt ? previous.generation + 1 : previous?.generation ?? 0, requestId, hostIds, reason: "接續任務" };
-  const result = adopt ? adoptHandoff(root, request) : prepareHandoff(root, request);
+  const request = { owner, role, requestId, hostIds, reason: "接續任務" };
+  const result = reserveCommanderHandoff(root, request, (previous) =>
+    owner.host !== "herdr" || role !== "commander" ? sameIdentity(previous.successor, owner) : provenCommander(root, owner, hostIds));
   return { root, owner, ...result };
 }
 
