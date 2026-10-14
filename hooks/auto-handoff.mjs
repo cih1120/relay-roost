@@ -351,7 +351,7 @@ function remindReason(p) {
   return `自動交棒：還沒看到交棒說明 ${p.note}。請現在用 Write 寫好（內容要求同上一則），寫完就結束這一輪；再停一次仍沒有檔案，hook 會自己擷取一份並照樣交棒。`;
 }
 
-const CONSOLE_SCRIPT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "skills", "worktree-console", "scripts", "console.mjs");
+export const CONSOLE_SCRIPT = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "skills", "worktree-console", "scripts", "console.mjs");
 
 export function takeoverInstruction({ note, question, goal, role = { kind: "none" }, consoleScript = CONSOLE_SCRIPT, cache = false }) {
   const legacy = role.kind === "legacy" && role.console;

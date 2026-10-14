@@ -1471,7 +1471,7 @@ function prune() {
 
 async function commanderOpenCommand() {
   const { commanderOpen } = await import("./commander-open.mjs");
-  process.exit(await commanderOpen({ dir: values.dir, name: values.name, gen: values.gen }));
+  process.exit(await commanderOpen({ dir: values.dir, name: values.name, gen: values.gen, notes: values.notes }));
 }
 
 const commands = {

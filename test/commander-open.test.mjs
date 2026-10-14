@@ -45,7 +45,7 @@ function fixture(t, { labels = [], transcripts = true } = {}) {
   const calls = () => fs.readFileSync(path.join(herdrDir, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const sends = () => { try { return fs.readFileSync(path.join(herdrDir, "sends.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
   const bindingFile = (pane) => path.join(registry, `${registryKey({ ...env, HERDR_PANE_ID: pane })}.json`);
-  return { dir, task, cwd, env, registry, run, state, calls, sends, bindingFile };
+  return { nextPane: "w1:p101", dir, task, cwd, env, registry, run, state, calls, sends, bindingFile };
 }
 
 const newPanes = (f) => f.state().panes.filter((p) => p.pane_id !== "w1:p1" && !/^w1:p5\d$/.test(p.pane_id));
@@ -55,7 +55,7 @@ test("opens a named tab, binds the task and sends the takeover instruction", (t)
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
   const [pane] = newPanes(f);
-  const name = "把結帳占用提｜總指揮 v1";
+  const name = "把結帳占用…｜總指揮 v1";
   assert.match(res.out, new RegExp(`^terminal: ${pane.pane_id}\\nname: ${name}\\n$`));
   assert.equal(pane.label, name);
   assert.equal(pane.cwd, f.cwd);
@@ -68,16 +68,16 @@ test("opens a named tab, binds the task and sends the takeover instruction", (t)
   assert.equal(binding.handle, pane.pane_id);
   const [prompt] = f.sends().filter((s) => s.via === "prompt");
   assert.equal(prompt.pane, pane.pane_id);
-  assert.ok(prompt.text.startsWith(`${TAKEOVER_HEAD}你是這個任務的總指揮：載入 commander skill，照它的 Takeover 接手：`));
-  assert.ok(prompt.text.includes(`task-bind ${f.task}`) && prompt.text.includes("task digest"));
+  assert.ok(prompt.text.startsWith(`${TAKEOVER_HEAD}你是這個任務的總指揮：載入 commander skill，照它的 Takeover 接手：`.replace("你是這個任務", `你是 ${name}。你是這個任務`)));
+  assert.ok(prompt.text.includes(`task-bind ${f.task}`) && prompt.text.includes("task digest") && !prompt.text.includes("--section"));
   assert.ok(prompt.registryHandles.includes(pane.pane_id), "the pane is bound before it reads the instruction");
 });
 
 test("generation follows the highest existing commander tab", (t) => {
-  const f = fixture(t, { labels: ["把結帳占用提｜總指揮 v2", "把結帳占用提｜總指揮 v7", "別的任務｜總指揮 v9", "把結帳占用提｜總指揮 v3（已交接）"] });
+  const f = fixture(t, { labels: ["把結帳占用…｜總指揮 v2", "把結帳占用…｜總指揮 v7", "別的任務｜總指揮 v9", "把結帳占用…｜總指揮 v3（已交接）"] });
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
-  assert.match(res.out, /name: 把結帳占用提｜總指揮 v8\n/);
+  assert.match(res.out, /name: 把結帳占用…｜總指揮 v8\n/);
 });
 
 test("--name and --gen override the defaults", (t) => {
@@ -110,11 +110,13 @@ test("outside Herdr it refuses", (t) => {
 test("a pane that already has a binding entry is not overwritten", (t) => {
   const f = fixture(t);
   const file = f.bindingFile("w1:p101");
+  assert.equal(f.nextPane, "w1:p101");
   fs.mkdirSync(f.registry, { recursive: true });
   fs.writeFileSync(file, '{"stale":true}\n');
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
   assert.equal(fs.readFileSync(file, "utf8"), '{"stale":true}\n');
+  assert.equal(newPanes(f)[0].pane_id, "w1:p101", "the pane that was protected is the one opened");
 });
 
 test("a takeover that never arrives exits 1 and names the step", (t) => {
@@ -125,4 +127,66 @@ test("a takeover that never arrives exits 1 and names the step", (t) => {
   const [pane] = newPanes(f);
   assert.ok(pane, "the tab stays");
   assert.equal(fs.existsSync(f.bindingFile(pane.pane_id)), false, "this run's pre-binding is undone");
+});
+
+test("existing labels in every real shape count toward the generation", (t) => {
+  const f = fixture(t, { labels: ["結帳｜總指揮 v166", "結帳總指揮v168", "結帳｜總指揮 v167（已交接）", "結帳總指揮v1x"] });
+  const res = f.run("--dir", f.task, "--name", "結帳");
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /name: 結帳｜總指揮 v169\n/);
+});
+
+test("a --gen that already exists is refused", (t) => {
+  const f = fixture(t, { labels: ["結帳總指揮v168", "結帳｜總指揮 v5（已交接）"] });
+  for (const gen of ["168", "5"]) {
+    const res = f.run("--dir", f.task, "--name", "結帳", "--gen", gen);
+    assert.equal(res.code, 1, res.out + res.err);
+    assert.match(res.out, /commander-open 失敗：決定分頁名稱：.*v\d+ 已存在/);
+  }
+  assert.equal(newPanes(f).length, 0);
+});
+
+test("a long title becomes 11 cells plus an ellipsis, and that form is what generation matches", (t) => {
+  const f = fixture(t, { labels: ["把結帳占用…｜總指揮 v3"] });
+  const res = f.run("--dir", f.task);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /name: 把結帳占用…｜總指揮 v4\n/);
+});
+
+test("--notes puts the README line 1 instruction in", (t) => {
+  const f = fixture(t);
+  const notes = path.join(f.dir, "notes");
+  const res = f.run("--dir", f.task, "--notes", notes);
+  assert.equal(res.code, 0, res.out + res.err);
+  const [prompt] = f.sends().filter((s) => s.via === "prompt");
+  assert.ok(prompt.text.includes(`${notes}/README.md 第 1 行`) && prompt.text.includes("把結帳占用…｜總指揮 v1"));
+  const plain = fixture(t);
+  assert.equal(plain.run("--dir", plain.task).code, 0);
+  assert.ok(!plain.sends().find((x) => x.via === "prompt").text.includes("README.md 第 1 行"));
+});
+
+test("the undo keeps a binding whose entry already has a session id", (t) => {
+  const f = fixture(t, { transcripts: false });
+  const wrapper = path.join(f.dir, "wrap-herdr.mjs");
+  fs.writeFileSync(wrapper, `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+const args = process.argv.slice(2);
+const res = spawnSync(process.execPath, [${JSON.stringify(fakeHerdr)}, ...args], { encoding: "utf8" });
+if (args[0] === "agent" && args[1] === "start") {
+  const file = ${JSON.stringify(f.bindingFile("w1:p101"))};
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), session_id: "the-new-session" }) + "\\n");
+}
+process.stdout.write(res.stdout);
+process.stderr.write(res.stderr);
+process.exit(res.status);
+`);
+  fs.chmodSync(wrapper, 0o755);
+  f.env.HERDR_BIN = wrapper;
+  const res = f.run("--dir", f.task);
+  assert.equal(res.code, 1);
+  assert.match(res.out, /確認接手指令送達/);
+  assert.equal(newPanes(f)[0].pane_id, "w1:p101");
+  assert.equal(JSON.parse(fs.readFileSync(f.bindingFile("w1:p101"), "utf8")).session_id, "the-new-session");
+  assert.ok(!res.out.includes("已移除這次的預綁定"));
 });
