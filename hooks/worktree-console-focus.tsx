@@ -80,8 +80,8 @@ type Focus = {
 type Tab = 'task' | 'todo' | 'pending' | 'all' | 'hidden' | 'idle'
 type RuleMark = { arrow: '↑' | '↓'; n: number; show: boolean }
 
-const POLL_MS = 5_000
-const IDLE_EVERY = 3
+export const POLL_MS = 15_000
+const IDLE_EVERY = 4
 const PANE = 'worktree-console-pending'
 const PANE_TITLE = '中控台'
 const QUEUE_MAX = 7
@@ -715,13 +715,19 @@ async function apply($: EngineInterface, next: Focus) {
   $.ui.invalidate('ui.render')
 }
 
+// Each `console.mjs focus` costs real CPU, so a slow machine must not stack polls: the timer skips a tick while one runs.
+let polling = 0
+
 async function poll($: EngineInterface) {
   let next: Focus = { active: false }
+  polling += 1
   try {
     next = JSON.parse((await run($, ['focus', ...(sessionId ? ['--session', sessionId] : [])])).stdout)
   } catch {
     // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
     if (focus.taskBoard) return
+  } finally {
+    polling -= 1
   }
   await apply($, next)
 }
@@ -857,7 +863,7 @@ export const register: Register = on => {
       void poll($)
       $.clock.every(POLL_MS, () => {
         tick += 1
-        if (focus.active || tick % IDLE_EVERY === 0) void poll($)
+        if (polling === 0 && (focus.active || tick % IDLE_EVERY === 0)) void poll($)
       })
     }
     return next(e)
