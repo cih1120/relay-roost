@@ -230,11 +230,15 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
+    const countedSessions = sessions.filter(session => !isSelf(session, self));
+    const sessionIds = new Set(countedSessions.map(session => session.agent?.sessionId).filter(Boolean));
+    const independentWorkers = list(folder.state.runs).filter(run =>
+      run.status === "running" && run.mode === "independent" && !sessionIds.has(run.executor?.id)).length;
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
       commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
-      orphanReports: [], workers: sessions.filter(session => !isSelf(session, self)).length,
+      orphanReports: [], workers: countedSessions.length + independentWorkers,
       sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,
       runAlerts: folder.runAlerts ?? [], problems: [...folder.problems, ...(folder.runAlerts ?? []).flatMap(run => [`${run.status === "interrupted" ? "! 執行中斷" : "? 執行狀態未確認"} ${run.id} ${run.title}`, `下一步：${run.nextAction}`])], facts,
     };

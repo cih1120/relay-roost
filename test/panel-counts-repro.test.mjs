@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
 import { makeTask, cli, consoleScript } from "./fixtures/task-cli.mjs";
 import { readTaskFolder } from "../skills/worktree-console/scripts/task-board.mjs";
 import { taskBoardModel } from "../skills/worktree-console/scripts/task-view.mjs";
+import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
 
-function startedTask(t) {
+function startedTask(t, mode = "independent") {
   const task = makeTask(t, { leaves: [] });
   const command = (...args) => {
     const result = cli(task, args);
@@ -25,7 +26,7 @@ function startedTask(t) {
   command("line", "add", "--id", "line-1", "--label", "重現工作線");
   command("item", "add", "--id", "leaf", "--title", "重現項目", "--criterion", "人工驗收");
   command("item", "update", "--id", "leaf", "--line", "line-1");
-  command("run", "start", "--item", "leaf", "--id", "run-1", "--executor", "codex:w1", "--mode", "independent");
+  command("run", "start", "--item", "leaf", "--id", "run-1", "--executor", "codex:w1", "--mode", mode);
   const model = () => taskBoardModel({ folder: readTaskFolder(task.root) });
   const board = () => console("board");
   const submit = () => {
@@ -40,9 +41,7 @@ function startedTask(t) {
   return { ...task, command, model, board, submit };
 }
 
-test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應為一", {
-  todo: "worker 數只計 session，未計入仍執行中的獨立 run",
-}, t => {
+test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應為一", t => {
   const task = startedTask(t);
   assert.equal(task.state().runs[0].status, "running");
   assert.equal(task.state().items[0].lineId, "line-1");
@@ -54,13 +53,12 @@ test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應�
   assert.match(board, /本任務：總指揮＋1 個 worker/);
 });
 
-test("待驗收 run 回報直接 accept 後，board 未核對數應由一降至零", {
-  todo: "accept 只更新驗收狀態，未核對數仍讀取 ack",
-}, t => {
+test("待驗收 run 回報直接 accept 後，board 未核對數應由一降至零", t => {
   const task = startedTask(t);
   const id = task.submit();
   task.command("report", "accept", "--id", id, "--by", "Morgan");
   assert.equal(task.state().reports[0].acceptance.status, "accepted");
+  assert.equal(task.state().reports[0].ack, true);
   assert.equal(task.state().items[0].status, "done");
   const board = task.board();
   t.diagnostic(board);
@@ -77,6 +75,46 @@ test("待驗收 run 回報先 ack 再 accept，board 未核對數歸零且項目
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
   task.command("report", "accept", "--id", id, "--by", "Morgan");
   assert.equal(task.state().items[0].status, "done");
+  assert.equal(task.state().reports[0].ack, true);
   assert.equal(task.model().unacked, 0);
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
 });
+
+test("獨立 run 的 executor 對應已計入 session 時不重複，pane handle 不冒充 session 身分", t => {
+  const task = startedTask(t);
+  const folder = readTaskFolder(task.root);
+  for (const view of [folder.view, taskStateView(folder.state)]) {
+    const session = { handle: "pane-worker", paneKey: "pane-worker", agent: { sessionId: "w1" }, status: { kind: "busy" } };
+    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [session] }).workers, 1);
+    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [{ ...session, handle: "w1", agent: { sessionId: "other" } }] }).workers, 2);
+    assert.equal(taskBoardModel({ folder: { ...folder, view }, sessions: [session], self: { handle: session.handle } }).workers, 1);
+  }
+});
+
+test("run 已交付完成後不再計入 worker", t => {
+  const task = startedTask(t);
+  task.submit();
+  assert.equal(task.state().runs[0].status, "completed");
+  assert.equal(task.model().workers, 0);
+  assert.match(task.board(), /本任務：總指揮＋0 個 worker/);
+});
+
+test("執行中的 session-bound run 不額外計入 worker", t => {
+  const task = startedTask(t, "session-bound");
+  assert.equal(task.state().runs[0].status, "running");
+  assert.equal(task.model().workers, 0);
+  assert.match(task.board(), /本任務：總指揮＋0 個 worker/);
+});
+
+for (const ack of [false, true]) {
+  test(`reject 保留原本${ack ? "已" : "未"}核對狀態`, t => {
+    const task = startedTask(t);
+    const id = task.submit();
+    if (ack) task.command("report", "ack", "--id", id);
+    task.command("report", "reject", "--id", id, "--by", "Morgan", "--reason", "缺少邊界結果");
+    assert.equal(task.state().reports[0].acceptance.status, "rejected");
+    assert.equal(task.state().reports[0].ack, ack);
+    assert.equal(task.state().items[0].status, "blocked");
+    assert.equal(task.model().unacked, ack ? 0 : 1);
+  });
+}

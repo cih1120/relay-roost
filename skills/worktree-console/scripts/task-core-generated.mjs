@@ -5,7 +5,7 @@ import { computeProgress } from "./task-core-schema.mjs";
 import { currentReport, isRemoteEvidence } from "./task-completion.mjs";
 
 const historical = (state, report) => !!report.history || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
-// Acceptance does not mark a report read: ★ follows ack alone, and history never claims the current ★.
+// Explicit acceptance also acknowledges the report; ★ follows ack, and history never claims the current ★.
 const unread = (state, report) => !report.ack && !historical(state, report);
 
 export function taskTree(state) {
