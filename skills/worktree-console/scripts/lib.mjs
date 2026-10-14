@@ -1104,8 +1104,9 @@ export function snapshot(rows) {
   return snap;
 }
 
+// An empty snapshot prints "-": an empty argument is dropped by a console re-arming from the line, and without --baseline the watcher takes the restart for a fresh start.
 export function formatBaseline(snap) {
-  return [...snap].map(([k, v]) => `${k}=${v}`).join(",");
+  return snap.size === 0 ? "-" : [...snap].map(([k, v]) => `${k}=${v}`).join(",");
 }
 
 export function parseBaseline(text) {

@@ -38,6 +38,8 @@ import {
   ticketFromBranch,
   ticketKeys,
   collect,
+  formatBaseline,
+  parseBaseline,
   reportLines,
   sessionTag,
 } from "../skills/worktree-console/scripts/lib.mjs";
@@ -2725,6 +2727,47 @@ test("蒸餾提醒：保存的對話紀錄滿 20 份時 watcher 印一行提醒�
   assert.match(run("watch.mjs", [], { dir, env }).lines[0], /^\[蒸餾\]/, "中控台重啟（不帶 baseline）再提醒");
   assert.match(run("console.mjs", ["distilled"], { dir, env }).out, /^\[蒸餾\] 已標記處理到第 20 份/);
   assert.ok(!run("watch.mjs", [], { dir, env }).out.includes("[蒸餾]"));
+});
+
+test("蒸餾提醒：範圍內沒有 session 時 baseline 行仍帶得回去，照 skill 重掛不再印提醒、繼續監看", () => {
+  const log = fs.mkdtempSync(path.join(tmp, "distill-empty-log-"));
+  fs.mkdirSync(path.join(log, ".state"), { recursive: true });
+  fs.writeFileSync(path.join(log, ".state", "archive.json"), JSON.stringify({ order: Array.from({ length: 20 }, (_, i) => `sid-${i}`), sources: {} }));
+  const dir = fake({ mutatePs: (ps) => { for (const w of ps.result.worktrees) w.agents = []; } });
+  const env = { WORKTREE_CONSOLE_LOG_DIR: log, WATCH_TIMEOUT_MS: "5000", WATCH_INTERVAL_MS: "30", WORKTREE_CONSOLE_HOME: path.join(tmp, "home-empty") };
+  const first = run("watch.mjs", [], { dir, env });
+  assert.match(first.lines[0], /^\[蒸餾\]/);
+  assert.equal(first.lines.at(-1), "baseline: -");
+  const printed = first.lines.at(-1).slice("baseline: ".length);
+  const polls = () => fs.readFileSync(path.join(dir, "calls.log"), "utf8").split("\n").filter((line) => line === "worktree ps").length;
+  const beforeRestart = polls();
+  const again = run("watch.mjs", ["--baseline", printed], { dir, env });
+  assert.equal(again.code, 0, again.err);
+  assert.ok(polls() - beforeRestart >= 3, "重掛後至少輪詢三次");
+  assert.ok(!again.out.includes("[蒸餾]"), again.out);
+  assert.match(again.out, /\[watch\] timeout/, "持續監看到時限");
+});
+
+test("空 baseline 重掛：範圍內已在等回答的 session 第一輪就回報", () => {
+  const dir = fake({ mutatePs: (ps) => {
+    for (const w of ps.result.worktrees) {
+      if (w.path.endsWith("proj-101-login")) {
+        w.agents = [w.agents[0]];
+        Object.assign(w.agents[0], { state: "done", toolName: null, lastAssistantMessage: "要順便改註冊頁嗎？" });
+      } else w.agents = [];
+    }
+  } });
+  const res = run("watch.mjs", ["--baseline", "-"], { dir, env: { WATCH_TIMEOUT_MS: "5000" } });
+  assert.equal(res.code, 0, res.err);
+  assert.deepEqual(blocks(res.out).reports, [["### 💬 PROJ-101 等你回應", "", "> 要順便改註冊頁嗎？"]]);
+  assert.equal(fs.readFileSync(path.join(dir, "calls.log"), "utf8").split("\n").filter((line) => line === "worktree ps").length, 1, "第一輪就回報，不等下一輪");
+});
+
+test("baseline 格式：空字串與空快照標記都讀成空快照，含連字號的 key 往返不變", () => {
+  for (const text of ["", "-", " - "]) assert.deepEqual(parseBaseline(text), new Map(), `空快照：${JSON.stringify(text)}`);
+  const snap = new Map([["-", "waiting"], ["a-b", "permission"]]);
+  assert.deepEqual(parseBaseline(formatBaseline(snap)), snap);
+  assert.equal(formatBaseline(new Map()), "-");
 });
 
 test("中控台登記：只是跑 board 或 watcher 的開發 session（含共用 session 編號的子代理）不登記成中控台——過程紀錄與 consoles.json 都不登記；載入過 worktree-console skill 的才登記，看板照樣排除自己的分頁", () => {

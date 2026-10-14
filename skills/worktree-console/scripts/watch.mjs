@@ -40,6 +40,7 @@ const { values } = parseArgs({
 });
 
 const INTERVAL = Number(process.env.WATCH_INTERVAL_MS || 10_000);
+const SCOPE_RETRY_INTERVAL = Number(process.env.WATCH_SCOPE_RETRY_MS || 200);
 const TIMEOUT = Number(process.env.WATCH_TIMEOUT_MS || 110 * 60_000);
 
 // Resolve the console session from the first snapshot before choosing its lock.
@@ -49,8 +50,8 @@ let unreachable = null;
 
 function poll() {
   try {
-    // Registering waits for the lock: a refused takeover must leave the pane out of consoles.json and managed state.
-    return collect(null, { withStage: false, register: !!scope });
+    // Scope must be confirmed before any snapshot is registered.
+    return collect(null, { withStage: false, register: false });
   } catch (error) {
     if (error.unsupported) {
       console.log(`[watch] ${error.message}`);
@@ -67,10 +68,22 @@ const started = Date.now();
 let first = true;
 
 for (;;) {
-  const data = poll();
+  let data = poll();
+  for (let retry = 0; data?.scope.reason && retry < 3; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, SCOPE_RETRY_INTERVAL));
+    data = poll();
+  }
   if (!data) {
     console.log(`[watch] ${unreachable}-unreachable`);
     process.exit(0);
+  }
+  if (data.scope.reason) {
+    console.log(`[watch] 任務範圍無法確認：${data.scope.reason}`);
+    process.exit(1);
+  }
+  if (scope && data.scope.key !== scope.key) {
+    console.log(`[watch] 任務範圍已變更：${scope.key} → ${data.scope.key}，停止 watcher`);
+    process.exit(1);
   }
   if (!scope) {
     scope = data.scope;
@@ -80,7 +93,7 @@ for (;;) {
       process.exit(1);
     }
     if (scope.key === "global" && values.takeover && !values["takeover-global"]) {
-      console.log(scope.reason ? `[watch] 拒絕接手：無法確認這個分頁的任務範圍（${scope.reason}），--takeover 不接手 global 範圍的 watcher。先修好任務登記再試；確定要接手全機中控台才用 --takeover-global（使用者明說才用）` : "[watch] 拒絕接手：這個分頁沒有綁定任務，--takeover 只接手自己任務的 watcher。這個分頁是某個任務的總指揮就先 console.mjs task-bind <資料夾>；確定要接手全機中控台才用 --takeover-global（使用者明說才用）");
+      console.log("[watch] 拒絕接手：這個分頁沒有綁定任務，--takeover 只接手自己任務的 watcher。這個分頁是某個任務的總指揮就先 console.mjs task-bind <資料夾>；確定要接手全機中控台才用 --takeover-global（使用者明說才用）");
       process.exit(1);
     }
     const lock = acquireWatcher(consoleHome(), scope, { takeover: values.takeover || values["takeover-global"] });
@@ -91,13 +104,9 @@ for (;;) {
     process.on("exit", lock.release);
     capAudit();
     process.on("SIGTERM", () => process.exit(0));
-    registerCollected(data);
   }
+  registerCollected(data);
   if (first) registerConsole({ handle: data.self.handle, paneKey: data.self.paneKey, repo: path.basename(mainCheckout(process.cwd())) });
-  if (data.scope.key !== scope.key || data.scope.reason) {
-    console.log(`[watch] 任務範圍已變更或無法確認，停止 watcher`);
-    process.exit(1);
-  }
   const start = first && values.baseline === undefined;
   commitLog(start ? { force: true, reason: "中控台啟動" } : {});
   first = false;
