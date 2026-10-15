@@ -3,7 +3,7 @@ import type { Mounted, Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { BOARD_THEME, BOARD_PALETTES } from './board-theme.ts'
 import { statusIcon, eventIcon, ANIMATION_FRAMES } from './status-icon.ts'
-import { closeStep, inViewport, focusBandRows } from './worktree-console-focus.tsx'
+import { closeStep, inViewport, focusBandRows, POLL_MS } from './worktree-console-focus.tsx'
 import { THEMES } from './console-theme.ts'
 import { statusCell, columns } from './status-view.ts'
 import { scenarios, cases, unknown, doneStars } from '../test/fixtures/generated/task-m3b-focus.mjs'
@@ -56,7 +56,7 @@ const SESSIONS = [
 const STATS = '等待回應 3 | 等待授權 1 | 回覆完畢 1 | 執行中 1 | 封存 1 | 閒置 1'
 const keyOf = (tag: string) => `${tag}@1`
 
-type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; vanishesOnPick?: string; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[] }
+type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; vanishesOnPick?: string; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[]; gate?: Promise<void> }
 type AppearanceConfig = { appearance?: string; theme?: string; motion?: boolean | string }
 const appearanceConfig = new WeakMap<World, AppearanceConfig | string>()
 
@@ -79,6 +79,7 @@ function fakeConsole(on: On, world: World) {
     const args = e.argv.slice(2)
     world.calls.push([...args])
     world.sequence.push(`process:${args.join(' ')}`)
+    if (args[0] === 'focus' && world.gate) await world.gate
     const f = world.focus
     if (args[0] === 'focus-pick' && f.active) {
       const keys = [f.current, ...f.queue.map((q: any) => q.key)]
@@ -214,7 +215,7 @@ test('專注帶在 36、46、80 格保留身分問題操作，窄版移除佇列
     await ui.press({ key: buttons.find(button => button.props.hotkey === '8')!.key })
     expect(w.calls).toContainEqual(['focus-later'])
     w.focus = pending()
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: 'band-card' }))?.props.borderStyle).toBe('round')
     expect((await texts(ui)).join('')).not.toContain('✨')
     expect((await texts(ui)).join('')).not.toContain('實作中')
@@ -336,7 +337,7 @@ test('新問題保留目前問題，以新到數量提示且只通知一次', as
   expect(w.toasts).toEqual([])
   w.focus = { ...focusOf('perm', ['focusui', 'logging']), stats: STATS.replace('等待回應 3', '等待回應 4') }
   w.focus.queue[1].isNew = true
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   expect(w.toasts).toEqual(['logging 進排隊：照建議在真實中控台驗過了嗎？'])
   expect(w.shown).toEqual([])
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
@@ -344,7 +345,7 @@ test('新問題保留目前問題，以新到數量提示且只通知一次', as
   expect((await ui.find({ key: 'queue:1' }))?.props.label).toBe('logging')
   expect((await texts(ui)).join('')).toContain('新 1')
   await ui.unmount()
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   expect(w.toasts).toHaveLength(1)
 })
 
@@ -352,13 +353,13 @@ test('輪詢換題、1–5 切題、8 延後都不送 /focus-show', async ($, on
   const w = world(pending())
   const clock = await start($, on, w)
   w.focus = focusOf('focusui', ['perm', 'logging', 'PROJ-6668', 'upgrade#2'])
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   w.focus = focusOf('logging', ['perm', 'focusui', 'PROJ-6668', 'upgrade#2'])
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   await ui.press({ key: 'queue:2' })
   await ui.press({ key: 'later' })
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   expect(w.calls.filter(c => c[0] === 'focus-pick' || c[0] === 'focus-later')).toHaveLength(2)
   expect(w.shown).toEqual([])
   expect(w.dropped).toBeUndefined()
@@ -386,9 +387,9 @@ test('按 9 而沒印出：跳一次『<代號> 的題目沒印出，按 9 重�
   await ui.press({ key: 'show' })
   expect(w.dropped).toEqual(['perm'])
   expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
   expect(w.dropped).toEqual(['perm'])
   expect(w.shown).toEqual([])
   expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
@@ -403,7 +404,7 @@ test('按 9 時 task home 未設定：跳一次提示，不送指令', async ($,
   const clock = await start($, on, w)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   w.focus = { ...w.focus, home: '' }
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   await ui.press({ key: 'show' })
   expect(w.toasts).toEqual(['perm 的題目沒印出，按 9 重印'])
   expect(w.shown).toEqual([])
@@ -435,8 +436,8 @@ test('按 9 而 focus-show 沒裝：只跳一次安裝提示，不重送', async
   const clock = await start($, on, w)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   await ui.press({ key: 'show' })
-  await clock.advance(5_000)
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
   expect(w.toasts).toEqual(['印不出題目：需要另外安裝 focus-show'])
   await ui.unmount()
 })
@@ -467,12 +468,12 @@ test('the console\'s prompt hint ends with 「執行中 N  回覆完畢 M」 aft
     await h.unmount()
   }
   w.focus = { ...pending(), sessions: SESSIONS.map(s => (s.tag === 'logging' ? { ...s, status: '執行中', pending: false } : s)) }
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   const h = await $.ui.mount({ ...hint, surface: 'terminal' })
   expect(w.hints.at(-1)).toBe('執行中 2  回覆完畢 1')
   await h.unmount()
   w.focus = nothing()
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   const zero = await $.ui.mount({ ...hint, surface: 'terminal' })
   expect(w.hints.at(-1)).toBe('執行中 0  回覆完畢 0')
   await zero.unmount()
@@ -535,7 +536,7 @@ test('the pane follows the band while it is open: a switch, a defer or a new que
   await b.press({ key: 'later' })
   expect(await cardTags(ui)).toEqual(['perm', 'focusui', 'PROJ-6668', 'upgrade#2', 'logging'])
   w.focus = focusOf('upgrade#2', ['perm', 'focusui'])
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   expect(await cardTags(ui)).toEqual(['upgrade#2', 'perm', 'focusui'])
   const nums = (await ui.findAll({ type: 'Button' })).filter((x: any) => x.key.startsWith('num:'))
   expect(nums.map((x: any) => x.props.hotkey)).toEqual(['1', '2'])
@@ -867,7 +868,7 @@ test('總指揮實心按鈕在 36、46、80 格同寬占位，窄版移除半格
     const row = await ui.find({ key: 'commander-buttons' })
     expect(cardWidth(row!.text)).toBeLessThanOrEqual(cols)
     w.focus.commander = commander({ lastAction: { kind: 'pin', at: 1, ok: true, reason: null } })
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: 'commander-box:ping' }))?.props.width).toBe(ping?.props.width)
     expect((await ui.find({ key: 'commander-box:handoff' }))?.props.width).toBe(handoff?.props.width)
     expect((await ui.find({ key: 'commander:ping' }))?.props.hotkey).toBeUndefined()
@@ -877,7 +878,7 @@ test('總指揮實心按鈕在 36、46、80 格同寬占位，窄版移除半格
     expect((await ui.find({ key: 'commander-buttons' }))?.text.includes('▐')).toBe(cols >= 46)
     expect((await ui.find({ key: 'commander-fill:ping' }))?.props.backgroundColor).toBe(BOARD_THEME.button)
     w.focus.commander = commander({ pingBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作' })
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     await ui.unmount()
   }
 })
@@ -966,7 +967,7 @@ test('新權威 handoff 確認清除按鈕舊失敗', async ($, on) => {
   await ui.press({ key: 'commander:handoff' })
   expect((await ui.find({ key: 'commander-status' }))?.text).toContain('失敗：讀不到操作結果')
   w.focus.commander = commander({ lastAction: { kind: 'handoff', at: 2000, ok: false, reason: '結果不明' }, handoff: { state: 'confirmed', path: '/task/handoff-v1.md', sentAt: 2000 } })
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   const confirmed = (await ui.find({ key: 'commander-status' }))!.text
   expect(confirmed).toContain('✓ handoff')
   expect(confirmed.endsWith('…/handoff-v1.md')).toBe(true)
@@ -1020,7 +1021,7 @@ test('密集清單一列且選取不改列表高度，偏好存在 plugin 而非
   expect(JSON.parse(w.writes['plugin:panel-v2']!)).toMatchObject({ dense: true, used: true })
   expect(Object.keys(w.writes).some(key => key.includes('/.console/'))).toBe(false)
   await ui.press({ key: 'tab:all' })
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect((await ui.find({ key: 'density' }))?.props.label).toBe('一般')
   await ui.unmount()
 })
@@ -1083,7 +1084,7 @@ test('新到首次載入不播、可見新項播一次，失去名額與切頁�
   const newItem = { ...card('新項'), at: 200 }
   w.focus.sessions = [initial, newItem]
   w.focus.queue = [{ key: newItem.key, isNew: true }]
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect((await ui.find({ key: `header:${newItem.key}` }))?.text).toContain('◊')
   await clock.advance(300)
   expect((await ui.find({ key: `header:${newItem.key}` }))?.text).toContain('⋄')
@@ -1091,7 +1092,7 @@ test('新到首次載入不播、可見新項播一次，失去名額與切頁�
   expect((await ui.find({ key: `header:${newItem.key}` }))?.text).toContain('◊')
   await ui.press({ key: 'tab:idle' })
   await ui.press({ key: 'tab:pending' })
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect((await ui.find({ key: `header:${newItem.key}` }))?.text).not.toContain('+')
   await ui.unmount()
 })
@@ -1359,7 +1360,7 @@ test('總指揮狀態依送出中、失敗、成功、忙碌、過期、期限�
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   for (const [state, expected] of cases) {
     w.focus.commander = state
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: 'commander-status' }))!.text).toContain(expected)
   }
   await ui.unmount()
@@ -1379,7 +1380,7 @@ test('密集尾頁保留 footer，重繪不改變窗口', async ($, on) => {
   for (let i = 0; i < 4; i++) {
     const summary = `尾頁重繪 ${i + 1}`
     w.focus.sessions = w.focus.sessions.map((item: Card) => item.key === items[13]!.key ? { ...item, summary } : item)
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: `detail:${items[13]!.key}` }))!.text).toContain(summary)
     expect(await drawnTags(ui)).toEqual(window)
     expect((await ui.find({ key: 'footer' }))!.text).toBe(footer)
@@ -1422,7 +1423,7 @@ test('密集圖例以可見的工作、已回覆與異常三列配置，裁切�
   for (let i = 0; i < 3; i++) {
     const summary = `混合圖例尾頁重繪 ${i + 1}`
     w.focus.sessions = w.focus.sessions.map((item: Card) => item.key === items[13]!.key ? { ...item, summary } : item)
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: `detail:${items[13]!.key}` }))!.text).toContain(summary)
     expect(await drawnTags(ui)).toEqual(tail)
     expect((await ui.find({ key: 'footer' }))!.text).toBe(footer)
@@ -1479,12 +1480,12 @@ test('只有工作或異常可見不開動畫，motion false 停止首要授權'
   expect(await statusOf(ui, items[0]!.key)).toBe('✳')
   expect(await statusOf(ui, items[1]!.key)).toBe('!')
   w.focus = focusOf('授權', [], { sessions: [card('授權', { status: '等待授權' })] })
-  await clock.advance(3200)
+  await clock.advance(POLL_MS - 1800)
   const active = invalidations
   await clock.advance(1200)
   expect(invalidations).toBe(active + 1)
   w.focus.motion = false
-  await clock.advance(3800)
+  await clock.advance(POLL_MS - 1200)
   const stopped = invalidations
   await clock.advance(1800)
   expect(invalidations).toBe(stopped)
@@ -1517,9 +1518,10 @@ test('首要授權圖標呼吸而詞不變，帶與卡同拍且每週期只重�
   expect((await ui.find({ key: 'legend-body' }))!.text).toContain('⊛ 明暗＝待授權')
   w.focus.current = keyOf('回答')
   w.focus.queue = [permission, otherPermission].map(item => ({ key: item.key, isNew: false }))
-  await clock.advance(3200)
+  await clock.advance(POLL_MS - 1800)
   for (let tick = 1; tick <= 12; tick++) {
-    await clock.advance(150)
+    // The poll now lands on the animation's own beat and restarts it, so the first beat is already drawn when the poll returns.
+    await clock.advance(tick === 1 ? 0 : 150)
     expect(await statusOf(ui, keyOf('回答'))).toBe(tick % 12 < 6 ? '◊' : '⋄')
     for (const item of [permission, otherPermission]) {
       const row = (await ui.findAll({ type: 'Box' })).find(node => node.key === `header:${item.key}`)!
@@ -1540,7 +1542,7 @@ test('兩則新到只閃第一則，授權新到結束後從亮拍開始呼吸',
   const first = { ...card('新授權', { status: '等待授權' }), at: 200 }
   const second = { ...card('新回答'), at: 300 }
   w.focus = focusOf('新授權', ['新回答', '舊工作'], { sessions: [initial, first, second] })
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   for (let frame = 0; frame < 6; frame++) {
     expect(await statusOf(ui, first.key)).toBe(frame % 2 ? '·' : '⊛')
     expect(await statusOf(ui, second.key)).toBe('◊')
@@ -1568,7 +1570,7 @@ test('固定操作列每個分頁可見，清單捲到底不移動，80 與 79 �
       // The task tabs replace the session tabs once a task is bound.
       if (tab === 'task') {
         w.focus.taskBoard = { ...taskBoard(), todos: todos() }
-        await clock.advance(5000)
+        await clock.advance(POLL_MS)
       }
       await ui.press({ key: `tab:${tab}` })
       expect((await ui.find({ key: 'commander-controls' }))!.props.flexDirection).toBe(cols === 80 ? 'row' : 'column')
@@ -1578,7 +1580,7 @@ test('固定操作列每個分頁可見，清單捲到底不移動，80 與 79 �
       expect((await ui.find({ key: 'commander:ping' }))!.props.label).toBe('Ping')
     }
     delete w.focus.taskBoard
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     await ui.press({ key: 'tab:pending' })
     const height = (await ui.find({ key: 'commander-strip' }))!.props.height
     await personFocus($, `name:${items[29]!.key}`)
@@ -1605,7 +1607,7 @@ test('總指揮無 p h 快捷鍵，ring Enter 和點擊可操作且停用不入�
   await ui.press({ key: 'commander:handoff' })
   expect(w.calls.filter(call => call[0] === 'commander-handoff')).toEqual([['commander-handoff']])
   w.focus.commander = commander({ pingBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作' })
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect(await ui.find({ key: 'commander:ping' })).toBeUndefined()
   expect(await ui.find({ key: 'commander:handoff' })).toBeUndefined()
   await personFocus($, 'commander:pin')
@@ -1639,7 +1641,7 @@ test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失�
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   for (const [state, expected] of states) {
     w.focus.commander = state
-    await clock.advance(5000)
+    await clock.advance(POLL_MS)
     expect((await ui.find({ key: 'commander-status' }))!.text).toContain(expected)
     expect(cardWidth((await ui.find({ key: 'commander-status' }))!.text)).toBeLessThanOrEqual(28)
     expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(38)
@@ -2240,7 +2242,7 @@ test('refined：焦點框待回覆分隔線、授權色左線、不重複階段�
   expect((await texts(ui)).some((t: string) => t.includes('實作中'))).toBe(false)
   expect((await labels(ui)).some((t: string) => t.includes('1: focusui'))).toBe(true)
   w.focus = focusOf('perm', [])
-  await clock.advance(5_000)
+  await clock.advance(POLL_MS)
   expect(await ui.find({ key: 'later' })).toBeUndefined()
   expect(await ui.find({ key: 'pane' })).toBeDefined()
   await ui.unmount()
@@ -2381,10 +2383,10 @@ test('設定檔：不是中控台的分頁不讀 config.json，設定錯了也�
   const w = world({ active: false })
   appearanceConfig.set(w, { theme: '不存在' })
   const clock = await start($, on, w)
-  await clock.advance(30_000)
+  await clock.advance(4 * POLL_MS)
   expect(w.toasts).toEqual([])
   w.focus = pending()
-  await clock.advance(15_000)
+  await clock.advance(4 * POLL_MS)
   expect(w.toasts).toEqual(['config.json 的 theme 不認得：不存在，改用 neutral'])
 })
 
@@ -3202,7 +3204,7 @@ test('live 鍵：新到的 session 在會話卡上閃一次，之後回到原圖
   const { w, ui, clock } = await liveUi($, on, focus)
   const rest = (await rowText(ui, row('0')))
   w.focus = { ...w.focus, sessions: [first, arrived], taskBoard: demoPanel({ buckets: liveBuckets({ sessions: sessionsOf(first, arrived) }) }) }
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   const restingNew = (await rowText(ui, row('0'))).replace('舊', '新')
   expect(await rowText(ui, row('1'))).toBe(restingNew)
   await clock.advance(300)
@@ -3212,7 +3214,7 @@ test('live 鍵：新到的 session 在會話卡上閃一次，之後回到原圖
   expect(await rowText(ui, row('0'))).toBe(rest)
   // The same console binding another task is a first load, not an arrival.
   w.focus = { ...w.focus, taskBoard: demoPanel({ key: '/other', buckets: liveBuckets({ sessions: sessionsOf(first, arrived, late) }) }), sessions: [first, arrived, late] }
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   await clock.advance(300)
   expect(await rowText(ui, row('2'))).toBe(restingNew.replace('新', '遲'))
   await ui.unmount()
@@ -3780,7 +3782,7 @@ test('輪詢拿掉選取的列後，選取交給第一張卡', async ($, on) => 
   await ui.press({ key: 'name:line:m2' })
   expect(await selectedCards(ui)).toEqual(['task-card:lines:1'])
   w.focus = { ...w.focus, taskBoard: demoPanel({ buckets: { ...demoPanel().buckets, lines: demoPanel().buckets.lines.slice(0, 1) } }) }
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect(await selectedCards(ui)).toEqual(['task-card:lines:0'])
   await ui.unmount()
 })
@@ -3793,7 +3795,7 @@ test('v 操作：選取的 session 被輪詢拿掉後自動退出操作頁，回
   await hotkey(ui, 'v')
   expect(await ui.find({ key: 'action-hint' })).toBeDefined()
   w.focus = { ...w.focus, sessions: [card('perm')], taskBoard: demoPanel({ buckets: liveBuckets() }) }
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
   expect(await ui.find({ key: 'task-keys' })).toBeDefined()
   await ui.unmount()
@@ -3806,7 +3808,7 @@ test('同一個 session 換 stop 身分（paneKey@新值）不冒充新到', asy
   const rest = await rowText(ui, 'task-row:sessions:0')
   const now = { ...was, key: '工作@2', at: 200 }
   w.focus = { ...w.focus, current: now.key, sessions: [now], taskBoard: demoPanel({ buckets: liveBuckets({ sessions: [row(now)] }) }) }
-  await clock.advance(5000)
+  await clock.advance(POLL_MS)
   await clock.advance(300)
   expect(await rowText(ui, 'task-row:sessions:0')).toBe(rest)
   await ui.unmount()
@@ -3830,4 +3832,57 @@ test('總指揮按鈕的元素結構：任務面板保留 commander-chip 外框'
   expect(await ui.find({ key: 'commander-chip:pin' })).toBeDefined()
   expect(await ui.find({ key: 'commander-chip:ping' })).toBeDefined()
   await ui.unmount()
+})
+
+const focusSpawns = (w: World) => w.calls.filter(c => c[0] === 'focus').length
+
+test('a slow poll is not overlapped by the next tick', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w)
+  const before = focusSpawns(w)
+  let release!: () => void
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(focusSpawns(w) - before).toBe(1)
+  release()
+  await clock.settle()
+})
+
+test('the next tick after a slow poll resolves polls again', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w)
+  const before = focusSpawns(w)
+  let release!: () => void
+  w.gate = new Promise<void>(resolve => (release = resolve))
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(focusSpawns(w) - before).toBe(1)
+  release()
+  await clock.settle()
+  w.gate = undefined
+  await clock.advance(POLL_MS)
+  expect(focusSpawns(w) - before).toBe(2)
+})
+
+test('active polls every 15 s and idle every 60 s', async ($, on) => {
+  const active = world(pending())
+  const clockA = await start($, on, active)
+  const a0 = focusSpawns(active)
+  await clockA.advance(14_999)
+  expect(focusSpawns(active)).toBe(a0)
+  await clockA.advance(1)
+  expect(focusSpawns(active)).toBe(a0 + 1)
+})
+
+test('idle polls every 60 s', async ($, on) => {
+  const idle = world({ active: false })
+  const clock = await start($, on, idle)
+  const i0 = focusSpawns(idle)
+  // The tick counter outlives a session, so which tick lands on the idle beat is not fixed; one beat falls in any 60 s.
+  await clock.advance(60_000)
+  expect(focusSpawns(idle)).toBe(i0 + 1)
+  await clock.advance(60_000)
+  expect(focusSpawns(idle)).toBe(i0 + 2)
 })
