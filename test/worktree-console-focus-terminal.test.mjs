@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { focusFixture, terminalFixture, demoBoard } from "./fixtures/worktree-console/focus-terminal.mjs";
+import { focusFixture, terminalFixture, demoBoard, POLL_MS } from "./fixtures/worktree-console/focus-terminal.mjs";
 
 // Locally a missing tmux skips these with the reason; on CI it fails, so they are never skipped unnoticed.
 const noTmux = spawnSync("tmux", ["-V"]).status !== 0;
@@ -227,7 +227,7 @@ test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移�
 
 // A poll that takes a row away shifts every button after it, while the engine keeps the place it had.
 for (const dense of [false, true]) {
-  test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡或選中的卡後焦點在選中的卡名，下一個 ↓ 只移一張`, { timeout: 60_000 }, async () => {
+  test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡或選中的卡後焦點在選中的卡名，下一個 ↓ 只移一張`, { timeout: 120_000 }, async () => {
     const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
     try {
       await terminal.open();
@@ -237,13 +237,13 @@ for (const dense of [false, true]) {
       await sessionStep(terminal, "Down", "reply2");
       const focus = focusFixture([4, 6, 0, 0]);
       terminal.serve({ ...focus, queue: focus.queue.filter(item => item.key !== "reply1@1"), sessions: focus.sessions.filter(session => session.tag !== "reply1") });
-      await terminal.waitFor(frame => !frame.includes("reply1"), "等待輪詢拿掉 reply1");
+      await terminal.waitFor(frame => !frame.includes("reply1"), "等待輪詢拿掉 reply1", POLL_MS + 5_000);
       await sessionStep(terminal, null, "reply2");
       await sessionStep(terminal, "Down", "reply3");
       // Taking the selected card itself away hands the selection, and the focus with it, to the first card.
       const gone = ["reply1", "reply3"];
       terminal.serve({ ...focus, queue: focus.queue.filter(item => !gone.includes(item.key.replace(/@1$/, ""))), sessions: focus.sessions.filter(session => !gone.includes(session.tag)) });
-      await terminal.waitFor(frame => !frame.includes("reply3"), "等待輪詢拿掉 reply3");
+      await terminal.waitFor(frame => !frame.includes("reply3"), "等待輪詢拿掉 reply3", POLL_MS + 5_000);
       await sessionStep(terminal, null, "reply0");
       await sessionStep(terminal, "Down", "reply2");
     } finally {
@@ -355,19 +355,19 @@ test("真實終端 4c：約 30 列終端切 t／g 後選取列仍在實際可見
 });
 
 for (const [tab, key] of [["task", null], ["todo", "g"]]) {
-  test(`真實終端：輪詢拿掉前一列或選中列後，${tab === "task" ? "工作線" : "待辦"}的焦點留在選中列，下一個 ↓ 只移一列`, { timeout: 60_000 }, async () => {
+  test(`真實終端：輪詢拿掉前一列或選中列後，${tab === "task" ? "工作線" : "待辦"}的焦點留在選中列，下一個 ↓ 只移一列`, { timeout: 120_000 }, async () => {
     const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
     try {
       await terminal.open();
       await taskStep(terminal, key, tab, "group0");
       await taskStep(terminal, "Down", tab, "group1");
       terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([1, 2]) });
-      await terminal.waitFor(frame => !frame.includes("group0"), "等待輪詢拿掉 group0");
+      await terminal.waitFor(frame => !frame.includes("group0"), "等待輪詢拿掉 group0", POLL_MS + 5_000);
       await taskStep(terminal, null, tab, "group1");
       await taskStep(terminal, "Down", tab, "group2");
       // Taking the selected row itself away hands the selection, and the focus with it, to the first row.
       terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([1]) });
-      await terminal.waitFor(frame => !frame.includes("group2"), "等待輪詢拿掉 group2");
+      await terminal.waitFor(frame => !frame.includes("group2"), "等待輪詢拿掉 group2", POLL_MS + 5_000);
       await taskStep(terminal, null, tab, "group1");
     } finally { await terminal.close(); }
   });

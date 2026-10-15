@@ -11,6 +11,9 @@ import { forkTaskStateView } from "../../../skills/worktree-console/scripts/task
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// The mod's own poll interval: a test that waits for a poll to show a changed answer must wait longer than one tick.
+export const POLL_MS = Number(/export const POLL_MS = ([\d_]+)/.exec(fs.readFileSync(path.join(root, "hooks/worktree-console-focus.tsx"), "utf8"))[1].replaceAll("_", ""));
+
 export function focusFixture(counts, summaries = []) {
   const [pending, all, hidden, idle] = counts;
   const make = (prefix, count, extra) => Array.from({ length: count }, (_, i) => ({
@@ -88,8 +91,8 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
     });
   };
   const typedZero = () => capture().split("\n").some(line => /^❯\s+0+\s*(?:│|$)/.test(line));
-  const waitFor = async (predicate, description) => {
-    for (let i = 0; i < 100; i++) {
+  const waitFor = async (predicate, description, timeoutMs = 10_000) => {
+    for (let i = 0; i < timeoutMs / 100; i++) {
       const frame = capture();
       if (predicate(frame)) return frame;
       await delay(100);
