@@ -424,6 +424,18 @@ test("中控台交棒模型：綁定任務的中控台使用 Opus 1M 與 high，
   assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
 });
 
+test("中控台交棒模型：設定檔的 claudeArgs 排在最前，總指揮釘的 model／effort 排在 -n 之後，權限模式最後", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  fs.mkdirSync(f.env.AUTO_HANDOFF_HOME, { recursive: true });
+  fs.writeFileSync(path.join(f.env.AUTO_HANDOFF_HOME, "config.json"), JSON.stringify({ claudeArgs: ["--model", "sonnet", "--effort", "low"] }));
+  const h = consoleHandoff(f, w, { consoles: ["w1:p1"], mode: "acceptEdits" });
+  h.run();
+  assert.equal(h.event().status, "done");
+  const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "--model", "sonnet", "--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
+});
+
 test("中控台交棒模型：綁定任務但不是中控台的啟動參數不變", (t) => {
   const f = fixture(t);
   const w = world(f);

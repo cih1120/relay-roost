@@ -10,6 +10,8 @@ import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHa
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
+import { describeBackground, waitForBackground } from "./handoff-background.mjs";
+import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -102,8 +104,10 @@ const eventFile = (id) => scopeStatePath(handoffHome(), path.join("events", `${i
 export function readConfig() {
   const c = readJson(configFile(), {});
   const ratio = Number(c.ratio);
-  return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO };
+  return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO, ...extraConfig(c) };
 }
+
+const successorArgs = (session) => resolveClaudeArgs(readConfig(), process.env, (ignored) => updateEvent(session, { claudeArgsIgnored: ignored }));
 
 export function truthy(v) {
   return !!v && !/^(0|false|no|off)$/i.test(String(v).trim());
@@ -344,6 +348,7 @@ function askReason(p) {
     "6. 使用者的偏好與限制",
     ...(p.question ? ["你最後一則回覆在等使用者回答；hook 會把那則原文附在交棒說明最後，新 session 會先原樣重問，你不用重寫。"] : []),
     ...(p.goal ? ["本 session 有進行中的 /goal，新 session 會收到同一段 /goal；說明裡寫清楚哪些證據已經展示過、哪些還沒。"] : []),
+    ...noteAsk(readConfig().noteInstructions),
   ].join("\n");
 }
 
@@ -509,7 +514,7 @@ async function orcaHandoff(ctx) {
 
   const term = findTerminal(oldHandle);
   const worktree = term?.worktreePath || cwd;
-  const command = `cd ${shellQuote(cwd)} && claude${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
+  const command = `cd ${shellQuote(cwd)} && claude${shellArgs(successorArgs(session))}${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
   steps.push("開新分頁");
   if (!allowed()) return;
   const created = orca(["terminal", "create", "--worktree", `path:${worktree}`, "--command", command]);
@@ -684,7 +689,7 @@ async function herdrHandoff(ctx) {
 
   const name = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
   if (!allowed(true)) return;
-  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
+  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", ...successorArgs(session), "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
   if (!allowed(true)) return;
@@ -775,6 +780,7 @@ async function stop(input) {
     if (!manual && !cache) {
       if (optedOut() || cfg.enabled !== true || !m || throwaway(input.cwd)) return;
       if (m.used < cfg.ratio * m.window) return;
+      if (waitForBackground(cfg, input.transcript_path, st, () => writeJson(stateFile(session), st), (patch) => updateEvent(session, patch))) return;
     }
     const last = input.last_assistant_message ?? lastAssistantText(entries);
     st.pending = {
@@ -828,6 +834,7 @@ async function stop(input) {
   if (!fs.readFileSync(note, "utf8").includes(APPENDIX)) {
     fs.appendFileSync(note, appendix({ reason, cwd: input.cwd, question: p.question, goal: p.goal }));
   }
+  const handoffNote = await runAfterNote(readConfig().afterNote, { note, session, cwd: input.cwd, task: currentScope().task ?? "" }, (afterNote) => updateEvent(session, { afterNote }));
   st.done = true;
   writeJson(stateFile(session), st);
 
@@ -850,7 +857,7 @@ async function stop(input) {
     oldHandle,
     cwd: input.cwd,
     mode: input.permission_mode,
-    note,
+    note: handoffNote,
     goal: p.goal,
     question: p.question,
     role: roleOf(term, session),
@@ -917,6 +924,8 @@ function configure(command, value) {
   if (command !== "status") writeJson(configFile(), c);
   const cfg = readConfig();
   console.log(`auto-handoff：${cfg.enabled === true ? "開啟" : cfg.enabled === false ? "關閉" : "未設定"}，門檻 ${Math.round(cfg.ratio * 100)}%（設定檔 ${configFile()}）`);
+  const extras = [describeExtras(cfg), describeBackground(cfg)].filter(Boolean).join("\n");
+  if (extras) console.log(extras);
 }
 
 const [command, value] = process.argv.slice(2);
