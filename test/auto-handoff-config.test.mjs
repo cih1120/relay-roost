@@ -134,6 +134,19 @@ for (const host of HOSTS) {
     else assert.equal(s.command(), `cd ${SQ(repo)} && claude '--model' 'opus[1m]' '--effort' 'medium' --permission-mode 'acceptEdits'`);
   });
 
+  test(`${host}：claudeArgs 裡單獨的 -- 被丟掉並記進事件，-n 與權限模式仍在啟動參數最後`, async () => {
+    for (const source of ["config", "env"]) {
+      const s = source === "config"
+        ? rig(host, { config: { claudeArgs: ["--model", "sonnet", "--", "--effort", "low"] } })
+        : rig(host, { env: { AUTO_HANDOFF_CLAUDE_ARGS: "--model sonnet -- --effort low" } });
+      const { res } = await s.handoff();
+      assert.equal(res.code, 0, res.err);
+      if (host === "herdr") assert.deepEqual(s.launchArgv(), ["--model", "sonnet", "--effort", "low", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"], source);
+      else assert.equal(s.command(), `cd ${SQ(repo)} && claude '--model' 'sonnet' '--effort' 'low' --permission-mode 'acceptEdits'`, source);
+      assert.match(String(s.event().claudeArgsIgnored), /單獨的 --/, source);
+    }
+  });
+
   test(`${host}：環境變數 AUTO_HANDOFF_CLAUDE_ARGS 以 shell 規則切開，並蓋過設定檔`, async () => {
     const s = rig(host, { config: { claudeArgs: ["--model", "sonnet"] }, env: { AUTO_HANDOFF_CLAUDE_ARGS: `--model opus --append-system-prompt "two words"` } });
     await s.handoff();

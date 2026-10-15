@@ -59,6 +59,11 @@ export function resolveClaudeArgs(cfg, env, onIgnored = () => {}) {
     if (Array.isArray(cfg.claudeArgs) && cfg.claudeArgs.every((a) => typeof a === "string")) args = cfg.claudeArgs;
     else ignored.push("config.claudeArgs: 不是字串陣列，已忽略");
   }
+  // claude reads everything after a bare `--` as the prompt, which would swallow the -n, commander pin and --permission-mode the hook appends.
+  if (args.includes("--")) {
+    args = args.filter((a) => a !== "--");
+    ignored.push("claudeArgs: 單獨的 -- 會讓後面的 -n、權限模式變成提示詞，已移除");
+  }
   if (ignored.length) onIgnored(ignored);
   return args;
 }
