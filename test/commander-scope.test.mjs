@@ -193,6 +193,43 @@ test("舊格式登記（只有 task／at）不清空看板，仍認領該任務�
   assert.match(scope.mutation(target("w3:p1", workC)).reason, /其他已登記任務/);
 });
 
+// A fork-task commander binds the state folder; workers' receipts and older bindings name the notes folder.
+function forkTask(f, readme) {
+  const state = path.join(f.root, "fork-tasks", "S1");
+  const notes = path.join(f.root, "notes", "結帳");
+  for (const folder of [state, path.join(f.root, "fork-tasks", "S2"), path.join(notes, "lines")]) fs.mkdirSync(folder, { recursive: true });
+  for (const name of ["S1", "S2"]) fs.writeFileSync(path.join(f.root, "fork-tasks", name, "task-state.json"), "{}\n");
+  fs.writeFileSync(path.join(notes, "README.md"), `home: ${notes}｜現任總指揮：結帳｜總指揮 v1\n${readme}\n\n# 結帳\n`);
+  f.register("a", state, "w1:p1", "self", "2026-10-07T02:00:00Z");
+  f.register("old-commander", notes, "w1:p9", "retired", "2026-10-06T00:00:00Z");
+  const worker = path.join(f.root, "notes-worker");
+  f.receipt("notes-worker", notes, worker, "poc-merge");
+  return { state, notes, worker };
+}
+
+test("notes folder naming the state folder counts as the same task", (t) => {
+  const f = fixture(t);
+  for (const readme of [`state: ${path.join(f.root, "fork-tasks", "S1")}`, "待辦正本：魔改版任務 ~/fork-tasks/S1（2026-10-12 起；讀法見 board.md 頂端）"]) {
+    const { state, worker } = forkTask(f, readme);
+    const scope = f.scope({ env: { ...f.env, HOME: f.root } });
+    assert.equal(scope.task, state);
+    assert.equal(scope.visible(target("w1:p5", worker)), true, readme);
+    assert.equal(scope.mutation(target("w1:p5", worker)).ok, true, readme);
+    assert.equal(scope.mutation({ path: worker, alive: true }).ok, true, readme);
+    assert.equal(scope.mutation(target("w1:p9", "/old-commander")).ok, true, readme);
+  }
+});
+
+test("notes folder naming another state folder is still a different task", (t) => {
+  const f = fixture(t);
+  for (const readme of [`state: ${path.join(f.root, "fork-tasks", "S2")}`, `state: ${path.join(f.root, "notes")}`, "（沒有狀態資料夾）"]) {
+    const { worker } = forkTask(f, readme);
+    const scope = f.scope({ env: { ...f.env, HOME: f.root } });
+    assert.equal(scope.visible(target("w1:p5", worker)), false, readme);
+    assert.match(scope.mutation(target("w1:p5", worker)).reason, /屬於其他已登記任務/, readme);
+  }
+});
+
 test("預設 herdr server 沒有 HERDR_SESSION 時，以空字串比對登記", (t) => {
   const f = fixture(t);
   fs.writeFileSync(path.join(f.registry, "a.json"), JSON.stringify({ host: "herdr", handle: "w1:p1", session_id: "self", task: f.taskA, scope: { socket_path: "/fixture/herdr.sock", session: "" }, at: "2026-10-07T00:00:00Z" }));

@@ -65,13 +65,32 @@ const validEntry = (r) => isRecord(r) && r.host === "herdr" && absolute(r.task) 
 // Pre-herdr registrations carry only {task, at}; they still own their task's receipts but no pane.
 export const legacyEntry = (r) => isRecord(r) && !("host" in r) && absolute(r.task) && Number.isFinite(atMillis(r.at)) && Object.keys(r).every((k) => k === "task" || k === "at");
 
+// A fork-task commander binds the state folder while workers' receipts point into the notes folder.
+// A notes README naming a state folder (`state: <path>` or 「待辦正本：魔改版任務 <path>」) makes them one owner.
+const STATE_LINE = /^state:[ \t]*(\S.*?)[ \t]*$/m;
+const FORK_LINE = /^待辦正本：魔改版任務[ \t]*([^\s（(]+)/m;
+function taskIdentity(task, env = process.env) {
+  let readme;
+  try { readme = fs.readFileSync(path.join(task, "README.md"), "utf8"); }
+  catch { return task; }
+  const named = (readme.match(STATE_LINE) ?? readme.match(FORK_LINE))?.[1].replace(/^~(?=\/)/, env.HOME || os.homedir());
+  const state = normalize(named);
+  return state && fs.existsSync(path.join(state, "task-state.json")) ? state : task;
+}
+
 export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE, sessionId = env.CLAUDE_CODE_SESSION_ID, socketPath = env.HERDR_SOCKET_PATH, socketSession = env.HERDR_SESSION ?? "" } = {}) {
   const { registry, receipts } = scopePaths(env);
   let entries = [];
   const legacy = [];
   const latest = new Map();
   const doubt = new Map();
-  const doubtOf = (task, why) => { if (!doubt.has(task)) doubt.set(task, why); };
+  const identities = new Map();
+  const owner = (t) => {
+    if (t === UNKNOWN) return t;
+    if (!identities.has(t)) identities.set(t, taskIdentity(t, env));
+    return identities.get(t);
+  };
+  const doubtOf = (task, why) => { if (!doubt.has(owner(task))) doubt.set(owner(task), why); };
   let reason = null;
   try {
     for (const file of files(registry, (n) => n.endsWith(".json"))) {
@@ -123,16 +142,17 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
   // Session ids are globally unique; pane handles are only unique inside a socket scope.
   const mine = entries.filter((r) => (sessionId && r.session_id === sessionId) || (selfHandle && r.handle === selfHandle && socketMatches(r))).sort((a, b) => atMillis(b.at) - atMillis(a.at))[0];
   const task = reason ? null : mine?.task ?? null;
+  const self = task && owner(task);
   const receiptsByTask = new Map();
   for (const r of latest.values()) {
-    if (!receiptsByTask.has(r.task)) receiptsByTask.set(r.task, new Set());
-    receiptsByTask.get(r.task).add(r.worktree);
+    if (!receiptsByTask.has(owner(r.task))) receiptsByTask.set(owner(r.task), new Set());
+    receiptsByTask.get(owner(r.task)).add(r.worktree);
   }
   function owners(target) {
     const cwd = normalize(target.cwd || target.worktreePath || target.path);
     const handle = target.handle || target.paneKey;
     const alive = target.alive ?? !!target.agent;
-    const byPane = entries.filter((r) => handle === r.handle && (!socketPath || socketMatches(r))).map((r) => r.task);
+    const byPane = entries.filter((r) => handle === r.handle && (!socketPath || socketMatches(r))).map((r) => owner(r.task));
     const byReceipt = alive ? [...receiptsByTask].filter(([, set]) => set.has(cwd)).map(([t]) => t) : [];
     return new Set([...byPane, ...byReceipt]);
   }
@@ -141,33 +161,45 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
     const cwd = target.cwd || target.worktreePath || target.path;
     if (cwd && !normalize(cwd)) return refused("目標工作目錄無法確認");
     const claimed = owners(target);
-    if ([...claimed].some((owner) => owner !== task)) return refused("這個 session 屬於其他已登記任務");
+    if ([...claimed].some((t) => t !== self)) return refused("這個 session 屬於其他已登記任務");
     const own = target.handle === selfHandle && (target.alive ?? !!target.agent);
-    if (task && doubt.has(task) && !own) return refused(`本任務的歸屬資料有問題（${doubt.get(task)}）`);
+    if (task && doubt.has(self) && !own) return refused(`本任務的歸屬資料有問題（${doubt.get(self)}）`);
     // A doubted other task may own a session nobody claims right now.
-    const foreign = [...doubt].find(([t]) => t !== task);
-    if (foreign && !claimed.has(task) && !own) return refused(`無法確認這個 session 是否屬於其他任務（${foreign[1]}）`);
+    const foreign = [...doubt].find(([t]) => t !== self);
+    if (foreign && !claimed.has(self) && !own) return refused(`無法確認這個 session 是否屬於其他任務（${foreign[1]}）`);
     if (!task) return { ok: true };
-    if ((target.handle === selfHandle && (target.alive ?? !!target.agent)) || claimed.has(task)) return { ok: true };
+    if ((target.handle === selfHandle && (target.alive ?? !!target.agent)) || claimed.has(self)) return { ok: true };
     // Path-only checks also protect a worktree after its last agent has exited.
-    if (!target.handle && receiptsByTask.get(task)?.has(normalize(target.path || target.cwd))) return { ok: true };
+    if (!target.handle && receiptsByTask.get(self)?.has(normalize(target.path || target.cwd))) return { ok: true };
     return refused("這個 session 不在本任務內");
   }
   function visible(target) {
     if (reason) return false;
     if (!task) return true;
     const claimed = owners(target);
-    return ![...claimed].some((owner) => owner !== task) && (target.handle === selfHandle || claimed.has(task));
+    return ![...claimed].some((t) => t !== self) && (target.handle === selfHandle || claimed.has(self));
   }
   function continuation(origin, target) {
     const decision = mutation(origin);
     if (!decision.ok) return decision;
     if (!normalize(origin.cwd) || normalize(origin.cwd) !== normalize(target.cwd)) return refused("交棒目標的工作目錄已變更");
-    if ([...owners(target)].some((owner) => owner !== task)) return refused("交棒目標屬於其他已登記任務");
+    if ([...owners(target)].some((t) => t !== self)) return refused("交棒目標屬於其他已登記任務");
     return { ok: true, sessionId: target.sessionId };
   }
   const notice = doubt.size ? `${doubt.size} 筆歸屬資料無法讀取，相關操作暫停（${[...doubt.values()][0]}）` : null;
-  return { task, key: task || "global", reason, notice, identity: mine ? { selfHandle: mine.handle, sessionId: mine.session_id, socketPath: mine.scope.socket_path, socketSession: mine.scope.session } : null, entries, receipts: [...latest.values()], mutation, visible, continuation };
+  return { task, key: task || "global", reason, notice, identity: mine ? { selfHandle: mine.handle, sessionId: mine.session_id, socketPath: mine.scope.socket_path, socketSession: mine.scope.session } : null, entries, receipts: [...latest.values()], sameTask: (other) => !!self && owner(other) === self, mutation, visible, continuation };
+}
+
+// The same proof a commander has for its own pane: the pane is bound to this task in the registry,
+// and the host shows this exact session alive in that pane. `snapshot` is herdr's `api snapshot` from that socket.
+export function currentCommander(task, { pane, session, socket, scope = "" } = {}, snapshot, env = process.env) {
+  if (!pane || !session || !normalize(socket) || !normalize(task)) return false;
+  const registry = readCommanderScope({ env, selfHandle: pane, sessionId: session, socketPath: socket, socketSession: scope });
+  if (registry.reason) return false;
+  const binding = registry.entries.find((r) => r.handle === pane && r.scope.socket_path === normalize(socket) && r.scope.session === scope);
+  if (!binding || binding.session_id !== session || taskIdentity(binding.task, env) !== taskIdentity(normalize(task), env)) return false;
+  const agent = snapshot?.agents?.find((entry) => entry.pane_id === pane);
+  return agent?.agent_session?.kind === "id" && agent.agent_session.value === session;
 }
 
 export function scopeName(key) {
@@ -211,7 +243,7 @@ export function checkMutation(manager, target, expected = null, actor = null) {
   for (const t of live) { const decision = scope.mutation(t); if (!decision.ok) return decision; }
   // A path belongs to every receipt pointing at it, even after the pane closes.
   const owned = scope.receipts.filter((r) => r.worktree === p);
-  if (owned.some((r) => r.task !== scope.task)) return refused("這個 worktree 屬於其他已登記任務");
+  if (owned.some((r) => !scope.sameTask(r.task))) return refused("這個 worktree 屬於其他已登記任務");
   return scope.mutation({ path: p, alive: true });
 }
 

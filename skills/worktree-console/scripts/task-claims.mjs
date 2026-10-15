@@ -23,8 +23,21 @@ function mutate(root, actor, action) {
   });
 }
 
-export function prepareHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }) {
+export function prepareHandoff(root, request) {
+  return reserveHandoff(root, request, false);
+}
+
+// The host proof is acquired inside the reservation lock, never carried in as a boolean.
+export function reserveCommanderHandoff(root, request, prove) {
+  return reserveHandoff(root, request, prove);
+}
+
+function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }, prove) {
   return mutate(root, owner, (state) => {
+    const chain = state.claims.filter((claim) => claim.role === role);
+    const previous = chain.sort((a, b) => b.generation - a.generation)[0];
+    const continuing = !!prove && previous?.phase === "confirmed" && !sameIdentity(previous.owner, owner);
+    if (prove) sourceGeneration = continuing ? previous.generation + 1 : previous?.generation ?? 0;
     const existing = state.claims.find((claim) => claim.role === role && claim.generation === sourceGeneration);
     const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
     if (existing) {
@@ -32,15 +45,19 @@ export function prepareHandoff(root, { role = "commander", sourceGeneration = 0,
       if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
     }
     checkQueueOwner(state, owner);
-    const previous = state.claims.filter((claim) => claim.role === role).sort((a, b) => b.generation - a.generation)[0];
-    if (previous && previous !== existing && (previous.phase !== "confirmed" || sourceGeneration !== previous.generation + 1 || !sameIdentity(previous.successor, owner))) {
+    if (continuing && !prove(previous)) fail("OWNER_MISMATCH", "交棒來源不是本任務現任總指揮");
+    // A session the chain already named (as owner or successor) was superseded; it cannot adopt the chain back.
+    const adopting = continuing && !existing && !chain.some((claim) => sameIdentity(claim.owner, owner) || sameIdentity(claim.successor, owner));
+    if (previous && previous !== existing && (previous.phase !== "confirmed" || sourceGeneration !== previous.generation + 1 || !(adopting || sameIdentity(previous.successor, owner)))) {
       fail("GENERATION_CONFLICT", "交棒 generation 或 owner 不符");
     }
+    if (continuing && !sameIdentity(previous.successor, owner) && !adopting) fail("GENERATION_CONFLICT", "接管須接在已確認的交棒之後");
     if (!previous && sourceGeneration !== 0) fail("GENERATION_CONFLICT", "首個交棒須從 generation 0 開始");
     if (typeof requestId !== "string" || !requestId.trim()) fail("REQUEST_REQUIRED", "交棒須提供 requestId");
     return { commandId: `claim:${id}:prepare`, apply(next, now) {
       const claim = { id, role, generation: sourceGeneration, owner, successor: null, phase: "launching",
-        hostIds: { ...hostIds, launchLabel: `h-${createHash("sha256").update(id).digest("hex").slice(0, 10)}` }, handoffRequest: { id: requestId, reason, requestedAt: now, sourceGeneration } };
+        hostIds: { ...hostIds, launchLabel: `h-${createHash("sha256").update(id).digest("hex").slice(0, 10)}` }, handoffRequest: { id: requestId, reason, requestedAt: now, sourceGeneration },
+        ...(adopting ? { adoptedFrom: previous.successor } : {}) };
       if (existing) Object.assign(next.claims.find((entry) => entry.id === id), claim);
       else next.claims.push(claim);
       return { claim, launch: true, replay: false };
