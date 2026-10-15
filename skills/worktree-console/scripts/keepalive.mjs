@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { CACHE_HANDOFF_TEXT } from "../../../hooks/auto-handoff.mjs";
+import { dispatchBlock } from "../../../hooks/handoff-dispatch.mjs";
 import { KEEPALIVE_REPLY, KEEPALIVE_TEXT, sessionTag, sessionTranscript, takeoverPrompt, watcherPrompt } from "./lib.mjs";
 import { readCommanderScope } from "./commander-scope.mjs";
 
@@ -78,12 +79,15 @@ export function sessionEntries(row, session) {
  * One watcher poll over every session: returns the new state, what to send and the lines to print.
  * Per pane: sent (keepalive on its way) → kept (it stopped again) → handing (cache handoff sent) or expired (left to expire);
  * fresh marks the session that took over, untouched until you reply. A reply from you drops the record.
+ * A cache handoff is not sent while the session has dispatches running: the record stays kept, is looked at again on every
+ * poll and sent once the dispatches are gone, however long that takes. blockedOf(row, session) gives the refusal text or null;
+ * a session with no id is left to the Stop hook, which has the real one.
  */
 export function keepaliveStep(
   rows,
   prev,
   now = Date.now(),
-  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)), scope = readCommanderScope() } = {},
+  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)), scope = readCommanderScope(), blockedOf = (row, s) => (s.agent?.sessionId ? dispatchBlock(s.agent.sessionId) : null) } = {},
 ) {
   const state = {};
   const actions = [];
@@ -116,8 +120,15 @@ export function keepaliveStep(
       } else if (rec.phase === "kept" && agent && stopAt === rec.keptAt && keepable(session, status) && now - rec.keptAt >= KEEPALIVE_AFTER_MS) {
         const tokens = contextOf(row, session);
         if (typeof tokens === "number" && tokens >= HANDOFF_TOKENS) {
-          rec = { ...rec, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
-          actions.push({ type: "handoff", row, session, tag, text: CACHE_HANDOFF_TEXT, tokens });
+          const blocked = blockedOf(row, session);
+          if (blocked) {
+            if (!rec.dispatchSince) lines.push(`[${tag}] 快取交棒暫緩：本 session 有外派在跑，跑完才會送出（快取可能先到期）\n${blocked}`);
+            rec = { ...rec, dispatchSince: rec.dispatchSince ?? now };
+          } else {
+            const { dispatchSince, ...open } = rec;
+            rec = { ...open, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
+            actions.push({ type: "handoff", row, session, tag, text: CACHE_HANDOFF_TEXT, tokens });
+          }
         } else rec = { ...rec, phase: "expired", tokens: tokens ?? null };
       }
       if (rec) state[session.paneKey] = { ...rec, at: now };

@@ -63,6 +63,7 @@ import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
+import { dispatchBlock, enterHandoff, flagKeptNotice, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
 function requireMutation(target, expected = null) {
   const decision = checkMutation(manager(), target, expected);
@@ -1028,7 +1029,11 @@ async function handoff() {
   requireMutation({ path: target });
   let handle = null;
   let taskHandoff = null;
+  let flag = null;
+  let started = false;
   const done = (ok, line, reason = null) => {
+    if (flag && (ok || !started)) releaseFlag(flag);
+    else if (flag) line = `${line}\n${flagKeptNotice(flag)}`;
     if (!ok) {
       try { markTaskHandoffUnknown(taskHandoff); } catch (error) { reason = `${reason ?? ""}；${error.message}`; }
     }
@@ -1052,6 +1057,12 @@ async function handoff() {
   };
   const sourceSession = sessionFor(values.from);
   if (taskScope.task && !sourceSession) fail("交棒來源 session 身分未確認");
+  // Nothing is claimed or created while the source session still has dispatches running (or cannot be shown to have none).
+  // Dispatch markers are keyed by the Claude session id, which herdr also reports when no SessionStart event was logged.
+  const guardSession = sourceSession || m.sessionOf?.(values.from) || null;
+  const entered = enterHandoff(guardSession);
+  if (!entered.ok) done(false, `[${label}] ${entered.notice}`, "外派執行中");
+  flag = entered.flag;
   taskHandoff = beginTaskHandoff(taskScope.task, { host: m.name, id: sourceSession }, `handoff:${sourceSession}`, {
     pane: values.from, session: sourceSession, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
     promptHash: handoffPayloadHash(goal),
@@ -1069,6 +1080,7 @@ async function handoff() {
   }
   const workspace = taskHandoff && m.name === "herdr" ? runHerdr(["api", "snapshot"]).result?.snapshot?.panes?.find((pane) => pane.pane_id === values.from)?.workspace_id : null;
   if (taskHandoff && !workspace) done(false, `[${label}] 來源工作區未確認，舊分頁保留`);
+  started = true;
   const created = m.create(target, { label: taskHandoff?.claim.hostIds.launchLabel ?? label, ...(workspace ? { workspace } : {}) });
   handle = created.ok ? created.handle : null;
   if (!handle) done(false, `[${label}] 交棒失敗：開新分頁（${created.code}），訪談分頁保留`, `開新分頁：${created.code}`);
@@ -1100,6 +1112,8 @@ async function handoff() {
   const protection = await closeTaskSource(taskHandoff, {
     external: !!taskHandoff,
     close() {
+      const late = dispatchBlock(guardSession);
+      if (late) done(false, `[${label}] 新分頁已接手，訪談分頁保留：\n${late}`, "外派執行中");
       const closed = m.closeTab(values.from);
       if (!closed.ok) done(false, `[${label}] 交棒失敗：新分頁已接手，關訪談分頁失敗（${closed.code}）`, `關訪談分頁：${closed.code}`);
     },
