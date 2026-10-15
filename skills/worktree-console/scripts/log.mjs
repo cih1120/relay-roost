@@ -21,7 +21,7 @@ function projectsDir() {
 }
 
 function gitIn(dir, args) {
-  const res = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  const res = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
   return { ok: res.status === 0, out: (res.stdout || "").trim() };
 }
 
@@ -686,7 +686,7 @@ export function commitLog({ force = false, reason = "", now = Date.now() } = {})
     const res = spawnSync(
       "git",
       ["-C", dir, "-c", "user.name=worktree-console", "-c", "user.email=worktree-console@localhost", "commit", "-q", "-m", `log: ${new Date(now).toISOString()} ${why}`],
-      { encoding: "utf8" },
+      { encoding: "utf8", timeout: 10_000 },
     );
     return res.status === 0;
   } catch {

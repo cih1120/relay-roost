@@ -288,7 +288,7 @@ function handoffHidden(events) {
 }
 
 export function git(cwd, args) {
-  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000 });
   return { ok: res.status === 0, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
 }
 
@@ -856,24 +856,84 @@ function frontmatter(file) {
   const m = text.match(/^---\n([\s\S]*?)\n---(\n|$)/);
   return m ? m[1] : "";
 }
+const STAGE_TTL_MS = 30_000;
+
+// Resolve HEAD and the per-worktree index without spawning git, including linked worktrees.
+function stageIdentity(p) {
+  try {
+    const root = fs.realpathSync(p);
+    let dir = path.join(root, ".git");
+    if (fs.statSync(dir).isFile()) {
+      const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dir, "utf8"));
+      if (!match) return null;
+      dir = path.resolve(root, match[1].trim());
+    }
+    let common = dir;
+    try { common = path.resolve(dir, fs.readFileSync(path.join(dir, "commondir"), "utf8").trim()); } catch (e) { if (e.code !== "ENOENT") return null; }
+    const head = fs.readFileSync(path.join(dir, "HEAD"), "utf8").trim();
+    let commit = head;
+    if (head.startsWith("ref: ")) {
+      const ref = head.slice(5);
+      try { commit = fs.readFileSync(path.join(common, ref), "utf8").trim(); }
+      catch (e) {
+        if (e.code !== "ENOENT") return null;
+        commit = fs.readFileSync(path.join(common, "packed-refs"), "utf8").split("\n").find(line => line.endsWith(` ${ref}`))?.split(" ")[0];
+      }
+    }
+    if (!/^[a-f0-9]{40,64}$/.test(commit ?? "")) return null;
+    let index = null;
+    try { index = fs.statSync(path.join(dir, "index")).mtimeMs; } catch (e) { if (e.code !== "ENOENT") return null; }
+    return { root, head, commit, index };
+  } catch { return null; }
+}
+
+function readStageCache(file) {
+  try {
+    const entries = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(entries) ? entries : [];
+  } catch { return []; }
+}
+
+function saveStageCache(file, entries) {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(temp, JSON.stringify(entries));
+    fs.renameSync(temp, file);
+  } catch {} finally { try { fs.unlinkSync(temp); } catch {} }
+}
 
 // Git facts for the stage column; files under docs/dev-flow/ are planning, not code.
 export function stageFacts(p, baseRef, branch) {
-  const lines = (args) => git(p, args).out.split("\n").filter(Boolean).length;
-  const base = repoBase(p, baseRef);
+  const file = path.join(consoleHome(), "stage-facts.json");
+  const identity = stageIdentity(p);
+  const key = JSON.stringify([identity?.root, baseRef ?? null, branch ?? null]);
+  const now = Date.now();
+  const entries = readStageCache(file).filter(entry => entry && Number.isFinite(entry.at) && now >= entry.at && now - entry.at < STAGE_TTL_MS);
+  const cached = identity && entries.find(entry => entry.key === key && entry.identity === JSON.stringify(identity));
   const folder = branch ? runFolder(p, branch) : null;
   const hasRun = !!folder && fs.existsSync(folder);
   const head = hasRun ? frontmatter(path.join(folder, "plan.md")) : null;
-  const unpushed = lines(["rev-list", "HEAD", "--not", "--remotes", "--", ...NOT_PLAN]);
-  return {
-    dirty: lines(["status", "--porcelain", "--untracked-files=all", "--", ...NOT_PLAN]) > 0,
-    unpushed,
-    ahead: base ? lines(["rev-list", `${base}..HEAD`, "--", ...NOT_PLAN]) : unpushed,
-    hasBase: !!base,
-    upstream: git(p, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok,
-    runFolder: hasRun,
-    planApproved: !!head && /^status:\s*["']?approved["']?\s*$/m.test(head),
-  };
+  let facts = cached?.facts;
+  if (!facts || typeof facts.dirty !== "boolean" || !Number.isFinite(facts.ahead) || !Number.isFinite(facts.unpushed) || typeof facts.hasBase !== "boolean" || typeof facts.upstream !== "boolean") {
+    const lines = (args) => git(p, args).out.split("\n").filter(Boolean).length;
+    const base = repoBase(p, baseRef);
+    const unpushed = lines(["rev-list", "HEAD", "--not", "--remotes", "--", ...NOT_PLAN]);
+    const status = git(p, ["status", "--porcelain", "--untracked-files=all", "--", ...NOT_PLAN]);
+    facts = {
+      dirty: status.out.split("\n").filter(Boolean).length > 0,
+      unpushed,
+      ahead: base ? lines(["rev-list", `${base}..HEAD`, "--", ...NOT_PLAN]) : unpushed,
+      hasBase: !!base,
+      upstream: git(p, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok,
+    };
+    // status may refresh the index; store its final mtime, but never cache across a HEAD change.
+    const after = stageIdentity(p);
+    if (identity && after && identity.head === after.head && identity.commit === after.commit && status.ok) {
+      saveStageCache(file, [...entries.filter(entry => entry.key !== key), { key, identity: JSON.stringify(after), at: now, facts }]);
+    }
+  }
+  return { ...facts, runFolder: hasRun, planApproved: !!head && /^status:\s*["']?approved["']?\s*$/m.test(head) };
 }
 
 // The goal file's 「實作方案」 line once a flow has taken over: null without a goal file.
@@ -975,7 +1035,7 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   applyKeepalive(rows, readKeepalive(scope));
   applyDisposable(rows);
 
-  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, scope, terminals: terminalRows , hidden };
+  const data = { repo: launch, main: launch, launchRepo: launchRepo?.name ?? (launch ? path.basename(launch) : null), repos, rows, self, keys, scope, terminals: terminalRows, terminalSnapshot: snap, hidden };
   rows.scopeReason = scope.reason;
   rows.scopeNotice = scope.notice;
   decorate(data, { withStage, withTitles });

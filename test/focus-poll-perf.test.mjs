@@ -1,0 +1,112 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { git, stageFacts } from "../skills/worktree-console/scripts/lib.mjs";
+import { runHerdr } from "../skills/worktree-console/scripts/herdr.mjs";
+
+function fixture(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "focus-perf-")));
+  const old = { PATH: process.env.PATH, WORKTREE_CONSOLE_HOME: process.env.WORKTREE_CONSOLE_HOME };
+  const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  const repo = path.join(root, "repo");
+  fs.mkdirSync(repo);
+  const sh = (...args) => {
+    const r = spawnSync(realGit, ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  sh("init", "-q", "-b", "main");
+  fs.writeFileSync(path.join(repo, "tracked"), "初始\n");
+  sh("add", "."); sh("commit", "-qm", "init");
+  const bin = path.join(root, "bin"); fs.mkdirSync(bin);
+  const calls = path.join(root, "calls");
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nprintf 'git\\n' >> '${calls}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${old.PATH}`;
+  process.env.WORKTREE_CONSOLE_HOME = path.join(root, "home");
+  t.after(() => { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } fs.rmSync(root, { recursive: true, force: true }); });
+  const count = () => fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n").length : 0;
+  return { root, repo, sh, bin, count };
+}
+
+test("階段快取命中不啟動 git", (t) => {
+  const f = fixture(t);
+  assert.equal(stageFacts(f.repo, "main", "main").dirty, false);
+  const calls = f.count();
+  assert.equal(stageFacts(f.repo, "main", "main").dirty, false);
+  assert.equal(f.count(), calls, "命中不得啟動 git");
+});
+
+test("HEAD 改變立即重新計算階段", (t) => {
+  const f = fixture(t);
+  assert.equal(stageFacts(f.repo, "main", "main").ahead, 0);
+  fs.writeFileSync(path.join(f.repo, "code"), "程式\n");
+  f.sh("add", "."); f.sh("commit", "-qm", "code");
+  assert.equal(stageFacts(f.repo, "HEAD~1", "main").ahead, 1);
+  f.sh("commit", "--allow-empty", "-qm", "head");
+  const calls = f.count();
+  stageFacts(f.repo, "HEAD~1", "main");
+  assert.ok(f.count() > calls, "HEAD 改變必須失效");
+});
+
+test("index 改變立即更新 dirty", (t) => {
+  const f = fixture(t);
+  assert.equal(stageFacts(f.repo, "main", "main").dirty, false);
+  fs.writeFileSync(path.join(f.repo, "tracked"), "已暫存\n"); f.sh("add", ".");
+  assert.equal(stageFacts(f.repo, "main", "main").dirty, true);
+});
+
+test("未追蹤檔案最晚三十秒後更新，命中不延長期限", (t) => {
+  const f = fixture(t);
+  const now = Date.now;
+  let time = now(); Date.now = () => time;
+  t.after(() => { Date.now = now; });
+  const facts = () => stageFacts(f.repo, "main", "main");
+  assert.equal(facts().dirty, false);
+  const calls = f.count();
+  fs.writeFileSync(path.join(f.repo, "untracked"), "尚未追蹤\n");
+  time += 29_999; assert.equal(facts().dirty, false); assert.equal(f.count(), calls);
+  time += 1; assert.equal(facts().dirty, true); assert.ok(f.count() > calls);
+});
+
+test("連結工作樹使用自己的 index 而非主工作樹", (t) => {
+  const f = fixture(t);
+  const linked = path.join(f.root, "linked"); f.sh("worktree", "add", "-qb", "topic", linked);
+  const facts = () => stageFacts(linked, "main", "topic");
+  assert.equal(facts().dirty, false); const calls = f.count();
+  facts(); assert.equal(f.count(), calls);
+  const mainIndex = path.join(f.repo, ".git", "index");
+  const mainStat = fs.statSync(mainIndex);
+  fs.utimesSync(mainIndex, mainStat.atime, new Date(mainStat.mtimeMs + 2000));
+  facts(); assert.equal(f.count(), calls, "主工作樹 index 不影響連結工作樹");
+  const gitDir = fs.readFileSync(path.join(linked, ".git"), "utf8").trim().slice(8);
+  const index = path.join(gitDir, "index"); const stat = fs.statSync(index);
+  fs.utimesSync(index, stat.atime, new Date(stat.mtimeMs + 2000));
+  facts(); assert.ok(f.count() > calls);
+});
+
+test("git 超過十秒回傳失敗而不拋錯", { timeout: 18_000 }, (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.bin, "git"), `#!${process.execPath}\nsetTimeout(() => {}, 15000);\n`, { mode: 0o755 });
+  const start = Date.now();
+  assert.equal(git(f.repo, ["status"]).ok, false);
+  assert.ok(Date.now() - start >= 9000);
+  assert.ok(Date.now() - start < 14_000);
+});
+
+test("herdr 超過十秒沿用不可連線的失敗結果", { timeout: 18_000 }, (t) => {
+  const f = fixture(t);
+  const old = process.env.HERDR_BIN;
+  process.env.HERDR_BIN = path.join(f.bin, "herdr");
+  fs.writeFileSync(process.env.HERDR_BIN, `#!${process.execPath}\nsetTimeout(() => {}, 15000);\n`, { mode: 0o755 });
+  t.after(() => { if (old === undefined) delete process.env.HERDR_BIN; else process.env.HERDR_BIN = old; });
+  const start = Date.now();
+  const result = runHerdr(["api", "snapshot"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "unreachable");
+  assert.ok(Date.now() - start >= 9000);
+  assert.ok(Date.now() - start < 14_000);
+});

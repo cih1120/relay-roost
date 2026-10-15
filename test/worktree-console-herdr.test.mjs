@@ -694,3 +694,30 @@ test("linear.mjs：key 只放在 API 請求的標頭，issue 帶母票與子票�
     server.close();
   }
 });
+
+test("focus 每次只讀一份 snapshot，暖快取減少 git 啟動", (t) => {
+  const w = world([{ cwd: wt("proj-205-idle"), status: "idle", session: "perf" }]);
+  fs.mkdirSync(w.home, { recursive: true });
+  fs.writeFileSync(path.join(w.home, "consoles.json"), '["w1:p1"]');
+  const bin = path.join(w.dir, "bin"); fs.mkdirSync(bin);
+  const log = path.join(w.dir, "spawns");
+  const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  for (const [name, target] of [["git", realGit], ["herdr", fakeHerdr]]) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nprintf '${name}\\n' >> '${log}'\nexec '${target}' "$@"\n`, { mode: 0o755 });
+  }
+  const env = { PATH: `${bin}:${process.env.PATH}`, HERDR_BIN: "herdr", CLAUDE_CODE_SESSION_ID: "" };
+  const counts = [];
+  for (const label of ["冷", "暖"]) {
+    fs.writeFileSync(log, "");
+    const before = w.calls().filter(a => a[0] === "api" && a[1] === "snapshot").length;
+    const result = w.run(["focus"], env);
+    assert.equal(result.code, 0, result.err);
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    const count = { git: calls.filter(v => v === "git").length, herdr: calls.filter(v => v === "herdr").length };
+    counts.push({ ...count, snapshots: w.calls().filter(a => a[0] === "api" && a[1] === "snapshot").length - before });
+    t.diagnostic(`${label}快取啟動：${JSON.stringify(counts.at(-1))}`);
+  }
+  assert.equal(counts[0].snapshots, 1);
+  assert.equal(counts[1].snapshots, 1);
+  assert.ok(counts[1].git < counts[0].git);
+});

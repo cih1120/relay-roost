@@ -422,7 +422,7 @@ async function focusOut(data, { change = null } = {}) {
     const sessionKeys = new Map([view.current, ...view.queue].filter(Boolean).map(entry => [entry.item.session.paneKey, entry.key]));
     payload.taskBoard = { ...board, buckets: board.buckets && rekeyBuckets(board.buckets, sessionKeys), sections: board.sections.map((section) => ({ ...section, cards: section.cards.map(({ session, ...card }) => ({ ...card, key: sessionKeys.get(session?.paneKey) ?? card.key })) })) };
   }
-  const commander = await commanderAction(manager(), "poll", { deliver });
+  const commander = await commanderAction(manager(), "poll", { deliver, snapshot: data.terminalSnapshot });
   if (commander.ok || commander.lastAction) {
     const { ok, reason, ...status } = commander;
     payload.commander = status;

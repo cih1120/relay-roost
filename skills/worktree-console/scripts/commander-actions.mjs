@@ -42,8 +42,7 @@ export function acquireCommanderActionLock(scope) {
   return { ok: false };
 }
 
-export function commanderContext(manager) {
-  const snap = manager.snapshot();
+export function commanderContext(manager, snap = manager.snapshot()) {
   const handle = manager.selfHandle();
   const terminal = snap.terminals.find((t) => t.handle === handle);
   const agent = snap.ps.flatMap((w) => w.agents ?? []).find((a) => a.paneKey === `${terminal?.tabId}:${terminal?.leafId}`);
@@ -89,8 +88,8 @@ function view(ctx, state, now, kept) {
   };
 }
 
-export async function commanderAction(manager, kind = "status", { pin, now = Date.now(), deliver } = {}) {
-  const ctx = commanderContext(manager);
+export async function commanderAction(manager, kind = "status", { pin, now = Date.now(), deliver, snapshot } = {}) {
+  const ctx = commanderContext(manager, kind === "poll" ? snapshot : undefined);
   if (ctx.reason) return { ok: false, reason: ctx.reason };
   const file = scopeStatePath(consoleHome(), "commander-actions.json", ctx.scope);
   fs.mkdirSync(path.dirname(file), { recursive: true });
