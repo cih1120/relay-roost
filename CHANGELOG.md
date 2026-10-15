@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Focus 輪詢共用同次終端快照；階段資料在設定目錄快取最多 30 秒，HEAD 或工作樹自身的 index 時間變更立即失效。未追蹤、未暫存檔案及遠端追蹤 ref 的變化（例如 push）最晚於快取到期後更新。
+- 同步唯讀 git 與 herdr 呼叫加入 10 秒逾時；worktree 建立／移除與 branch 刪除統一使用 120 秒，避免套用讀取期限。投遞前仍重新核實 session 與操作權限。
+- 階段快取要求 rev-list 與 status 成功；缺少 upstream、origin/HEAD 或本機 base 的正常探測結果仍可快取。任何 git 逾時或訊號中止都不保存，下次輪詢重新計算。
+
 ## 1.2.0
 
 - Switching tabs right after `0` opens the side panel no longer leaves the highlight on a card number; it lands on the selected card's name.

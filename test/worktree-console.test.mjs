@@ -772,6 +772,16 @@ test("階段（dev-flow）：run folder 存在、plan.md 未批准且改動只�
   });
 });
 
+// Advance persisted cache age for both direct calls and CLI child processes.
+function expireStageCache() {
+  for (const home of [process.env.WORKTREE_CONSOLE_HOME, path.join(tmp, "home")]) {
+    const file = path.join(home, "stage-facts.json");
+    if (!fs.existsSync(file)) continue;
+    const entries = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify(entries.map(entry => ({ ...entry, at: Date.now() - 30_000 }))));
+  }
+}
+
 test("階段：docs/dev-flow 以外有未 commit 改動或 commit → 實作中，不論走哪條流程", () => {
   const branch = "chris/proj-7204-code";
   withWorktree(branch, (dir) => {
@@ -786,6 +796,7 @@ test("階段：docs/dev-flow 以外有未 commit 改動或 commit → 實作中�
   const file = path.join(wt("chris-proj-102-question"), "wip.js");
   fs.writeFileSync(file, "wip\n");
   try {
+    expireStageCache();
     assert.equal(table(run("console.mjs", ["board", "--repo", app()]).out).by["PROJ-102(question)"][3], "實作中", "已推送 後又有未 commit 改動");
   } finally {
     fs.rmSync(file);
@@ -805,6 +816,7 @@ test("階段：只 push 了規劃檔不算已推送；push 了動到 code 的 co
     sh(dir, "commit", "-qm", "code");
     assert.equal(stageAt(dir, branch), "實作中", "code commit 還沒 push");
     sh(dir, "push", "-q");
+    expireStageCache();
     assert.equal(stageAt(dir, branch), "已推送");
     writeFile(dir, "docs/dev-flow/chris-proj-7205-push/implement-report.md", "# report\n");
     sh(dir, "add", ".");
@@ -849,6 +861,7 @@ test("階段：找不到 base 時，有 upstream、沒有未 push 的 code commi
   assert.deepEqual([pushed.hasBase, pushed.upstream, pushed.unpushed, pushed.dirty], [false, true, 0, false]);
   assert.equal(deriveStage({ facts: pushed }), "已推送");
   fs.writeFileSync(path.join(repo, "q.js"), "x\n");
+  expireStageCache();
   assert.equal(deriveStage({ facts: stageFacts(repo, null, "feat-pushed") }), "實作中");
   sh(repo, "checkout", "-q", "-b", "feat-local");
   sh(repo, "add", ".");

@@ -35,7 +35,7 @@ function parse(text) {
 // herdr prints `{result}` on success (nothing at all for pane send-text/send-keys) and `{error}` on stderr with exit 1;
 // `raw` keeps stdout as text (pane read).
 export function runHerdr(args, { raw = false } = {}) {
-  const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10_000 });
   if (res.error) return { ok: false, error: { code: "unreachable", message: res.error.message } };
   if (res.status === 0) {
     if (raw) return { ok: true, text: res.stdout };
