@@ -289,7 +289,7 @@ function handoffHidden(events) {
 
 export function git(cwd, args, { timeout = 10_000 } = {}) {
   const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout });
-  return { ok: res.status === 0, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
+  return { ok: res.status === 0, status: res.status, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
 }
 
 export function stripRef(branch) {
@@ -916,10 +916,11 @@ export function stageFacts(p, baseRef, branch) {
   const head = hasRun ? frontmatter(path.join(folder, "plan.md")) : null;
   let facts = cached?.facts;
   if (!facts || typeof facts.dirty !== "boolean" || !Number.isFinite(facts.ahead) || !Number.isFinite(facts.unpushed) || typeof facts.hasBase !== "boolean" || typeof facts.upstream !== "boolean") {
-    let allOk = true;
+    let cacheable = true;
     const read = (cwd, args) => {
       const result = git(cwd, args);
-      allOk = allOk && result.ok;
+      const required = args[0] === "rev-list" || args[0] === "status";
+      cacheable = cacheable && (required ? result.ok : result.status !== null);
       return result;
     };
     const lines = (args) => read(p, args).out.split("\n").filter(Boolean).length;
@@ -935,7 +936,7 @@ export function stageFacts(p, baseRef, branch) {
     };
     // status may refresh the index; store its final mtime, but never cache across a HEAD change.
     const after = stageIdentity(p);
-    if (identity && after && identity.head === after.head && identity.commit === after.commit && allOk) {
+    if (identity && after && identity.head === after.head && identity.commit === after.commit && cacheable) {
       saveStageCache(file, [...entries.filter(entry => entry.key !== key), { key, identity: JSON.stringify(after), at: now, facts }]);
     }
   }

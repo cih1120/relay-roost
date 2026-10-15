@@ -9,8 +9,9 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { git, stageFacts } from "../skills/worktree-console/scripts/lib.mjs";
 import { runHerdr } from "../skills/worktree-console/scripts/herdr.mjs";
+import { dropBranch } from "../skills/worktree-console/scripts/disposable.mjs";
 
-function fixture(t) {
+function fixture(t, { remote = true } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "focus-perf-")));
   const old = { PATH: process.env.PATH, WORKTREE_CONSOLE_HOME: process.env.WORKTREE_CONSOLE_HOME };
   const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
@@ -24,11 +25,13 @@ function fixture(t) {
   sh("init", "-q", "-b", "main");
   fs.writeFileSync(path.join(repo, "tracked"), "初始\n");
   sh("add", "."); sh("commit", "-qm", "init");
-  sh("remote", "add", "origin", path.join(root, "remote"));
-  sh("update-ref", "refs/remotes/origin/main", "HEAD");
-  sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  sh("config", "branch.main.remote", "origin");
-  sh("config", "branch.main.merge", "refs/heads/main");
+  if (remote) {
+    sh("remote", "add", "origin", path.join(root, "remote"));
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    sh("config", "branch.main.remote", "origin");
+    sh("config", "branch.main.merge", "refs/heads/main");
+  }
   const bin = path.join(root, "bin"); fs.mkdirSync(bin);
   const calls = path.join(root, "calls");
   fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nprintf 'git\\n' >> '${calls}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
@@ -110,29 +113,62 @@ test("連結工作樹使用自己的 index 而非主工作樹", (t) => {
   facts(); assert.ok(f.count() > calls);
 });
 
-test("寫入 git 使用一百二十秒期限，十秒後仍可完成", (t) => {
+test("新建且未設定 upstream 的工作樹第二次輪詢命中快取", (t) => {
+  const f = fixture(t);
+  const linked = path.join(f.root, "unpublished");
+  f.sh("worktree", "add", "-qb", "unpublished", linked);
+  assert.equal(git(linked, ["rev-parse", "--abbrev-ref", "@{u}"]).ok, false);
+  const facts = stageFacts(linked, "main", "unpublished");
+  assert.equal(facts.upstream, false);
+  const calls = f.count();
+  assert.deepEqual(stageFacts(linked, "main", "unpublished"), facts);
+  assert.equal(f.count(), calls, "未推送分支仍應命中快取");
+});
+
+test("沒有 remote 的儲存庫第二次輪詢命中快取", (t) => {
+  const f = fixture(t, { remote: false });
+  assert.equal(git(f.repo, ["remote"]).out, "");
+  const facts = stageFacts(f.repo, "main", "main");
+  assert.equal(facts.unpushed, 1);
+  assert.equal(facts.upstream, false);
+  const calls = f.count();
+  assert.deepEqual(stageFacts(f.repo, "main", "main"), facts);
+  assert.equal(f.count(), calls, "沒有遠端仍應命中快取");
+});
+
+test("base 僅存在遠端追蹤 ref 時第二次輪詢命中快取", (t) => {
+  const f = fixture(t);
+  f.sh("update-ref", "refs/remotes/origin/develop", "HEAD");
+  f.sh("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+  assert.equal(stageFacts(f.repo, "develop", "main").hasBase, true);
+  const calls = f.count();
+  stageFacts(f.repo, "develop", "main");
+  assert.equal(f.count(), calls);
+});
+
+test("刪除暫存分支使用一百二十秒期限，十秒後仍可完成", (t) => {
   const original = childProcess.spawnSync;
   t.after(() => { childProcess.spawnSync = original; syncBuiltinESMExports(); });
   childProcess.spawnSync = (_command, _args, options) => options.timeout > 10_000
     ? { status: 0, stdout: "完成" }
     : { status: null, error: { code: "ETIMEDOUT" } };
   syncBuiltinESMExports();
-  assert.equal(git("/暫存", ["worktree", "remove", "/工作樹"], { timeout: 120_000 }).ok, true);
+  assert.equal(dropBranch({ main: "/暫存", branch: "暫存分支" }, 0), true);
 });
 
-test("rev-list 或 rev-parse 失敗不寫入階段快取，恢復後重新計算", (t) => {
+test("git 計算失敗或探測逾時不寫入階段快取，恢復後重新計算", (t) => {
   const f = fixture(t);
   fs.writeFileSync(path.join(f.repo, "tracked"), "本機改動\n");
   f.sh("add", "."); f.sh("commit", "-qm", "local");
   const original = childProcess.spawnSync;
   t.after(() => { childProcess.spawnSync = original; syncBuiltinESMExports(); });
-  for (const [command, option] of [["rev-list"], ["rev-parse", "--verify"], ["rev-parse", "--abbrev-ref"], ["symbolic-ref"], ["status"]]) {
+  for (const [command, option, status = null] of [["rev-list"], ["rev-parse", "--verify"], ["rev-parse", "--abbrev-ref"], ["symbolic-ref"], ["status"], ["rev-list", undefined, 1], ["status", undefined, 1]]) {
     childProcess.spawnSync = (bin, args, options) => args[2] === command && (!option || args[3] === option)
-      ? { status: null, stdout: "", error: { code: "ETIMEDOUT" } }
+      ? { status, stdout: "", error: status === null ? { code: "ETIMEDOUT" } : undefined }
       : original(bin, args, options);
     syncBuiltinESMExports();
     stageFacts(f.repo, "main", "main");
-    assert.equal(fs.existsSync(path.join(process.env.WORKTREE_CONSOLE_HOME, "stage-facts.json")), false, `${command} 失敗不可寫入`);
+    assert.equal(fs.existsSync(path.join(process.env.WORKTREE_CONSOLE_HOME, "stage-facts.json")), false, `${command} 結束狀態 ${status} 不可寫入`);
   }
   childProcess.spawnSync = original; syncBuiltinESMExports();
   assert.equal(stageFacts(f.repo, "main", "main").unpushed, 1);
@@ -143,7 +179,9 @@ test("git 超過十秒回傳失敗而不拋錯", { timeout: 18_000 }, (t) => {
   const f = fixture(t);
   fs.writeFileSync(path.join(f.bin, "git"), `#!${process.execPath}\nsetTimeout(() => {}, 15000);\n`, { mode: 0o755 });
   const start = Date.now();
-  assert.equal(git(f.repo, ["status"]).ok, false);
+  const result = git(f.repo, ["status"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, null);
   assert.ok(Date.now() - start >= 9000);
   assert.ok(Date.now() - start < 14_000);
 });
