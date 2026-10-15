@@ -25,7 +25,7 @@ export function keepReason(rec) {
 // The fallback branch goes with the worktree, only when it holds nothing beyond where it was opened.
 export function dropBranch(rec, commits = commitsSince(rec)) {
   if (!rec.branch || commits > 0) return false;
-  return git(rec.main, ["branch", "-D", rec.branch]).ok;
+  return git(rec.main, ["branch", "-D", rec.branch], { timeout: 120_000 }).ok;
 }
 
 export function removeTemp(rec) {
@@ -33,7 +33,7 @@ export function removeTemp(rec) {
   const decision = manager ? checkMutation(manager, { path: rec.path }) : readCommanderScope().mutation({ path: rec.path, alive: true });
   if (!decision.ok) return { ok: false, reason: decision.reason };
   const commits = commitsSince(rec);
-  const removed = git(rec.main, ["worktree", "remove", rec.path]);
+  const removed = git(rec.main, ["worktree", "remove", rec.path], { timeout: 120_000 });
   if (!removed.ok) return { ok: false, reason: `移除 worktree 失敗：${removed.err}` };
   return { ok: true, branchKept: rec.branch && !dropBranch(rec, commits) ? rec.branch : null, commits };
 }

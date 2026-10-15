@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { git, stageFacts } from "../skills/worktree-console/scripts/lib.mjs";
 import { runHerdr } from "../skills/worktree-console/scripts/herdr.mjs";
 
@@ -22,6 +24,11 @@ function fixture(t) {
   sh("init", "-q", "-b", "main");
   fs.writeFileSync(path.join(repo, "tracked"), "初始\n");
   sh("add", "."); sh("commit", "-qm", "init");
+  sh("remote", "add", "origin", path.join(root, "remote"));
+  sh("update-ref", "refs/remotes/origin/main", "HEAD");
+  sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  sh("config", "branch.main.remote", "origin");
+  sh("config", "branch.main.merge", "refs/heads/main");
   const bin = path.join(root, "bin"); fs.mkdirSync(bin);
   const calls = path.join(root, "calls");
   fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nprintf 'git\\n' >> '${calls}'\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
@@ -72,9 +79,24 @@ test("未追蹤檔案最晚三十秒後更新，命中不延長期限", (t) => {
   time += 1; assert.equal(facts().dirty, true); assert.ok(f.count() > calls);
 });
 
+test("已追蹤檔案的未暫存編輯保留舊值直到期限到期", (t) => {
+  const f = fixture(t);
+  const now = Date.now;
+  let time = now(); Date.now = () => time;
+  t.after(() => { Date.now = now; });
+  const facts = () => stageFacts(f.repo, "main", "main");
+  assert.equal(facts().dirty, false);
+  const calls = f.count();
+  fs.writeFileSync(path.join(f.repo, "tracked"), "尚未暫存\n");
+  time += 29_999; assert.equal(facts().dirty, false); assert.equal(f.count(), calls);
+  time += 1; assert.equal(facts().dirty, true);
+});
+
 test("連結工作樹使用自己的 index 而非主工作樹", (t) => {
   const f = fixture(t);
   const linked = path.join(f.root, "linked"); f.sh("worktree", "add", "-qb", "topic", linked);
+  f.sh("config", "branch.topic.remote", "origin");
+  f.sh("config", "branch.topic.merge", "refs/heads/main");
   const facts = () => stageFacts(linked, "main", "topic");
   assert.equal(facts().dirty, false); const calls = f.count();
   facts(); assert.equal(f.count(), calls);
@@ -86,6 +108,35 @@ test("連結工作樹使用自己的 index 而非主工作樹", (t) => {
   const index = path.join(gitDir, "index"); const stat = fs.statSync(index);
   fs.utimesSync(index, stat.atime, new Date(stat.mtimeMs + 2000));
   facts(); assert.ok(f.count() > calls);
+});
+
+test("寫入 git 使用一百二十秒期限，十秒後仍可完成", (t) => {
+  const original = childProcess.spawnSync;
+  t.after(() => { childProcess.spawnSync = original; syncBuiltinESMExports(); });
+  childProcess.spawnSync = (_command, _args, options) => options.timeout > 10_000
+    ? { status: 0, stdout: "完成" }
+    : { status: null, error: { code: "ETIMEDOUT" } };
+  syncBuiltinESMExports();
+  assert.equal(git("/暫存", ["worktree", "remove", "/工作樹"], { timeout: 120_000 }).ok, true);
+});
+
+test("rev-list 或 rev-parse 失敗不寫入階段快取，恢復後重新計算", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.repo, "tracked"), "本機改動\n");
+  f.sh("add", "."); f.sh("commit", "-qm", "local");
+  const original = childProcess.spawnSync;
+  t.after(() => { childProcess.spawnSync = original; syncBuiltinESMExports(); });
+  for (const [command, option] of [["rev-list"], ["rev-parse", "--verify"], ["rev-parse", "--abbrev-ref"], ["symbolic-ref"], ["status"]]) {
+    childProcess.spawnSync = (bin, args, options) => args[2] === command && (!option || args[3] === option)
+      ? { status: null, stdout: "", error: { code: "ETIMEDOUT" } }
+      : original(bin, args, options);
+    syncBuiltinESMExports();
+    stageFacts(f.repo, "main", "main");
+    assert.equal(fs.existsSync(path.join(process.env.WORKTREE_CONSOLE_HOME, "stage-facts.json")), false, `${command} 失敗不可寫入`);
+  }
+  childProcess.spawnSync = original; syncBuiltinESMExports();
+  assert.equal(stageFacts(f.repo, "main", "main").unpushed, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.WORKTREE_CONSOLE_HOME, "stage-facts.json"), "utf8")).length, 1, "恢復成功後可保存");
 });
 
 test("git 超過十秒回傳失敗而不拋錯", { timeout: 18_000 }, (t) => {

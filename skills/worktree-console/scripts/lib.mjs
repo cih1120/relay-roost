@@ -287,8 +287,8 @@ function handoffHidden(events) {
   return { handles, panes };
 }
 
-export function git(cwd, args) {
-  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 10_000 });
+export function git(cwd, args, { timeout = 10_000 } = {}) {
+  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout });
   return { ok: res.status === 0, out: (res.stdout || "").trim(), err: (res.stderr || "").trim() };
 }
 
@@ -825,12 +825,12 @@ export function selfInfo(terminals, handle = maybeTerminals()?.selfHandle() ?? n
   };
 }
 
-export function repoBase(p, baseRef) {
+export function repoBase(p, baseRef, read = git) {
   const candidates = [];
   if (baseRef) candidates.push(baseRef, `origin/${baseRef}`);
-  const head = git(p, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+  const head = read(p, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
   if (head.ok) candidates.push(head.out);
-  for (const c of candidates) if (git(p, ["rev-parse", "--verify", "--quiet", `${c}^{commit}`]).ok) return c;
+  for (const c of candidates) if (read(p, ["rev-parse", "--verify", "--quiet", `${c}^{commit}`]).ok) return c;
   return null;
 }
 
@@ -916,20 +916,26 @@ export function stageFacts(p, baseRef, branch) {
   const head = hasRun ? frontmatter(path.join(folder, "plan.md")) : null;
   let facts = cached?.facts;
   if (!facts || typeof facts.dirty !== "boolean" || !Number.isFinite(facts.ahead) || !Number.isFinite(facts.unpushed) || typeof facts.hasBase !== "boolean" || typeof facts.upstream !== "boolean") {
-    const lines = (args) => git(p, args).out.split("\n").filter(Boolean).length;
-    const base = repoBase(p, baseRef);
+    let allOk = true;
+    const read = (cwd, args) => {
+      const result = git(cwd, args);
+      allOk = allOk && result.ok;
+      return result;
+    };
+    const lines = (args) => read(p, args).out.split("\n").filter(Boolean).length;
+    const base = repoBase(p, baseRef, read);
     const unpushed = lines(["rev-list", "HEAD", "--not", "--remotes", "--", ...NOT_PLAN]);
-    const status = git(p, ["status", "--porcelain", "--untracked-files=all", "--", ...NOT_PLAN]);
+    const status = read(p, ["status", "--porcelain", "--untracked-files=all", "--", ...NOT_PLAN]);
     facts = {
       dirty: status.out.split("\n").filter(Boolean).length > 0,
       unpushed,
       ahead: base ? lines(["rev-list", `${base}..HEAD`, "--", ...NOT_PLAN]) : unpushed,
       hasBase: !!base,
-      upstream: git(p, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok,
+      upstream: read(p, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok,
     };
     // status may refresh the index; store its final mtime, but never cache across a HEAD change.
     const after = stageIdentity(p);
-    if (identity && after && identity.head === after.head && identity.commit === after.commit && status.ok) {
+    if (identity && after && identity.head === after.head && identity.commit === after.commit && allOk) {
       saveStageCache(file, [...entries.filter(entry => entry.key !== key), { key, identity: JSON.stringify(after), at: now, facts }]);
     }
   }

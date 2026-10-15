@@ -588,7 +588,7 @@ function close() {
   const temp = readDisposable().find((d) => d.kind === "worktree" && d.path === target) ?? null;
   const commits = temp ? commitsSince(temp) : 0;
   requireMutation({ path: target });
-  const removed = git(main, ["worktree", "remove", target]);
+  const removed = git(main, ["worktree", "remove", target], { timeout: 120_000 });
   if (!removed.ok) done(false, `[${label}] 未關閉：分頁已關，移除 worktree 失敗：${removed.err}`, `移除 worktree 失敗：${removed.err}`);
   try {
     writeArchive(readArchive().filter((a) => a.path !== target));
@@ -1197,7 +1197,7 @@ function start() {
     const want = values.path ? path.resolve(values.path) : path.join(worktreeHome(), path.basename(main), values.dir);
     const has = git(main, ["rev-parse", "--verify", "--quiet", `refs/heads/${values.branch}`]).ok;
     fs.mkdirSync(path.dirname(want), { recursive: true });
-    const add = git(main, ["worktree", "add", ...(has ? [want, values.branch] : ["-b", values.branch, want])]);
+    const add = git(main, ["worktree", "add", ...(has ? [want, values.branch] : ["-b", values.branch, want])], { timeout: 120_000 });
     if (!add.ok) fail(`[${label}] 未開工：建 worktree 失敗：${add.err}`);
     target = realpath(want);
     recordWorktree(target, { ticket: values.ticket?.toUpperCase() ?? null, displayName: values.name ?? null, interview: values.interview, repo: path.basename(main) });
@@ -1440,7 +1440,7 @@ function prune() {
         failed++;
         continue;
       }
-      const removed = git(main, ["worktree", "remove", r.path]);
+      const removed = git(main, ["worktree", "remove", r.path], { timeout: 120_000 });
       if (!removed.ok) {
         console.log(`[${r.branch}] 未清理：移除 worktree 失敗：${removed.err}`);
         failed++;
@@ -1458,7 +1458,7 @@ function prune() {
       failed++;
       continue;
     }
-    const dropped = git(main, ["branch", squash ? "-D" : "-d", r.branch]);
+    const dropped = git(main, ["branch", squash ? "-D" : "-d", r.branch], { timeout: 120_000 });
     if (!dropped.ok) {
       console.log(`[${r.branch}] branch 保留：${dropped.err}${r.path ? "；worktree 已移除" : ""}`);
       failed++;
