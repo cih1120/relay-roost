@@ -482,3 +482,109 @@ test("watcher 交棒事件在投遞鎖持有時不改寫共享保溫狀態", () 
   assert.deepEqual(watch(dir, home).said, ["[PROJ-1] 已自動交棒（快取將到期）"]);
   assert.equal(keepState(home)[pane("N")].phase, "fresh");
 });
+
+// A cache handoff is held back while the session's dispatches run, and looked at again on every poll.
+function dispatchRows(since) {
+  return [{ repo: "app", label: "PROJ-1", path: wt(1), sessions: [{ handle: "term_A", paneKey: pane("A"), agent: { sessionId: "worker-a", state: "done", stateStartedAt: since, prompt: KEEPALIVE_TEXT }, status: { kind: "done", text: "收到" } }] }];
+}
+
+test("blocked_cache_handoff_rechecks_then_sends_once：有外派時不送快取交棒、只說一次；外派結束的那一輪才送、且只送一次", () => {
+  const now = Date.now();
+  const since = now - KEEPALIVE_AFTER_MS - MIN;
+  const rows = dispatchRows(since);
+  let blocked = "交接已擋下：本 session 尚有 1 筆外派執行中；未啟動接手 session。";
+  const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => blocked };
+  let state = { [pane("A")]: { phase: "kept", handle: "term_A", keptAt: since, at: since } };
+  const first = keepaliveStep(rows, state, now, opts);
+  assert.deepEqual(first.actions, []);
+  assert.equal(first.lines.length, 1);
+  assert.match(first.lines[0], /^\[PROJ-1#?\d*\] 快取交棒暫緩：本 session 有外派在跑/);
+  assert.ok(first.lines[0].includes(blocked));
+  assert.equal(first.state[pane("A")].phase, "kept");
+  const since0 = first.state[pane("A")].dispatchSince;
+  assert.equal(since0, now);
+  state = first.state;
+  for (let i = 1; i <= 5; i++) {
+    const again = keepaliveStep(rows, state, now + i * 5 * MIN, opts);
+    assert.deepEqual([again.actions, again.lines], [[], []], `poll ${i}: held back, no repeated line`);
+    assert.equal(again.state[pane("A")].dispatchSince, since0);
+    state = again.state;
+  }
+  blocked = null;
+  const sent = keepaliveStep(rows, state, now + 40 * MIN, opts);
+  assert.deepEqual(sent.actions.map((a) => a.type), ["handoff"]);
+  assert.equal(sent.actions[0].text, CACHE_HANDOFF_TEXT);
+  assert.equal(sent.state[pane("A")].phase, "handing");
+  assert.equal(sent.state[pane("A")].dispatchSince, undefined);
+  const after = keepaliveStep(rows, sent.state, now + 45 * MIN, opts);
+  assert.deepEqual([after.actions, after.lines], [[], []], "sent once");
+});
+
+test("外派完成喚醒後的新停止時間仍交棒一次；使用者回覆與 session 更換清除暫緩", () => {
+  const now = Date.now();
+  const since = now - KEEPALIVE_AFTER_MS - MIN;
+  const rows = dispatchRows(since);
+  let blocked = "外派執行中";
+  const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => blocked };
+  const held = keepaliveStep(rows, { [pane("A")]: { phase: "kept", keptAt: since, stopAt: since } }, now, opts);
+  rows[0].sessions[0].agent.stateStartedAt = now + MIN;
+  assert.deepEqual(keepaliveStep(rows, held.state, now + MIN, opts).actions, []);
+  blocked = null;
+  const sent = keepaliveStep(rows, held.state, now + 2 * MIN, opts);
+  assert.deepEqual(sent.actions.map(a => a.type), ["handoff"]);
+  assert.deepEqual(keepaliveStep(rows, sent.state, now + 3 * MIN, opts).actions, []);
+  rows[0].sessions[0].agent.prompt = "繼續做";
+  assert.equal(keepaliveStep(rows, held.state, now + 2 * MIN, opts).state[pane("A")], undefined);
+  rows[0].sessions[0].agent.prompt = KEEPALIVE_TEXT;
+  rows[0].sessions[0].agent.sessionId = "worker-b";
+  assert.equal(keepaliveStep(rows, held.state, now + 2 * MIN, opts).state[pane("A")], undefined);
+});
+
+test("live_dispatch_never_released_by_deferral_count：外派一直在跑，過多少輪、多久都不放行", () => {
+  const now = Date.now();
+  const since = now - KEEPALIVE_AFTER_MS - MIN;
+  const rows = dispatchRows(since);
+  const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => "交接已擋下：本 session 尚有 1 筆外派執行中；未啟動接手 session。" };
+  let state = { [pane("A")]: { phase: "kept", handle: "term_A", keptAt: since, at: since } };
+  for (let i = 0; i < 300; i++) {
+    const step = keepaliveStep(rows, state, now + i * 60 * MIN, opts);
+    assert.deepEqual(step.actions, [], `poll ${i} (${i} hours later)`);
+    state = step.state;
+  }
+  assert.equal(state[pane("A")].phase, "kept");
+});
+
+test("keepaliveStep 預設查詢：用 session id 問 dispatch_runtime；沒設工具不問也不擋；沒有 session id 交給 Stop hook", () => {
+  const now = Date.now();
+  const since = now - KEEPALIVE_AFTER_MS - MIN;
+  const dir = fs.mkdtempSync(path.join(tmp, "tool-"));
+  const toolFile = path.join(dir, "dispatch_runtime.py");
+  fs.writeFileSync(toolFile, `import json, sys\nfrom pathlib import Path\nhere = Path(__file__).resolve()\nwith here.with_suffix(".calls").open("a") as f:\n    f.write(json.dumps(sys.argv[1:]) + "\\n")\nmode = here.with_suffix(".mode").read_text().strip()\nif mode == "live":\n    print(json.dumps([{"session_id": "worker-a", "pid": 1, "role": "code", "brief": "/b", "started_at": 1760000000, "log": "/l", "state": "live"}]))\n    sys.exit(3)\nprint("[]")\n`);
+  const mode = (m) => fs.writeFileSync(path.join(dir, "dispatch_runtime.mode"), m);
+  const calls = () => (fs.existsSync(path.join(dir, "dispatch_runtime.calls")) ? fs.readFileSync(path.join(dir, "dispatch_runtime.calls"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const run = (rows, env) => {
+    const saved = process.env.AUTO_HANDOFF_DISPATCH_RUNTIME;
+    if (env === undefined) delete process.env.AUTO_HANDOFF_DISPATCH_RUNTIME;
+    else process.env.AUTO_HANDOFF_DISPATCH_RUNTIME = env;
+    try {
+      return keepaliveStep(rows, { [pane("A")]: { phase: "kept", handle: "term_A", keptAt: since, at: since } }, now, { contextOf: () => HANDOFF_TOKENS });
+    } finally {
+      if (saved === undefined) delete process.env.AUTO_HANDOFF_DISPATCH_RUNTIME;
+      else process.env.AUTO_HANDOFF_DISPATCH_RUNTIME = saved;
+    }
+  };
+  mode("live");
+  const held = run(dispatchRows(since), toolFile);
+  assert.deepEqual(held.actions, []);
+  assert.match(held.lines[0], /快取交棒暫緩/);
+  assert.deepEqual(calls()[0].slice(0, 3), ["list", "--session", "worker-a"]);
+  mode("none");
+  assert.deepEqual(run(dispatchRows(since), toolFile).actions.map((a) => a.type), ["handoff"]);
+  const before = calls().length;
+  assert.deepEqual(run(dispatchRows(since)).actions.map((a) => a.type), ["handoff"], "no tool configured: sent as before");
+  assert.equal(calls().length, before, "and the tool is not asked");
+  mode("live");
+  const noId = dispatchRows(since);
+  delete noId[0].sessions[0].agent.sessionId;
+  assert.deepEqual(run(noId, toolFile).actions.map((a) => a.type), ["handoff"], "no id to ask with: the Stop hook, which has one, decides");
+});

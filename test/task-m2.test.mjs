@@ -219,7 +219,7 @@ test("M2 run 啟動前保存 request，不明啟動不再呼叫 launcher", async
   assert.equal(readTask(root).runs[0].status, "unknown");
 });
 
-for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop hook：${{ live: "活 child 保留舊 pane", dead: "關 pane 殺死 hook 與 child 仍通知並列首屏", unknown: "無法核實 child 保留舊 pane", recovery: "done 記錄不略過 confirmed 的未完成來源保護" }[mode]}`, async (t) => {
+for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "dispatch-recovery", "dispatch-unknown", "ambiguous"]) test(`M2 真正 Stop hook：${mode}`, async (t) => {
   const { root, command } = setup(t);
   const host = path.join(root, "host");
   const registry = path.join(root, "registry");
@@ -230,7 +230,7 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
   fs.writeFileSync(socket, "");
   const pid = mode === "dead" ? Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout) : process.pid;
   const processStart = spawnSync("ps", ["-p", String(process.pid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
-  command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
+  if (!mode.startsWith("dispatch-") && mode !== "ambiguous") command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
     hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", ...(["live", "dead"].includes(mode) ? { pid, processStart } : {}) } });
   fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
     panes: [{ pane_id: "old:pane", tab_id: "old:tab", workspace_id: "w1", cwd: root, foreground_cwd: root, label: "驗收交棒" }],
@@ -246,6 +246,12 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
     COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), CLAUDE_PROJECTS_DIR: projects,
     FAKE_HERDR_TRANSCRIPTS: projects, AUTO_HANDOFF_HOME: home, WORKTREE_CONSOLE_HOME: path.join(root, "console"),
     AUTO_HANDOFF_POLL_MS: "10", AUTO_HANDOFF_DELIVER_MS: "1000", AUTO_HANDOFF_READY_MS: "1000" };
+  if (mode.startsWith("dispatch-") || mode === "ambiguous") {
+    const tool = path.join(root, "dispatch_runtime.py");
+    fs.writeFileSync(tool, `import json, sys\nfrom pathlib import Path\ns=json.loads(Path(${JSON.stringify(path.join(root, "task-state.json"))}).read_text())\nlate=any(c.get("sourceProtection",{}).get("phase")=="closing" for c in s["claims"])\nif late and "${mode}" == "dispatch-unknown": sys.exit(2)\nprint(json.dumps([{"session_id": "${owner.id}", "state":"live", "pid":4242}] if late and "${mode}" != "ambiguous" else []))\nsys.exit(3 if late and "${mode}" != "ambiguous" else 0)\n`);
+    env.AUTO_HANDOFF_DISPATCH_RUNTIME = tool;
+    env.TMPDIR = root;
+  }
   const stop = () => spawnSync(process.execPath, [fileURLToPath(new URL("../hooks/auto-handoff.mjs", import.meta.url)), "stop"], {
     env, encoding: "utf8", input: JSON.stringify({ session_id: owner.id, transcript_path: transcript, cwd: root }) });
   const first = stop();
@@ -253,19 +259,21 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
   assert.equal(JSON.parse(first.stdout).decision, "block");
   const note = path.join(home, "scopes", scopeName(root), "notes", `${owner.id}.md`);
   fs.mkdirSync(path.dirname(note), { recursive: true }); fs.writeFileSync(note, "# 交棒\n\n保留原工作。\n");
-  if (mode === "recovery") {
+  if (mode === "recovery" || mode === "dispatch-recovery" || mode === "ambiguous") {
     const stateFile = path.join(home, "scopes", scopeName(root), "sessions", `${owner.id}.json`);
     const st = JSON.parse(fs.readFileSync(stateFile));
-    st.done = true;
+    st.done = mode !== "ambiguous";
     fs.writeFileSync(stateFile, JSON.stringify(st));
     const prepared = prepareHandoff(root, { owner, role: "commander", sourceGeneration: 0, requestId: `handoff:${owner.id}`,
       hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
+    if (mode !== "ambiguous") {
     recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
     acceptHandoff(root, prepared.claim.id, successor);
     const state = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
     state.panes.push({ pane_id: "next:pane", tab_id: "next:tab", workspace_id: "w1", cwd: root });
     state.agents.push({ pane_id: "next:pane", agent_status: "idle", agent_session: { kind: "id", value: successor.id } });
     fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(state));
+    }
   }
   if (mode === "dead") {
     const closeRequest = path.join(root, "close-run.json");
@@ -289,9 +297,40 @@ for (const mode of ["live", "dead", "unknown", "recovery"]) test(`M2 真正 Stop
   } else {
     const second = stop();
     assert.equal(second.status, 0, second.stderr);
+    if (mode === "ambiguous") {
+      assert.match(JSON.parse(second.stdout).systemMessage, /交棒結果未確認/);
+      assert.match(JSON.parse(second.stdout).systemMessage, /交接旗標保留/);
+      assert.match(JSON.parse(second.stdout).systemMessage, /rmdir '/);
+      assert.equal(fs.existsSync(path.join(root, "claude-dispatch-running", `.handoff-${owner.id}`)), true);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.length, 1);
+      const initialized = spawnSync("git", ["init", "-q", root], { encoding: "utf8" });
+      assert.equal(initialized.status, 0, initialized.stderr);
+      const flag = path.join(root, "claude-dispatch-running", `.handoff-${owner.id}`);
+      fs.rmdirSync(flag);
+      const goal = path.join(root, "goal.txt");
+      fs.mkdirSync(env.COMMANDER_RECEIPTS_DIR, { recursive: true });
+      fs.writeFileSync(path.join(env.COMMANDER_RECEIPTS_DIR, "interview.handed-off"),
+        `handoff-receipt doc=${JSON.stringify(path.join(root, "lines", "interview", "handoff.md"))} worktree=${JSON.stringify(root)} gen=1\n`);
+      fs.writeFileSync(goal, "/goal 接續任務");
+      const interview = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
+        "handoff", "--path", root, "--from", "old:pane", "--file", goal], { env, encoding: "utf8" });
+      assert.equal(interview.status, 1, interview.stderr);
+      assert.match(interview.stdout, /原交棒結果未確認/);
+      assert.match(interview.stdout, /rmdir '/);
+      assert.equal(fs.existsSync(flag), true);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.length, 1);
+      return;
+    }
     assert.match(JSON.parse(second.stdout).systemMessage, /保留舊分頁/);
   }
   const state = readTask(root);
+  if (mode.startsWith("dispatch-")) {
+    assert.equal(state.claims[0].phase, "confirmed");
+    assert.equal(state.claims[0].sourceProtection.dispatchBlocked, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.some(p => p.pane_id === "old:pane"), true);
+    assert.equal(fs.existsSync(path.join(root, "claude-dispatch-running", `.handoff-${owner.id}`)), true);
+    return;
+  }
   assert.equal(state.claims[0].phase, "confirmed");
   assert.equal(state.runs[0].status, { live: "running", dead: "interrupted", unknown: "unknown", recovery: "unknown" }[mode]);
   const hostState = JSON.parse(fs.readFileSync(path.join(host, "state.json")));

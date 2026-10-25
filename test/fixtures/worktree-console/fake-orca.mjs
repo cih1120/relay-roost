@@ -51,6 +51,7 @@ if (cmd === "terminal send") {
 }
 if (cmd === "terminal create") {
   fs.appendFileSync(path.join(dir, "create.log"), `${JSON.stringify(args)}\n`);
+  if (process.env.FAKE_ORCA_CREATE_FAIL) error("timeout");
   process.stdout.write(JSON.stringify({ ok: true, result: { terminal: { handle: "term_new" } } }));
   process.exit(0);
 }

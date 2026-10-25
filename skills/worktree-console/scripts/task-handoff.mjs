@@ -98,7 +98,8 @@ export async function closeTaskSource(context, host) {
   const claim = readTask(context.root).claims.find((entry) => entry.id === context.claim.id);
   if (claim?.phase !== "confirmed" || !sameIdentity(claim.owner, context.owner)) fail("CLAIM_UNCONFIRMED", "接手未確認，不可關閉來源 pane");
   saveSourceProtection(context, protection, "closing");
-  await host.close();
+  const closed = await host.close();
+  if (closed?.keepPane) return saveSourceProtection(context, { ...protection, ...closed }, "retained");
   // Reinspect after relay as well: a host close may have killed a child not seen as live.
   const after = await protectOwnerRuns(context.root, context.owner, host);
   return saveSourceProtection(context, {

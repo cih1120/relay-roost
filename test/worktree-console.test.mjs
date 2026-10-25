@@ -43,6 +43,7 @@ import {
   reportLines,
   sessionTag,
 } from "../skills/worktree-console/scripts/lib.mjs";
+import { handoffSource } from "../skills/worktree-console/scripts/terminals.mjs";
 import { FOCUS_WAIT_MS, emptyFocus, focusPick, focusReplied, focusSkip, focusStep, loadFocus, saveFocus, saveTitles } from "../skills/worktree-console/scripts/focus.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -3016,19 +3017,107 @@ test("專注橫條存檔：輪詢最後只寫標題快取，不蓋掉輪詢期�
   }
 });
 
+// Orca 的 agent 不回報 sessionId，交棒來源身分改用歷史記錄（SessionStart）；這裡替 handle 寫一筆。
+function orcaHistory(dir, sessionId, handle = "term_e") {
+  const logDir = path.join(dir, "log");
+  fs.mkdirSync(logDir, { recursive: true });
+  const ts = new Date().toISOString();
+  fs.writeFileSync(path.join(logDir, `${ts.slice(0, 10)}.jsonl`), `${JSON.stringify({ ts, event: "session", handle, sessionId, role: "child", path: wt("proj-103-idle") })}\n`);
+  return { WORKTREE_CONSOLE_LOG_DIR: logDir };
+}
+
 test("Orca 交棒：新分頁的 --command 是 claude，送 /goal、看到 Goal set 才關訪談分頁", () => {
   const dir = fake();
   fs.writeFileSync(path.join(dir, "terminal-read-term_new.json"), JSON.stringify({ ok: true, result: { terminal: { handle: "term_new", tail: ["Goal set"] } } }));
   const file = path.join(dir, "goal.txt");
   fs.writeFileSync(file, "/goal 做完 PROJ-103");
-  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_old", "--file", file], { dir, env: { SEND_CHECK_MS: "0" } });
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], { dir, env: { SEND_CHECK_MS: "0", ...orcaHistory(dir, "sess-orca-source") } });
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /已交棒執行$/);
   const created = fs.readFileSync(path.join(dir, "create.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(created.map((a) => a[a.indexOf("--command") + 1]), ["claude"]);
   const calls = fs.readFileSync(path.join(dir, "calls.log"), "utf8");
   assert.match(calls, /terminal send --terminal term_new --text \/goal 做完 PROJ-103 --enter/);
-  assert.match(calls, /terminal close --terminal term_old --tab/);
+  assert.match(calls, /terminal close --terminal term_e --tab/);
+});
+
+test("Orca 交棒：宿主不回報 session 身分且沒有歷史記錄時拒絕，不建旗標、不開新分頁", () => {
+  const dir = fake();
+  const file = path.join(dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-103");
+  const tmpdir = path.join(dir, "tmp");
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
+    dir, env: { SEND_CHECK_MS: "0", TMPDIR: tmpdir, WORKTREE_CONSOLE_LOG_DIR: path.join(dir, "empty-log") },
+  });
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /宿主無法確認/);
+  assert.equal(fs.existsSync(path.join(tmpdir, "claude-dispatch-running")), false);
+  assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
+});
+
+test("Orca 交棒：找不到 agent（終端機清單是空的）時仍以歷史記錄通過，因為 Orca 不回報身分", () => {
+  const dir = fake({ mutateTerminals: (terms) => { terms.length = 0; } });
+  fs.writeFileSync(path.join(dir, "terminal-read-term_new.json"), JSON.stringify({ ok: true, result: { terminal: { handle: "term_new", tail: ["Goal set"] } } }));
+  const file = path.join(dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-103");
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], { dir, env: { SEND_CHECK_MS: "0", ...orcaHistory(dir, "sess-orca-source") } });
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /已交棒執行$/);
+  assert.equal(fs.existsSync(path.join(dir, "create.log")), true);
+});
+
+test("handoffSource：回報身分的宿主以宿主為準，找不到或與歷史不符都拒絕；不回報的宿主靠歷史", () => {
+  const viaSessionOf = (id) => ({ sessionOf: () => id });
+  const viaAgent = (agent) => ({ reportsSession: true, agentOf: () => agent });
+  assert.deepEqual(handoffSource(viaSessionOf("A"), "h", "A"), { ok: true, session: "A" });
+  assert.deepEqual(handoffSource(viaSessionOf("A"), "h", null), { ok: true, session: "A" });
+  assert.equal(handoffSource(viaSessionOf("B"), "h", "A").ok, false, "與歷史不符");
+  assert.equal(handoffSource(viaSessionOf(null), "h", "A").ok, false, "宿主回報空值，不退回歷史");
+  assert.deepEqual(handoffSource(viaAgent({ sessionId: "A" }), "h", "A"), { ok: true, session: "A" });
+  assert.equal(handoffSource(viaAgent({ sessionId: "B" }), "h", "A").ok, false, "與歷史不符");
+  assert.equal(handoffSource(viaAgent({}), "h", "A").ok, false, "agent 記錄缺 sessionId，不退回歷史");
+  assert.equal(handoffSource(viaAgent(null), "h", "A").ok, false, "回報身分的宿主找不到 agent，不退回歷史");
+  const silent = { reportsSession: false, agentOf: () => ({ sessionId: "ignored" }) };
+  assert.deepEqual(handoffSource(silent, "h", "A"), { ok: true, session: "A" });
+  assert.equal(handoffSource(silent, "h", null).ok, false, "不回報身分又沒有歷史");
+});
+
+for (const beforeCreate of [false, true]) test(`Orca 交棒：${beforeCreate ? "建立前拒絕會移除旗標" : "建立呼叫失敗視為結果不明並保留旗標"}`, () => {
+  const dir = fake();
+  const file = path.join(dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-103");
+  const registry = path.join(dir, "registry");
+  const tool = path.join(dir, "dispatch_runtime.py");
+  fs.writeFileSync(tool, `from pathlib import Path\n${beforeCreate ? `Path(${JSON.stringify(registry)}).write_text("無法讀取登記目錄")\n` : ""}print("[]")\n`);
+  const tmpdir = path.join(dir, "tmp");
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
+    dir, env: { AUTO_HANDOFF_DISPATCH_RUNTIME: tool, TMPDIR: tmpdir, COMMANDER_REGISTRY_DIR: registry,
+      COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), FAKE_ORCA_CREATE_FAIL: "1", ...orcaHistory(dir, "sess-orca-source") },
+  });
+  assert.equal(res.code, 1, res.out);
+  const flags = path.join(tmpdir, "claude-dispatch-running");
+  assert.equal(fs.readdirSync(flags).length, beforeCreate ? 0 : 1);
+  if (beforeCreate) {
+    assert.match(res.out, /接手者未啟動/);
+    assert.doesNotMatch(res.out, /交接旗標保留/);
+    assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
+  } else {
+    assert.match(res.out, /啟動結果不明/);
+    assert.match(res.out, /交接旗標保留/);
+    assert.equal(fs.readFileSync(path.join(dir, "create.log"), "utf8").trim().split("\n").length, 1);
+  }
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "calls.log"), "utf8"), /terminal close|terminal send/);
+});
+
+test("Orca create 已呼叫宿主卻未取得 handle 時明確回報啟動結果不明", () => {
+  const dir = fake();
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `import { terminals } from ${JSON.stringify(path.join(scripts, "terminals.mjs"))}; console.log(JSON.stringify(terminals().create(${JSON.stringify(wt("proj-103-idle"))})));`],
+    { encoding: "utf8", env: { ...process.env, ...runEnv(dir), FAKE_ORCA_CREATE_FAIL: "1",
+      COMMANDER_REGISTRY_DIR: path.join(dir, "registry"), COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts") } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { ok: false, code: "timeout", launchStage: "unknown" });
+  assert.equal(fs.existsSync(path.join(dir, "create.log")), true);
 });
 
 test("Orca open：--continue 時 --command 是 claude --continue，不帶時是 claude", () => {

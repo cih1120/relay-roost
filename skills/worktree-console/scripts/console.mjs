@@ -53,7 +53,7 @@ import { usageLines } from "./console-usage.mjs";
 import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
 import { alreadyIn } from "./git-scene.mjs";
-import { maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
+import { handoffSource, maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
 import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
@@ -63,6 +63,7 @@ import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
+import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
 function requireMutation(target, expected = null) {
   const decision = checkMutation(manager(), target, expected);
@@ -1022,13 +1023,19 @@ async function handoff() {
     const protection = await closeTaskSource({ root: taskScope.task, owner: recovery.owner, claim: recovery }, { external: true });
     if (protection.notificationErrors?.length) fail(`原交棒通知未送達，請明確重播：${protection.notificationErrors.join("；")}`);
     console.log(`[${label}] 已恢復原交棒${protection.keepPane ? `；${protection.reason}，舊分頁保留` : ""}`);
+    if (protection.dispatchBlocked) console.log(flagKeptNotice(flagPath(recovery.owner.id)));
     return;
   }
   requireMutation({ handle: values.from });
   requireMutation({ path: target });
   let handle = null;
   let taskHandoff = null;
+  let flag = null;
+  let started = false;
+  let dispatchBlocked = false;
   const done = (ok, line, reason = null) => {
+    if (flag && ((ok && !dispatchBlocked) || !started)) releaseFlag(flag);
+    else if (flag) line = `${line}\n${flagKeptNotice(flag)}`;
     if (!ok) {
       try { markTaskHandoffUnknown(taskHandoff); } catch (error) { reason = `${reason ?? ""}；${error.message}`; }
     }
@@ -1050,13 +1057,20 @@ async function handoff() {
     if (!ok) console.log(["\/goal 原文：", "```", goal, "```"].join("\n"));
     process.exit(ok ? 0 : 1);
   };
-  const sourceSession = sessionFor(values.from);
-  if (taskScope.task && !sourceSession) fail("交棒來源 session 身分未確認");
+  const historicalSession = sessionFor(values.from);
+  const source = handoffSource(m, values.from, historicalSession);
+  if (!source.ok) fail("交棒來源 session 身分未確認：宿主與歷史記錄不符或宿主無法確認");
+  const sourceSession = source.session;
+  const guardSession = sourceSession;
+  const entered = enterHandoff(guardSession);
+  if (!entered.ok) done(false, `[${label}] ${entered.notice}`, "外派執行中");
+  flag = entered.flag;
   taskHandoff = beginTaskHandoff(taskScope.task, { host: m.name, id: sourceSession }, `handoff:${sourceSession}`, {
     pane: values.from, session: sourceSession, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
     promptHash: handoffPayloadHash(goal),
   });
   if (taskHandoff && !taskHandoff.launch) {
+    started = true;
     if (taskHandoff.claim.phase === "confirmed") {
       handle = taskHandoff.claim.hostIds.successorPane;
       return finish(true);
@@ -1070,8 +1084,9 @@ async function handoff() {
   const workspace = taskHandoff && m.name === "herdr" ? runHerdr(["api", "snapshot"]).result?.snapshot?.panes?.find((pane) => pane.pane_id === values.from)?.workspace_id : null;
   if (taskHandoff && !workspace) done(false, `[${label}] 來源工作區未確認，舊分頁保留`);
   const created = m.create(target, { label: taskHandoff?.claim.hostIds.launchLabel ?? label, ...(workspace ? { workspace } : {}) });
+  started = created.ok || created.launchStage !== "not-started";
   handle = created.ok ? created.handle : null;
-  if (!handle) done(false, `[${label}] 交棒失敗：開新分頁（${created.code}），訪談分頁保留`, `開新分頁：${created.code}`);
+  if (!handle) done(false, `[${label}] 交棒失敗：開新分頁（${created.code}），${started ? "啟動結果不明" : "接手者未啟動"}，訪談分頁保留`, `開新分頁：${created.code}`);
   recordTaskPane(taskHandoff, handle);
   const idle = m.waitReady(handle, 60000);
   if (!idle.ok) done(false, `[${label}] 交棒失敗：等新分頁就緒（${idle.code}），訪談分頁保留`, "等新分頁就緒");
@@ -1100,10 +1115,13 @@ async function handoff() {
   const protection = await closeTaskSource(taskHandoff, {
     external: !!taskHandoff,
     close() {
+      const late = dispatchBlock(guardSession);
+      if (late) done(false, `[${label}] 新分頁已接手，訪談分頁保留：\n${late}`, "外派執行中");
       const closed = m.closeTab(values.from);
       if (!closed.ok) done(false, `[${label}] 交棒失敗：新分頁已接手，關訪談分頁失敗（${closed.code}）`, `關訪談分頁：${closed.code}`);
     },
   });
+  dispatchBlocked = !!protection.dispatchBlocked;
   for (const notice of protection.notices ?? []) console.log(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
   if (protection.keepPane) done(true, `[${label}] 已交棒執行；${protection.reason}，舊分頁保留`);
   done(true, `[${label}] 已交棒執行`);

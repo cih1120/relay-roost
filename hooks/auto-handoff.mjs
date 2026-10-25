@@ -11,6 +11,7 @@ import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 import { describeBackground, waitForBackground } from "./handoff-background.mjs";
+import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
 
 let handoffScope = null;
@@ -472,10 +473,13 @@ function failer(ctx) {
     if (ctx.preBound && ctx.newHandle) { try { unbindTask({ ...process.env, HERDR_PANE_ID: ctx.newHandle }); } catch {} }
     try { markTaskHandoffUnknown(ctx.taskHandoff); } catch (error) { detail = `${detail ?? ""}；${error.message}`; }
     updateEvent(session, { status: "failed", step, detail });
+    // Before a successor started nothing is in doubt; after that the flag stays so no dispatch starts in a source that may be superseded.
+    if (ctx.flag && !ctx.started) releaseFlag(ctx.flag);
     tellUser(
       [
         `自動交棒失敗：卡在「${step}」${detail ? `（${detail}）` : ""}。舊分頁保留，可以繼續在這裡工作。`,
         `交棒說明：${note}`,
+        ...(ctx.flag && ctx.started ? [flagKeptNotice(ctx.flag)] : []),
         ...(ctx.newHandle ? [`新分頁 ${ctx.newHandle} 已開，不需要就自行關掉。`] : []),
         ...(goal ? [`/goal 原文：/goal ${goal}`] : []),
       ].join("\n"),
@@ -517,9 +521,14 @@ async function orcaHandoff(ctx) {
   const command = `cd ${shellQuote(cwd)} && claude${shellArgs(successorArgs(session))}${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
   steps.push("開新分頁");
   if (!allowed()) return;
+  ctx.started = true;
   const created = orca(["terminal", "create", "--worktree", `path:${worktree}`, "--command", command]);
   const newTerm = created.ok ? created.result.terminal : null;
-  if (!newTerm?.handle) return fail("開新分頁", created.error?.code);
+  if (!newTerm?.handle) {
+    // An answer that names an error means no tab was made; an unreachable Orca may still have made one.
+    if (created.error?.code && created.error.code !== "unreachable") ctx.started = false;
+    return fail("開新分頁", created.error?.code);
+  }
   ctx.newHandle = newTerm.handle;
   const listed = newTerm.paneKey || newTerm.leafId ? newTerm : findTerminal(newTerm.handle) ?? {};
   const newPane = newTerm.paneKey ?? (listed.tabId && listed.leafId ? `${listed.tabId}:${listed.leafId}` : null);
@@ -553,8 +562,11 @@ async function orcaHandoff(ctx) {
   }
 
   if (!allowed()) return;
+  const late = dispatchBlock(session);
+  if (late) return fail("關舊分頁前確認外派", late);
   if (role.console) swapConsole(oldHandle, newTerm.handle);
   updateEvent(session, { status: "done" });
+  if (ctx.flag) releaseFlag(ctx.flag);
   const closer = spawn(orcaBin(), ["terminal", "close", "--terminal", oldHandle, "--tab", "--json"], { detached: true, stdio: "ignore" });
   closer.unref();
 }
@@ -665,11 +677,13 @@ async function herdrHandoff(ctx) {
       && (!goal || taskHandoff.claim.hostIds.goalHash === handoffPayloadHash(goal) && GOAL_SET.test(herdrScreen(observed.pane)))) {
       ctx.newHandle = observed.pane;
       ctx.newSessionId = observed.successor.id;
+      ctx.started = true;
       return finish(observed.pane);
     }
     markTaskHandoffUnknown(taskHandoff);
     updateEvent(session, { status: "unknown", claimId: taskHandoff.claim.id, newHandle: observed?.pane, inspected: snapshot.ok });
-    return tellUser("交棒結果未確認；請核對原交棒請求，未另開分頁。");
+    ctx.started = true;
+    return tellUser(`交棒結果未確認；請核對原交棒請求，未另開分頁。${ctx.flag ? `\n${flagKeptNotice(ctx.flag)}` : ""}`);
   }
   const tab = herdr(["tab", "create", ...(ws ? ["--workspace", ws] : []), "--cwd", cwd, ...(taskHandoff ? ["--label", taskHandoff.claim.hostIds.launchLabel] : []), "--no-focus"]);
   const pane = tab.ok ? tab.result?.root_pane?.pane_id : null;
@@ -689,6 +703,7 @@ async function herdrHandoff(ctx) {
 
   const name = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
   if (!allowed(true)) return;
+  ctx.started = true;
   const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", ...successorArgs(session), "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
@@ -739,17 +754,36 @@ async function herdrHandoff(ctx) {
       eventFile: eventFile(session),
       close() {
         if (!allowed()) throw new Error("舊 pane 範圍未確認");
+        const late = dispatchBlock(session);
+        if (late) throw new Error(late);
         const closer = spawn(herdrBin(), ["pane", "close", oldHandle], { detached: true, stdio: "ignore" });
         closer.unref();
       },
     });
     for (const notice of protection.notices ?? []) notifications.push(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
     updateEvent(session, { status: "done", ...(taskHandoff ? { claimId: taskHandoff.claim.id, oldPaneKept: protection.keepPane, keepReason: protection.reason, retainedRuns: protection.retained } : {}) });
+    if (ctx.flag && !protection.dispatchBlocked) releaseFlag(ctx.flag);
+    else if (protection.dispatchBlocked) notifications.push(flagKeptNotice(ctx.flag ?? flagPath(session)));
     if (protection.keepPane) notifications.push(`交棒完成；${protection.reason}，保留舊分頁。`);
     notifications.push(...(protection.notificationErrors ?? []));
     if (notifications.length) tellUser(notifications.join("\n"));
   } catch (error) { return fail("保護原工作", [error.message, ...notifications].join("\n")); }
   }
+}
+
+// True while this session has live or unknown dispatches: the notice is printed and the caller ends the Stop without claiming,
+// consuming a trigger or starting anything. Automatic triggers repeat the same notice only once; a manual or cache one always speaks.
+// Only the dispatches decide: the waitForBackground deferral count never releases this.
+function holdForDispatch(session, st, quiet) {
+  const notice = dispatchBlock(session);
+  if (!notice) return false;
+  if (quiet && st.dispatchNotice === notice) return true;
+  tellUser(notice);
+  if (quiet) {
+    st.dispatchNotice = notice;
+    writeJson(stateFile(session), st);
+  }
+  return true;
 }
 
 async function stop(input) {
@@ -780,8 +814,10 @@ async function stop(input) {
     if (!manual && !cache) {
       if (optedOut() || cfg.enabled !== true || !m || throwaway(input.cwd)) return;
       if (m.used < cfg.ratio * m.window) return;
-      if (waitForBackground(cfg, input.transcript_path, st, () => writeJson(stateFile(session), st), (patch) => updateEvent(session, patch))) return;
     }
+    if (holdForDispatch(session, st, !manual && !cache)) return;
+    delete st.dispatchNotice;
+    if (!manual && !cache && waitForBackground(cfg, input.transcript_path, st, () => writeJson(stateFile(session), st), (patch) => updateEvent(session, patch))) return;
     const last = input.last_assistant_message ?? lastAssistantText(entries);
     st.pending = {
       since: Date.now(),
@@ -815,6 +851,7 @@ async function stop(input) {
   }
 
   const p = st.pending;
+  if (holdForDispatch(session, st, !p.manual && !p.cache)) return;
   const note = notePath(session);
   const written = fs.existsSync(note) && fs.statSync(note).mtimeMs >= p.since - 1000;
   if (!written) {
@@ -835,11 +872,18 @@ async function stop(input) {
     fs.appendFileSync(note, appendix({ reason, cwd: input.cwd, question: p.question, goal: p.goal }));
   }
   const handoffNote = await runAfterNote(readConfig().afterNote, { note, session, cwd: input.cwd, task: currentScope().task ?? "" }, (afterNote) => updateEvent(session, { afterNote }));
+  const term = terminalOf();
+  const oldHandle = term?.handle;
+  // The last chance to refuse: flag first so no dispatch can register, then the query. A resumed close starts no successor.
+  let flag = null;
+  if (oldHandle && !resumeProtection) {
+    const entered = enterHandoff(session);
+    if (!entered.ok) return tellUser(entered.notice);
+    flag = entered.flag;
+  }
   st.done = true;
   writeJson(stateFile(session), st);
 
-  const term = terminalOf();
-  const oldHandle = term?.handle;
   if (!oldHandle) {
     return tellUser(
       [
@@ -862,6 +906,7 @@ async function stop(input) {
     question: p.question,
     role: roleOf(term, session),
     cache: !!p.cache,
+    flag,
   });
 }
 

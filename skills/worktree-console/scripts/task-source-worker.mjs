@@ -7,6 +7,7 @@ import { inspectLocalRun } from "./task-runs.mjs";
 import { runHerdr } from "./herdr.mjs";
 import { checkMutation, readCommanderScope, normalize } from "./commander-scope.mjs";
 import { validateTaskState } from "./task-schema.mjs";
+import { dispatchBlock, dispatchGuardOn, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
 const [root, claimId, eventFile] = process.argv.slice(2);
 const stamp = (pid) => {
@@ -68,8 +69,13 @@ const protection = await closeTaskSource({ root, owner: claim.owner, claim }, {
     if (normalize(scope.task) !== normalize(root)) throw new Error("來源 pane 已解除綁定或改綁其他任務");
     const allowed = checkMutation(manager, { handle: ids.pane }, { sessionId: claim.owner.id }, actor);
     if (!allowed.ok) throw new Error(allowed.reason);
+    const flag = dispatchGuardOn() ? flagPath(claim.owner.id) : null;
+    if (flag) fs.mkdirSync(flag, { recursive: true });
+    const blocked = dispatchBlock(claim.owner.id);
+    if (blocked) return { keepPane: true, dispatchBlocked: true, reason: blocked };
     const closed = runHerdr(["pane", "close", ids.pane]);
     if (!closed.ok) throw new Error(closed.error?.message ?? "關閉來源 pane 失敗");
+    if (flag) releaseFlag(flag);
   },
 });
 if (eventFile) {

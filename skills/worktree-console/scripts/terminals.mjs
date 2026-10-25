@@ -11,7 +11,7 @@ function guardedTerminals(manager) {
         if (["send", "type", "key", "closeTab", "closeWorktree", "create"].includes(key)) {
           return (handle, ...args) => {
             const decision = checkMutation(target, ["closeWorktree", "create"].includes(key) ? { path: handle } : { handle });
-            if (!decision.ok) return { ok: false, code: decision.reason };
+            if (!decision.ok) return { ok: false, code: decision.reason, ...(key === "create" ? { launchStage: "not-started" } : {}) };
             return target[key](handle, ...args);
           };
         }
@@ -50,6 +50,16 @@ export function maybeTerminals() {
   }
 }
 
+// Whether a host reports session ids is a fixed trait of its adapter: judging it from one call's data would let a
+// reporting host that momentarily cannot find the agent fall back to history. Reporting hosts are authoritative
+// (null or unfound refuses, a history mismatch refuses); the rest rely on history, and no history refuses.
+export function handoffSource(m, handle, historical) {
+  const reports = !!m.sessionOf || m.reportsSession === true;
+  if (!reports) return historical ? { ok: true, session: historical } : { ok: false };
+  const host = (m.sessionOf ? m.sessionOf(handle) : m.agentOf?.(handle)?.sessionId) ?? null;
+  return host && (!historical || historical === host) ? { ok: true, session: host } : { ok: false };
+}
+
 export function terminalError(name, error) {
   const e = new Error(`${name}-unreachable: ${error?.code ?? "unknown"}`);
   e.terminal = name;
@@ -78,6 +88,8 @@ const KEYS = { esc: ESC, enter: "\r" };
 
 const orcaTerminals = {
   name: "orca",
+  // Orca's agent records carry no session id, so handoff identity comes from the SessionStart history.
+  reportsSession: false,
   selfHandle: () => process.env.ORCA_TERMINAL_HANDLE || null,
   // Orca's own listings, in the shapes collect() reads; throws when any of them fails.
   snapshot() {
@@ -123,7 +135,7 @@ const orcaTerminals = {
   create(worktreePath, { args = [] } = {}) {
     const res = runOrca(["terminal", "create", "--worktree", `path:${worktreePath}`, "--command", ["claude", ...args].join(" ")]);
     const handle = res.ok ? res.result?.terminal?.handle ?? res.result?.handle : null;
-    return handle ? { ok: true, handle } : { ok: false, code: res.error?.code ?? "沒有 handle" };
+    return handle ? { ok: true, handle } : { ok: false, code: res.error?.code ?? "沒有 handle", launchStage: "unknown" };
   },
   waitReady(handle, ms = 60000) {
     const res = runOrca(["terminal", "wait", "--terminal", handle, "--for", "tui-idle", "--timeout-ms", String(ms)]);
