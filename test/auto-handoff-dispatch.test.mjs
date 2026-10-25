@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CACHE_HANDOFF_TEXT } from "../hooks/auto-handoff.mjs";
-import { blockNotice, dispatchBlock, enterHandoff, runtimeTool } from "../hooks/handoff-dispatch.mjs";
+import { blockNotice, dispatchBlock, enterHandoff, flagKeptNotice, runtimeTool } from "../hooks/handoff-dispatch.mjs";
 
 // Fork-only: the automatic handoff (manual, context and cache triggers; herdr and Orca) refuses while this session's dispatches run.
 // A fake dispatch_runtime.py stands in for acme-storefront's: its `.mode` file picks what the next query answers.
@@ -412,4 +412,14 @@ test("enterHandoff：旗標與查詢；有外派時不留旗標，已有旗標�
   assert.ok(fs.existsSync(flag));
   assert.equal(enterHandoff("S", env).ok, false, "second entry finds the flag");
   assert.ok(fs.existsSync(flag));
+});
+
+test("含單引號路徑的復原指令可直接由 shell 移除確切旗標", () => {
+  const flag = path.join(tmp, "Morgan's flag");
+  fs.mkdirSync(flag);
+  const notice = flagKeptNotice(flag);
+  const command = notice.slice(notice.indexOf("rmdir "));
+  const result = spawnSync("sh", ["-c", command], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(flag), false);
 });

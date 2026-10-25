@@ -123,7 +123,7 @@ const orcaTerminals = {
   create(worktreePath, { args = [] } = {}) {
     const res = runOrca(["terminal", "create", "--worktree", `path:${worktreePath}`, "--command", ["claude", ...args].join(" ")]);
     const handle = res.ok ? res.result?.terminal?.handle ?? res.result?.handle : null;
-    return handle ? { ok: true, handle } : { ok: false, code: res.error?.code ?? "沒有 handle" };
+    return handle ? { ok: true, handle } : { ok: false, code: res.error?.code ?? "沒有 handle", launchStage: "unknown" };
   },
   waitReady(handle, ms = 60000) {
     const res = runOrca(["terminal", "wait", "--terminal", handle, "--for", "tui-idle", "--timeout-ms", String(ms)]);

@@ -398,6 +398,24 @@ test("訪談交棒拒絕歷史 A 與宿主 B 不符，不查任何 session 的�
   }
 });
 
+test("訪談交棒缺少宿主 session 身分時拒絕，不查外派、不建旗標", () => {
+  const w = world([{ cwd: wt("proj-201-menu"), status: "done" }]);
+  const file = path.join(w.dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-201");
+  const tool = dispatchTool("none");
+  const queried = path.join(w.dir, "queried");
+  fs.writeFileSync(tool.file, `from pathlib import Path\nPath(${JSON.stringify(queried)}).touch()\nprint("[]")\n`);
+  const result = w.run(["handoff", "--path", wt("proj-201-menu"), "--from", "w1:p2", "--file", file],
+    { AUTO_HANDOFF_DISPATCH_RUNTIME: tool.file, TMPDIR: tool.tmpdir });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /宿主無法確認/);
+  assert.equal(fs.existsSync(queried), false);
+  assert.equal(fs.existsSync(path.join(tool.tmpdir, "claude-dispatch-running")), false);
+  assert.equal(w.calls().some(c => c[0] === "tab" && c[1] === "create"), false);
+  assert.deepEqual(w.sends(), []);
+  assert.equal(w.state().panes.some(p => p.pane_id === "w1:p2"), true);
+});
+
 test("訪談交棒在建立前宿主讀取失敗：移除旗標且明說未啟動", () => {
   const w = world([{ cwd: wt("proj-201-menu"), status: "done", session: "s" }]);
   const file = path.join(w.dir, "goal.txt");
