@@ -3016,15 +3016,20 @@ test("專注橫條存檔：輪詢最後只寫標題快取，不蓋掉輪詢期�
   }
 });
 
-// Orca 交棒要求宿主回報來源 session 身分；fixture 的 agent 沒有，這裡補在 term_e 的 agent 上。
-const orcaSource = { mutatePs: (ps) => { agentIn(ps, "proj-103-idle")[0].sessionId = "sess-orca-source"; } };
+// Orca 的 agent 不回報 sessionId，交棒來源身分改用歷史記錄（SessionStart）；這裡替 handle 寫一筆。
+function orcaHistory(dir, sessionId, handle = "term_e") {
+  const logDir = path.join(dir, "log");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(path.join(logDir, "2026-10-25.jsonl"), `${JSON.stringify({ ts: "2026-10-25T00:00:00.000Z", event: "session", handle, sessionId, role: "child", path: wt("proj-103-idle") })}\n`);
+  return { WORKTREE_CONSOLE_LOG_DIR: logDir };
+}
 
 test("Orca 交棒：新分頁的 --command 是 claude，送 /goal、看到 Goal set 才關訪談分頁", () => {
-  const dir = fake(orcaSource);
+  const dir = fake();
   fs.writeFileSync(path.join(dir, "terminal-read-term_new.json"), JSON.stringify({ ok: true, result: { terminal: { handle: "term_new", tail: ["Goal set"] } } }));
   const file = path.join(dir, "goal.txt");
   fs.writeFileSync(file, "/goal 做完 PROJ-103");
-  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], { dir, env: { SEND_CHECK_MS: "0" } });
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], { dir, env: { SEND_CHECK_MS: "0", ...orcaHistory(dir, "sess-orca-source") } });
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /已交棒執行$/);
   const created = fs.readFileSync(path.join(dir, "create.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -3034,8 +3039,38 @@ test("Orca 交棒：新分頁的 --command 是 claude，送 /goal、看到 Goal 
   assert.match(calls, /terminal close --terminal term_e --tab/);
 });
 
+test("Orca 交棒：宿主不回報 session 身分且沒有歷史記錄時拒絕，不建旗標、不開新分頁", () => {
+  const dir = fake();
+  const file = path.join(dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-103");
+  const tmpdir = path.join(dir, "tmp");
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
+    dir, env: { SEND_CHECK_MS: "0", TMPDIR: tmpdir, WORKTREE_CONSOLE_LOG_DIR: path.join(dir, "empty-log") },
+  });
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /宿主無法確認/);
+  assert.equal(fs.existsSync(path.join(tmpdir, "claude-dispatch-running")), false);
+  assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
+});
+
+test("Orca 交棒：宿主有回報 sessionId 時以宿主為準，與歷史不符或回報空值都拒絕", () => {
+  for (const [hostId, expected] of [["sess-B", /宿主與歷史記錄不符/], [null, /宿主無法確認/]]) {
+    const dir = fake({ mutatePs: (ps) => { agentIn(ps, "proj-103-idle")[0].sessionId = hostId; } });
+    const file = path.join(dir, "goal.txt");
+    fs.writeFileSync(file, "/goal 做完 PROJ-103");
+    const tmpdir = path.join(dir, "tmp");
+    const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
+      dir, env: { SEND_CHECK_MS: "0", TMPDIR: tmpdir, ...orcaHistory(dir, "sess-A") },
+    });
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, expected);
+    assert.equal(fs.existsSync(path.join(tmpdir, "claude-dispatch-running")), false);
+    assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
+  }
+});
+
 for (const beforeCreate of [false, true]) test(`Orca 交棒：${beforeCreate ? "建立前拒絕會移除旗標" : "建立呼叫失敗視為結果不明並保留旗標"}`, () => {
-  const dir = fake(orcaSource);
+  const dir = fake();
   const file = path.join(dir, "goal.txt");
   fs.writeFileSync(file, "/goal 做完 PROJ-103");
   const registry = path.join(dir, "registry");
@@ -3044,7 +3079,7 @@ for (const beforeCreate of [false, true]) test(`Orca 交棒：${beforeCreate ? "
   const tmpdir = path.join(dir, "tmp");
   const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
     dir, env: { AUTO_HANDOFF_DISPATCH_RUNTIME: tool, TMPDIR: tmpdir, COMMANDER_REGISTRY_DIR: registry,
-      COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), FAKE_ORCA_CREATE_FAIL: "1" },
+      COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), FAKE_ORCA_CREATE_FAIL: "1", ...orcaHistory(dir, "sess-orca-source") },
   });
   assert.equal(res.code, 1, res.out);
   const flags = path.join(tmpdir, "claude-dispatch-running");
