@@ -372,6 +372,46 @@ test("interview_dispatch_blocks_before_create：訪談 session 有外派在跑�
   assert.equal(fs.existsSync(tool.flag("s")), false, "旗標用完即移除");
 });
 
+test("訪談交棒拒絕歷史 A 與宿主 B 不符，不查任何 session 的外派、不建旗標", () => {
+  for (const dispatchSession of ["A", "B"]) {
+    const w = world([{ cwd: wt("proj-201-menu"), status: "done", session: "B" }]);
+    w.run(["board", "--repo", app()]);
+    const recorded = spawnSync(process.execPath, [consoleLog, "session-start"], {
+      input: JSON.stringify({ session_id: "A", transcript_path: "/x/A.jsonl", cwd: wt("proj-201-menu"), source: "startup" }),
+      encoding: "utf8", env: { ...w.base, HERDR_PANE_ID: "w1:p2" },
+    });
+    assert.equal(recorded.status, 0);
+    const file = path.join(w.dir, "goal.txt");
+    fs.writeFileSync(file, "/goal 做完 PROJ-201");
+    const tool = dispatchTool("none");
+    const queried = path.join(w.dir, "queried");
+    fs.writeFileSync(tool.file, `import json, sys\nfrom pathlib import Path\nPath(${JSON.stringify(queried)}).touch()\nsession=sys.argv[sys.argv.index("--session")+1]\nlive=session=="${dispatchSession}"\nprint(json.dumps([{"session_id":session,"state":"live","pid":4242}] if live else []))\nsys.exit(3 if live else 0)\n`);
+    const result = w.run(["handoff", "--path", wt("proj-201-menu"), "--from", "w1:p2", "--file", file],
+      { AUTO_HANDOFF_DISPATCH_RUNTIME: tool.file, TMPDIR: tool.tmpdir });
+    assert.equal(result.code, 1);
+    assert.match(result.out, /宿主與歷史記錄不符/);
+    assert.equal(fs.existsSync(queried), false, "身分不符時不查 A 或 B");
+    assert.equal(fs.existsSync(tool.flag("A")), false);
+    assert.equal(fs.existsSync(tool.flag("B")), false);
+    assert.equal(w.calls().some(c => c[0] === "tab" && c[1] === "create"), false);
+    assert.equal(w.state().panes.some(p => p.pane_id === "w1:p2"), true);
+  }
+});
+
+test("訪談交棒在建立前宿主讀取失敗：移除旗標且明說未啟動", () => {
+  const w = world([{ cwd: wt("proj-201-menu"), status: "done", session: "s" }]);
+  const file = path.join(w.dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-201");
+  const tool = dispatchTool("none");
+  const result = w.run(["handoff", "--path", wt("proj-201-menu"), "--from", "w1:p2", "--file", file],
+    { AUTO_HANDOFF_DISPATCH_RUNTIME: tool.file, TMPDIR: tool.tmpdir, FAKE_HERDR_FAIL_SNAPSHOT_FLAG: tool.flag("s") });
+  assert.equal(result.code, 1);
+  assert.match(result.out, /接手者未啟動/);
+  assert.equal(fs.existsSync(tool.flag("s")), false);
+  assert.equal(w.calls().some(c => c[0] === "tab" && c[1] === "create"), false);
+  assert.equal(w.state().panes.some(p => p.pane_id === "w1:p2"), true);
+});
+
 test("open --continue 在沒有分頁的 worktree 開 claude 並帶參數", () => {
   const w = world([]);
   const res = w.run(["open", "--path", wt("proj-205-idle"), "--continue"]);

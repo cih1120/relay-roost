@@ -43,6 +43,8 @@ are English.
 
 - `hooks/handoff-dispatch.mjs` 是 fork 專用：用 acme-storefront 的 `dispatch_runtime.py list --session <id> --json`（結束碼 0 沒有、3 有或不明、其餘與逾時 5 秒、輸出不對都當無法確認）擋下自動交棒（`auto-handoff.mjs` 的 `stop()`、herdr 與 Orca 啟動路徑、關舊分頁前）、`console.mjs handoff`（訪談轉執行）與 watcher 的快取交棒（`keepaliveStep` 的 `blockedOf`）。不複製 PID 判定，只複製通知文字；工具路徑由 `AUTO_HANDOFF_DISPATCH_RUNTIME` ＞ config `dispatchRuntime` ＞ 預設路徑（存在才用）決定，都沒有就整個功能關閉、行為與以前相同（repo 預定開源）。
 - 放行規則只有外派狀態，不可接 `waitForBackground` 的延後次數或任何時限。真正要啟動接手者前先建 `.handoff-<session id>` 旗標目錄再查詢（旗標讓 dispatch.sh 拒絕新外派）；接手者啟動前失敗就移除，啟動後或結果不明保留。
+- 正本任務初次與復原交棒的最後檢查在 `task-source-worker.mjs` 真正關 pane 前，以 `claim.owner.id` 查詢；存活或不明時保存 `dispatchBlocked` 並保留來源與旗標。訪談入口以宿主目前 session 為準，歷史不一致即拒絕。`create()` 的 `launchStage: "not-started"` 僅用於可證明還未呼叫宿主建立的失敗；既有不明 claim 算可能已啟動，保留旗標並列出確切 `rmdir` 指令供核對後復原。
+- watcher 暫緩交棒保存 session ID；同 session 仍是 watcher prompt 時，完成通知造成的停止時間變更不清除暫緩，外派清空才送一次。真正使用者回覆或確認 session 已更換才清除。
 - 測試：`isolate-env.mjs` 把 `HOME` 指到空目錄，hook 與 console 子程序才找不到真的 acme-storefront 預設工具；新測試用 `AUTO_HANDOFF_DISPATCH_RUNTIME` 指向假的 `dispatch_runtime.py`（`.mode` 檔決定回答）與自己的 `TMPDIR`，不碰真的標記目錄。
 
 ## Panel v2 (fork)

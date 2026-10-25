@@ -129,4 +129,4 @@ export function enterHandoff(session, env = process.env) {
   return { ok: true, flag: got.flag };
 }
 
-export const flagKeptNotice = (flag) => `交接旗標保留：${flag}；接手者已啟動或結果不明，核對後再手動 rmdir。`;
+export const flagKeptNotice = (flag) => `交接旗標保留：${flag}；接手者已啟動或結果不明，核對已記錄的 ID，勿重複啟動。確認沒有交接在跑後再執行：rmdir '${flag.replaceAll("'", "'\\''")}'`;

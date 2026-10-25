@@ -11,7 +11,7 @@ import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 import { describeBackground, waitForBackground } from "./handoff-background.mjs";
-import { dispatchBlock, enterHandoff, flagKeptNotice, releaseFlag } from "./handoff-dispatch.mjs";
+import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
 
 let handoffScope = null;
@@ -682,8 +682,8 @@ async function herdrHandoff(ctx) {
     }
     markTaskHandoffUnknown(taskHandoff);
     updateEvent(session, { status: "unknown", claimId: taskHandoff.claim.id, newHandle: observed?.pane, inspected: snapshot.ok });
-    if (ctx.flag) releaseFlag(ctx.flag);
-    return tellUser("交棒結果未確認；請核對原交棒請求，未另開分頁。");
+    ctx.started = true;
+    return tellUser(`交棒結果未確認；請核對原交棒請求，未另開分頁。${ctx.flag ? `\n${flagKeptNotice(ctx.flag)}` : ""}`);
   }
   const tab = herdr(["tab", "create", ...(ws ? ["--workspace", ws] : []), "--cwd", cwd, ...(taskHandoff ? ["--label", taskHandoff.claim.hostIds.launchLabel] : []), "--no-focus"]);
   const pane = tab.ok ? tab.result?.root_pane?.pane_id : null;
@@ -762,7 +762,8 @@ async function herdrHandoff(ctx) {
     });
     for (const notice of protection.notices ?? []) notifications.push(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
     updateEvent(session, { status: "done", ...(taskHandoff ? { claimId: taskHandoff.claim.id, oldPaneKept: protection.keepPane, keepReason: protection.reason, retainedRuns: protection.retained } : {}) });
-    if (ctx.flag) releaseFlag(ctx.flag);
+    if (ctx.flag && !protection.dispatchBlocked) releaseFlag(ctx.flag);
+    else if (protection.dispatchBlocked) notifications.push(flagKeptNotice(ctx.flag ?? flagPath(session)));
     if (protection.keepPane) notifications.push(`交棒完成；${protection.reason}，保留舊分頁。`);
     notifications.push(...(protection.notificationErrors ?? []));
     if (notifications.length) tellUser(notifications.join("\n"));

@@ -32,6 +32,7 @@ function error(code) {
 }
 
 if (process.env.FAKE_HERDR_FAIL) error("server_unavailable");
+if (cmd === "api snapshot" && process.env.FAKE_HERDR_FAIL_SNAPSHOT_FLAG && fs.existsSync(process.env.FAKE_HERDR_FAIL_SNAPSHOT_FLAG)) error("server_unavailable");
 const state = load();
 state.seq ??= 100;
 const agentOf = (target) => state.agents.find((a) => a.pane_id === target || a.name === target);

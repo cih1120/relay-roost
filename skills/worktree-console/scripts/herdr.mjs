@@ -429,14 +429,14 @@ export const herdrTerminals = {
     try {
       snap = herdrSnapshot();
     } catch (error) {
-      return { ok: false, code: error.message };
+      return { ok: false, code: error.message, launchStage: "not-started" };
     }
     const ws = workspace ?? workspaceNamed(snap, repoName(worktreePath));
     const opened = ws
       ? runHerdr(["tab", "create", "--workspace", ws, "--cwd", worktreePath, ...(label ? ["--label", label] : []), "--no-focus"])
       : runHerdr(["workspace", "create", "--cwd", worktreePath, "--label", repoName(worktreePath), "--no-focus"]);
     const pane = opened.ok ? opened.result?.root_pane?.pane_id : null;
-    if (!pane) return { ok: false, code: opened.error?.code ?? "沒有 pane" };
+    if (!pane) return { ok: false, code: opened.error?.code ?? "沒有 pane", launchStage: "unknown" };
     const started = runHerdr(["agent", "start", agentName(pane), "--kind", "claude", "--pane", pane, "--timeout", String(timeoutMs), ...(args.length ? ["--", ...args] : [])]);
     return { ok: true, handle: pane, ready: started.ok, code: started.ok ? null : started.error?.code ?? "unknown" };
   },

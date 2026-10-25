@@ -520,6 +520,26 @@ test("blocked_cache_handoff_rechecks_then_sends_once：有外派時不送快取�
   assert.deepEqual([after.actions, after.lines], [[], []], "sent once");
 });
 
+test("外派完成喚醒後的新停止時間仍交棒一次；使用者回覆與 session 更換清除暫緩", () => {
+  const now = Date.now();
+  const since = now - KEEPALIVE_AFTER_MS - MIN;
+  const rows = dispatchRows(since);
+  let blocked = "外派執行中";
+  const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => blocked };
+  const held = keepaliveStep(rows, { [pane("A")]: { phase: "kept", keptAt: since, stopAt: since } }, now, opts);
+  rows[0].sessions[0].agent.stateStartedAt = now + MIN;
+  assert.deepEqual(keepaliveStep(rows, held.state, now + MIN, opts).actions, []);
+  blocked = null;
+  const sent = keepaliveStep(rows, held.state, now + 2 * MIN, opts);
+  assert.deepEqual(sent.actions.map(a => a.type), ["handoff"]);
+  assert.deepEqual(keepaliveStep(rows, sent.state, now + 3 * MIN, opts).actions, []);
+  rows[0].sessions[0].agent.prompt = "繼續做";
+  assert.equal(keepaliveStep(rows, held.state, now + 2 * MIN, opts).state[pane("A")], undefined);
+  rows[0].sessions[0].agent.prompt = KEEPALIVE_TEXT;
+  rows[0].sessions[0].agent.sessionId = "worker-b";
+  assert.equal(keepaliveStep(rows, held.state, now + 2 * MIN, opts).state[pane("A")], undefined);
+});
+
 test("live_dispatch_never_released_by_deferral_count：外派一直在跑，過多少輪、多久都不放行", () => {
   const now = Date.now();
   const since = now - KEEPALIVE_AFTER_MS - MIN;

@@ -102,13 +102,14 @@ export function keepaliveStep(
       const stopAt = agent?.stateStartedAt;
       let rec = prev[session.paneKey] ?? null;
       if (rec && agent) {
-        const replied = rec.phase === "fresh" ? !!agent.prompt && !takeoverPrompt(agent.prompt) : stopAt !== rec.stopAt && !watcherPrompt(agent.prompt);
+        const replaced = rec.sessionId && agent.sessionId && rec.sessionId !== agent.sessionId;
+        const replied = replaced || (rec.phase === "fresh" ? !!agent.prompt && !takeoverPrompt(agent.prompt) : stopAt !== rec.stopAt && !watcherPrompt(agent.prompt));
         if (replied) rec = null;
       }
       const tag = sessionTag(row, session);
       if (!rec) {
         if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS) {
-          rec = { phase: "sent", handle: session.handle, stopAt, sentAt: now, status: { kind: status.kind, text: status.text ?? "" } };
+          rec = { phase: "sent", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt, sentAt: now, status: { kind: status.kind, text: status.text ?? "" } };
           actions.push({ type: "keepalive", row, session, tag, text: KEEPALIVE_TEXT });
         }
       } else if (rec.phase === "sent" && agent && stopAt !== rec.stopAt && watcherPrompt(agent.prompt) && status.kind !== "busy") {
@@ -117,13 +118,13 @@ export function keepaliveStep(
           rec = { ...rec, phase: "kept", keptAt: stopAt };
           actions.push({ type: "kept", row, session, tag });
         } else rec = { ...rec, phase: "expired" };
-      } else if (rec.phase === "kept" && agent && stopAt === rec.keptAt && keepable(session, status) && now - rec.keptAt >= KEEPALIVE_AFTER_MS) {
+      } else if (rec.phase === "kept" && agent && (stopAt === rec.keptAt || rec.dispatchSince != null) && keepable(session, status) && now - rec.keptAt >= KEEPALIVE_AFTER_MS) {
         const tokens = contextOf(row, session);
         if (typeof tokens === "number" && tokens >= HANDOFF_TOKENS) {
           const blocked = blockedOf(row, session);
           if (blocked) {
             if (!rec.dispatchSince) lines.push(`[${tag}] 快取交棒暫緩：本 session 有外派在跑，跑完才會送出（快取可能先到期）\n${blocked}`);
-            rec = { ...rec, dispatchSince: rec.dispatchSince ?? now };
+            rec = { ...rec, sessionId: agent.sessionId ?? rec.sessionId ?? null, dispatchSince: rec.dispatchSince ?? now };
           } else {
             const { dispatchSince, ...open } = rec;
             rec = { ...open, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
