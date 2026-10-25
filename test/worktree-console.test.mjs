@@ -43,6 +43,7 @@ import {
   reportLines,
   sessionTag,
 } from "../skills/worktree-console/scripts/lib.mjs";
+import { handoffSource } from "../skills/worktree-console/scripts/terminals.mjs";
 import { FOCUS_WAIT_MS, emptyFocus, focusPick, focusReplied, focusSkip, focusStep, loadFocus, saveFocus, saveTitles } from "../skills/worktree-console/scripts/focus.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -3020,7 +3021,8 @@ test("專注橫條存檔：輪詢最後只寫標題快取，不蓋掉輪詢期�
 function orcaHistory(dir, sessionId, handle = "term_e") {
   const logDir = path.join(dir, "log");
   fs.mkdirSync(logDir, { recursive: true });
-  fs.writeFileSync(path.join(logDir, "2026-10-25.jsonl"), `${JSON.stringify({ ts: "2026-10-25T00:00:00.000Z", event: "session", handle, sessionId, role: "child", path: wt("proj-103-idle") })}\n`);
+  const ts = new Date().toISOString();
+  fs.writeFileSync(path.join(logDir, `${ts.slice(0, 10)}.jsonl`), `${JSON.stringify({ ts, event: "session", handle, sessionId, role: "child", path: wt("proj-103-idle") })}\n`);
   return { WORKTREE_CONSOLE_LOG_DIR: logDir };
 }
 
@@ -3053,20 +3055,31 @@ test("Orca 交棒：宿主不回報 session 身分且沒有歷史記錄時拒絕
   assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
 });
 
-test("Orca 交棒：宿主有回報 sessionId 時以宿主為準，與歷史不符或回報空值都拒絕", () => {
-  for (const [hostId, expected] of [["sess-B", /宿主與歷史記錄不符/], [null, /宿主無法確認/]]) {
-    const dir = fake({ mutatePs: (ps) => { agentIn(ps, "proj-103-idle")[0].sessionId = hostId; } });
-    const file = path.join(dir, "goal.txt");
-    fs.writeFileSync(file, "/goal 做完 PROJ-103");
-    const tmpdir = path.join(dir, "tmp");
-    const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], {
-      dir, env: { SEND_CHECK_MS: "0", TMPDIR: tmpdir, ...orcaHistory(dir, "sess-A") },
-    });
-    assert.equal(res.code, 1, res.out);
-    assert.match(res.out, expected);
-    assert.equal(fs.existsSync(path.join(tmpdir, "claude-dispatch-running")), false);
-    assert.equal(fs.existsSync(path.join(dir, "create.log")), false);
-  }
+test("Orca 交棒：找不到 agent（終端機清單是空的）時仍以歷史記錄通過，因為 Orca 不回報身分", () => {
+  const dir = fake({ mutateTerminals: (terms) => { terms.length = 0; } });
+  fs.writeFileSync(path.join(dir, "terminal-read-term_new.json"), JSON.stringify({ ok: true, result: { terminal: { handle: "term_new", tail: ["Goal set"] } } }));
+  const file = path.join(dir, "goal.txt");
+  fs.writeFileSync(file, "/goal 做完 PROJ-103");
+  const res = run("console.mjs", ["handoff", "--path", wt("proj-103-idle"), "--from", "term_e", "--file", file], { dir, env: { SEND_CHECK_MS: "0", ...orcaHistory(dir, "sess-orca-source") } });
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /已交棒執行$/);
+  assert.equal(fs.existsSync(path.join(dir, "create.log")), true);
+});
+
+test("handoffSource：回報身分的宿主以宿主為準，找不到或與歷史不符都拒絕；不回報的宿主靠歷史", () => {
+  const viaSessionOf = (id) => ({ sessionOf: () => id });
+  const viaAgent = (agent) => ({ reportsSession: true, agentOf: () => agent });
+  assert.deepEqual(handoffSource(viaSessionOf("A"), "h", "A"), { ok: true, session: "A" });
+  assert.deepEqual(handoffSource(viaSessionOf("A"), "h", null), { ok: true, session: "A" });
+  assert.equal(handoffSource(viaSessionOf("B"), "h", "A").ok, false, "與歷史不符");
+  assert.equal(handoffSource(viaSessionOf(null), "h", "A").ok, false, "宿主回報空值，不退回歷史");
+  assert.deepEqual(handoffSource(viaAgent({ sessionId: "A" }), "h", "A"), { ok: true, session: "A" });
+  assert.equal(handoffSource(viaAgent({ sessionId: "B" }), "h", "A").ok, false, "與歷史不符");
+  assert.equal(handoffSource(viaAgent({}), "h", "A").ok, false, "agent 記錄缺 sessionId，不退回歷史");
+  assert.equal(handoffSource(viaAgent(null), "h", "A").ok, false, "回報身分的宿主找不到 agent，不退回歷史");
+  const silent = { reportsSession: false, agentOf: () => ({ sessionId: "ignored" }) };
+  assert.deepEqual(handoffSource(silent, "h", "A"), { ok: true, session: "A" });
+  assert.equal(handoffSource(silent, "h", null).ok, false, "不回報身分又沒有歷史");
 });
 
 for (const beforeCreate of [false, true]) test(`Orca 交棒：${beforeCreate ? "建立前拒絕會移除旗標" : "建立呼叫失敗視為結果不明並保留旗標"}`, () => {

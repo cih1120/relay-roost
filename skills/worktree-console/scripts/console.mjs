@@ -53,7 +53,7 @@ import { usageLines } from "./console-usage.mjs";
 import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
 import { alreadyIn } from "./git-scene.mjs";
-import { maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
+import { handoffSource, maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
 import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
@@ -1058,12 +1058,9 @@ async function handoff() {
     process.exit(ok ? 0 : 1);
   };
   const historicalSession = sessionFor(values.from);
-  // A host that can report identity (sessionOf, or an agent record carrying sessionId) is authoritative and must agree with history; one that cannot (Orca's agents carry no sessionId) falls back to history.
-  const hostAgent = m.sessionOf ? null : m.agentOf?.(values.from) ?? null;
-  const hostReports = !!m.sessionOf || (!!hostAgent && "sessionId" in hostAgent);
-  const hostSession = (m.sessionOf ? m.sessionOf(values.from) : hostAgent?.sessionId) ?? null;
-  const sourceSession = hostReports ? hostSession : historicalSession;
-  if (!sourceSession || (hostReports && historicalSession && historicalSession !== sourceSession)) fail("交棒來源 session 身分未確認：宿主與歷史記錄不符或宿主無法確認");
+  const source = handoffSource(m, values.from, historicalSession);
+  if (!source.ok) fail("交棒來源 session 身分未確認：宿主與歷史記錄不符或宿主無法確認");
+  const sourceSession = source.session;
   const guardSession = sourceSession;
   const entered = enterHandoff(guardSession);
   if (!entered.ok) done(false, `[${label}] ${entered.notice}`, "外派執行中");
