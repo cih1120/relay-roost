@@ -13,15 +13,16 @@ const at = (needle) => {
   return i;
 };
 
-test("README：開頭先標明 skill 與輸出是繁體中文，再接置中標題與連結列、tagline、功能條列、install、usage、development", () => {
+test("README：封面與置中標題、tagline、連結列之後先標明 skill 與輸出是繁體中文，再接功能條列、install、quick start、development", () => {
   const order = [
-    at(/Traditional Chinese/),
-    at('<h1 align="center">worktree-console</h1>'),
-    at(/<p align="center">\s*<a href=/),
+    at(/<img src="\.\/assets\/cover\//),
+    at('<h1 align="center">relay-roost</h1>'),
     at(/<p align="center"><b>[^<]+<\/b><\/p>/),
+    at(/<p align="center">\s*<a href=/),
+    at(/Traditional Chinese/),
     at(/^- \*\*/m),
     at(/^## Install$/m),
-    at(/^## Usage$/m),
+    at(/^## Quick start$/m),
     at(/^## Development$/m),
   ];
   assert.deepEqual([...order].sort((a, b) => a - b), order);
@@ -39,11 +40,11 @@ test("README：功能條列每條粗體開頭，講整個產品，專注模式�
   for (const topic of [/ticket/i, /report/i, /board/i, /handoff/i]) assert.ok(bullets.some((b) => topic.test(b)), String(topic));
 });
 
-test("README：install 寫出硬需求 Orca 或 herdr 與 node，以及安裝兩個 plugin 的指令", () => {
-  const install = readme.slice(at(/^## Install$/m), at(/^## Usage$/m));
+test("README：install 寫出硬需求 Orca 或 herdr 與 node，以及從 relay-roost marketplace 安裝兩個 plugin 的指令", () => {
+  const install = readme.slice(at(/^## Install$/m), at(/^## Quick start$/m));
   assert.match(install, /Orca/);
   assert.match(install, /herdr/);
   assert.match(install, /Node\.js/);
-  assert.match(install, /\/plugin install worktree-console@worktree-console/);
-  assert.match(install, /\/plugin install focus-show@worktree-console/);
+  assert.match(install, /\/plugin install relay-roost@relay-roost/);
+  assert.match(install, /\/plugin install focus-show@relay-roost/);
 });

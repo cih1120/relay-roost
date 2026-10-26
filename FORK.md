@@ -21,7 +21,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 
 ## 回饋原專案
 
-上游候選先由 Morgan 檢查實際畫面，明確要求後才直接提出小 PR，不先開 issue。第一支候選為預設關閉的任務清單與文字線圖：共用精簡 schema、交易、完成傳播、直接報告、建立／選取入口、文件模板與 task-writing；不需要 commander、runs／claims 或 Herdr pane。Focus 線圖與 Markdown 預覽匯入另切後續 PR。session scope、總指揮操作、台帳與精確窄欄限制仍留 fork。這個 fork 不代表原專案的立場或發展方向；原專案的問題與建議，請以原專案為準。
+上游候選先由維護者檢查實際畫面，明確要求後才直接提出小 PR，不先開 issue。第一支候選為預設關閉的任務清單與文字線圖：共用精簡 schema、交易、完成傳播、直接報告、建立／選取入口、文件模板與 task-writing；不需要 commander、runs／claims 或 Herdr pane。Focus 線圖與 Markdown 預覽匯入另切後續 PR。session scope、總指揮操作、台帳與精確窄欄限制仍留 fork。這個 fork 不代表原專案的立場或發展方向；原專案的問題與建議，請以原專案為準。
 
 ## 設定隔離與安裝／移除
 
@@ -77,7 +77,7 @@ These changes are intended as small, separate modules that avoid changing upstre
 
 ## Contributing upstream
 
-Morgan checks the actual UI first; small upstream PRs are proposed directly only after her explicit request, without opening an issue first. The first candidate is an opt-in task list and text graph: reduced shared schema, transactions, completion propagation, direct reports, create/select entry, document template and task-writing skill, with no commander, runs/claims or Herdr pane prerequisite. Focus graphs and previewed Markdown imports are separate later PRs. Session scope, commander actions, ledgers and strict narrow-column limits stay fork-only. This fork does not speak for upstream or represent its direction; please refer to the original project for upstream questions and suggestions.
+The maintainer checks the actual UI first; small upstream PRs are proposed only after that review, without opening an issue first. The first candidate is an opt-in task list and text graph: reduced shared schema, transactions, completion propagation, direct reports, create/select entry, document template and task-writing skill, with no commander, runs/claims or Herdr pane prerequisite. Focus graphs and previewed Markdown imports are separate later PRs. Session scope, commander actions, ledgers and strict narrow-column limits stay fork-only. This fork does not speak for upstream or represent its direction; please refer to the original project for upstream questions and suggestions.
 
 ## Configuration isolation and install / uninstall
 

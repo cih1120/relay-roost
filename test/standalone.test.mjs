@@ -50,7 +50,7 @@ test("內建 prompt 只有〈中控台〉一段並說明怎麼自訂；範本多
   const builtin = read("skills/worktree-console/references/prompt.md");
   assert.match(builtin, /^## 中控台$/m);
   assert.doesNotMatch(builtin, /^## 需求訪談$/m);
-  assert.match(builtin, /~\/\.config\/worktree-console\/prompt\.md/);
+  assert.match(builtin, /~\/\.config\/relay-roost\/prompt\.md/);
   assert.match(builtin, /templates\/prompt\.md/);
   const template = read("templates/prompt.md");
   assert.match(template, /^## 中控台$/m);

@@ -93,7 +93,7 @@ test("M3a 舊 fork 設定只遷移一次，保留共用原文與之後的獨立�
   assert.equal(fs.readFileSync(shared, "utf8"), '{"enabled":true,"task":"/另一個任務"}\n');
 });
 test("M3a shared imports 可獨立載入且不依賴 fork 模組", t => {
-  const shared = ["task-core-schema.mjs", "task-store.mjs", "task-completion.mjs", "task-core-commands.mjs", "task-core-generated.mjs", "task-core-home.mjs", "task-core-cli.mjs", "display-width.mjs"];
+  const shared = ["task-core-schema.mjs", "task-store.mjs", "task-completion.mjs", "task-core-commands.mjs", "task-core-generated.mjs", "task-core-home.mjs", "task-core-cli.mjs", "display-width.mjs", "state-dirs.mjs"];
   const allowed = new Set(shared); const visited = new Set();
   function check(name) { if (visited.has(name)) return; visited.add(name); const source = fs.readFileSync(path.join(scripts, name), "utf8"); for (const match of source.matchAll(/(?:from\s*|import\s*\()(["'])(\.\/[^"']+)\1/g)) { const target = match[2].slice(2); assert.ok(allowed.has(target), `${name} → ${target}`); check(target); } }
   for (const name of shared) check(name);

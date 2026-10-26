@@ -180,7 +180,7 @@ test("不參與交棒的環境變數：AUTO_HANDOFF_OFF=1 時用量過門檻也�
   assert.deepEqual(s.calls(), []);
 });
 
-test("手動觸發：輸入 /worktree-console:handoff 時用量沒過門檻、沒開啟也直接進入交棒流程；同一次指令不重複觸發", async () => {
+test("手動觸發：輸入 /relay-roost:handoff、/worktree-console:handoff 或 /handoff 時用量沒過門檻、沒開啟也直接進入交棒流程；同一次指令不重複觸發", async () => {
   const cmd = user("<command-message>worktree-console:handoff</command-message>\n<command-name>/worktree-console:handoff</command-name>");
   const s = scenario([user("做事"), reply(HAIKU, 10_000), cmd, reply(HAIKU, 11_000, "收到。")]);
   const res = s.run("stop").json;

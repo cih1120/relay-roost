@@ -19,8 +19,11 @@ test("legacyHint：只有新位置不在、舊位置在、也沒設變數時提�
   const has = (...dirs) => (p) => dirs.includes(p);
   const hint = legacyHint({}, "/h", has("/h/.config/worktree-console"));
   assert.match(hint, /^提示：設定在舊位置 \/h\/\.config\/worktree-console，relay-roost 改讀 \/h\/\.config\/relay-roost。/);
-  assert.match(hint, /RELAY_ROOST_HOME=\/h\/\.config\/worktree-console/);
-  assert.match(hint, /ln -s \/h\/\.config\/worktree-console \/h\/\.config\/relay-roost/);
+  assert.match(hint, /RELAY_ROOST_HOME='\/h\/\.config\/worktree-console'/);
+  assert.match(hint, /ln -s '\/h\/\.config\/worktree-console' '\/h\/\.config\/relay-roost'。$/);
+  const withLog = legacyHint({}, "/h", has("/h/.config/worktree-console", "/h/.worktree-console"));
+  assert.match(withLog, /ln -s '\/h\/\.config\/worktree-console' '\/h\/\.config\/relay-roost' && ln -s '\/h\/\.worktree-console' '\/h\/\.relay-roost'。$/);
+  assert.match(legacyHint({}, "/My Home", has("/My Home/.config/worktree-console")), /ln -s '\/My Home\/\.config\/worktree-console' '\/My Home\/\.config\/relay-roost'/, "paths with spaces stay one argument");
   assert.equal(dataHome({}, "/h"), "/h/.config/relay-roost", "the old directory is never read silently");
   assert.equal(legacyHint({}, "/h", has("/h/.config/worktree-console", "/h/.config/relay-roost")), null);
   assert.equal(legacyHint({}, "/h", has()), null);

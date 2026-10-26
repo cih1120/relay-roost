@@ -47,9 +47,10 @@ test("卡點只提到 使用者（例如誰叫停）歸卡住，寫明等 使用
 
 function withOwnerName(name, body) {
   const file = path.join(process.env.WORKTREE_CONSOLE_HOME, "config.json");
+  const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ ownerName: name }));
-  try { body(); } finally { fs.rmSync(file, { force: true }); }
+  try { body(); } finally { before === null ? fs.rmSync(file, { force: true }) : fs.writeFileSync(file, before); }
 }
 const waitingNames = (rows) => {
   const input = fixture({ sessions: [] });
@@ -61,6 +62,10 @@ test("設定 ownerName 為 Morgan 後，等 Morgan、Morgan 試用、Morgan（ �
   withOwnerName("Morgan", () => {
     assert.deepEqual(waitingNames([["a", "等 Morgan 選方案"], ["b", "Morgan 試用舊版"], ["c", "Morgan（pending-owner.md）"], ["d", "Morgan 10-06 叫停"], ["e", "等使用者"]]), ["a", "b", "c"]);
   });
+});
+
+test("預設名字開頭的一般句子（使用者選單、使用者確認畫面）不算等你，名字後空一格才算", () => {
+  assert.deepEqual(waitingNames([["a", "使用者選單打不開"], ["b", "使用者確認畫面後才送出"], ["c", "使用者 確認後再合併"]]), ["c"]);
 });
 
 test("ownerName 含正規表示式符號時照字面比對，空白值退回使用者", () => {

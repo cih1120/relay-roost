@@ -1,5 +1,5 @@
 {
-  "name": "worktree-console",
+  "name": "relay-roost",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.18" },

@@ -286,6 +286,8 @@ async function standaloneTaskModel() {
 }
 
 async function board() {
+  const hint = legacyHint(process.env, os.homedir(), fs.existsSync);
+  if (hint) console.log(hint);
   let standalone;
   try { standalone = await standaloneTaskModel(); }
   catch (error) { fail(`讀取任務失敗：${error.message}`); }

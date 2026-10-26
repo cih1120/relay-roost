@@ -153,7 +153,7 @@ export async function commanderAction(manager, kind = "status", { pin, now = Dat
     const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
     if (!decision.ok) return fail(decision.reason);
     const text = kind === "ping" ? KEEPALIVE_TEXT
-      : `請在本 session 留下 handoff 文件，使用繁體中文寫到這個確切路徑：${doc} 。假設${ownerName()}很久之後才回來，請交代目前狀態、下一步與待釐清問題。只寫文件，不開新 session、不交棒、不切換對話、不關閉任何視窗或分頁；寫完就結束這輪。`;
+      : `請在本 session 留下 handoff 文件，使用繁體中文寫到這個確切路徑：${doc} 。假設 ${ownerName()} 很久之後才回來，請交代目前狀態、下一步與待釐清問題。只寫文件，不開新 session、不交棒、不切換對話、不關閉任何視窗或分頁；寫完就結束這輪。`;
     state.lastAction = { kind, at: now, ok: null, reason: null };
     if (kind === "ping") {
       state.pingStopAt = ctx.agent.stateStartedAt;

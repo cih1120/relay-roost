@@ -17,7 +17,7 @@ export function checkSubmissionEvidence(root, evidence) {
   const taskRoot = fs.realpathSync(root);
   const defaults = ["board.md", "pending-owner.md", "decisions.md"];
   const views = ["boardPath", "pendingPath", "decisionsPath"].flatMap((key, index) => {
-    const names = config?.[key] === undefined && key === "pendingPath" ? ["pending-owner.md", "pending-hannah.md"] : [config?.[key] ?? defaults[index]];
+    const names = [config?.[key] ?? defaults[index], ...(key === "pendingPath" ? ["pending-owner.md", "pending-hannah.md"] : [])];
     return names.flatMap((name) => {
       if (typeof name !== "string") return [];
       try { return [resolvedPath(path.resolve(taskRoot, name)).toLowerCase()]; }
