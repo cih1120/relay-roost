@@ -359,10 +359,10 @@ test("runtimeTool：環境變數蓋過設定檔；空字串關掉；設定檔次
     assert.equal(runtimeTool(), null, "nothing configured");
     assert.equal(dispatchBlock("s1"), null);
     assert.deepEqual(enterHandoff("s1"), { ok: true, flag: null });
-    const old = path.join(home, "Documents", "GitHub", "acme-storefront", "scripts", "lib", "dispatch_runtime.py");
+    const old = path.join(home, "Documents", "GitHub", "tools", "scripts", "lib", "dispatch_runtime.py");
     fs.mkdirSync(path.dirname(old), { recursive: true });
     fs.writeFileSync(old, "");
-    assert.equal(runtimeTool(), null, "the former default path is not looked up");
+    assert.equal(runtimeTool(), null, "a dispatch_runtime.py under HOME is not picked up without configuration");
     fs.writeFileSync(path.join(handoffHome, "config.json"), JSON.stringify({ dispatchRuntime: "~/cfg.py" }));
     assert.equal(runtimeTool(), path.join(home, "cfg.py"));
     process.env.AUTO_HANDOFF_DISPATCH_RUNTIME = "/env/tool.py";
