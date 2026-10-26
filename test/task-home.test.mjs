@@ -27,7 +27,7 @@ test("建立中文任務、綁定與既有資料夾保護", (t) => {
   assert.match(fs.readFileSync(path.join(folder, "README.md"), "utf8"), /^home: .*｜現任總指揮：w:1｜總指揮 v1\n\n# 中文 任務\/一/);
   assert.equal(readCommanderScope({ env: f.env }).task, folder);
   assert.deepEqual(fs.readdirSync(path.join(folder, "lines")), []);
-  assert.match(fs.readFileSync(path.join(folder, "pending-hannah.md"), "utf8"), /# 等待回答\n\n（無）/);
+  assert.match(fs.readFileSync(path.join(folder, "pending-owner.md"), "utf8"), /# 等待回答\n\n（無）/);
   assert.throws(() => f.make("中文 任務/一"), /EEXIST/);
   assert.equal(fs.readdirSync(f.env.COMMANDER_REGISTRY_DIR).length, 1);
 });

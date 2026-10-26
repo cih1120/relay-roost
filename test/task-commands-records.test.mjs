@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
 import { executeCoreOrRename } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
 
-const pending = (task) => read(path.join(task.root, "pending-hannah.md"));
+const pending = (task) => read(path.join(task.root, "pending-owner.md"));
 
 test("task rename changes the task title and records an event", (t) => {
   const task = makeTask(t);

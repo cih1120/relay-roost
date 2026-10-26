@@ -76,13 +76,13 @@ are English.
 
 ## Task board (fork)
 
-- 讀取路徑生成 board／pending-hannah／decisions 與 `.console/events.json` 時內容相同不重寫，標頭 generatedAt 取正本 updatedAt；遺失或損壞照常補寫。
+- 讀取路徑生成 board／pending-owner（舊任務的 pending-hannah 照用）／decisions 與 `.console/events.json` 時內容相同不重寫，標頭 generatedAt 取正本 updatedAt；遺失或損壞照常補寫。
 - 有 `task-state.json` 時，board／todos／Focus 先以對應核心或 fork executor 補收，再由 `taskStateView` 消費同 revision 的 tree、reports、pending 與 committed timeline。正本模式不解析生成 Markdown、不靠標題雜湊或 mtime 判 done；report ID 為核對入口，ack 不代替 accept，歷史報告不占目前 ★。unknown／interrupted 與下一步分列首屏。以下 Markdown-only 規則只供尚未遷移的任務，M4／M5 切換後清退。
-- `task-board.mjs` 讀取任務的 README.md、board.md、pending-hannah.md 與 lines/*/report*.md，輸出原文欄位、巢狀待辦、最新報告與新鮮度；缺少檔案回傳空值，壞表格附繁體中文 problems。
+- `task-board.mjs` 讀取任務的 README.md、board.md、pending-owner.md（缺少時讀 pending-hannah.md）與 lines/*/report*.md，輸出原文欄位、巢狀待辦、最新報告與新鮮度；缺少檔案回傳空值，壞表格附繁體中文 problems。
 - 寫入只限任務內實體 `.console/`：`acked.json` 保存報告相對路徑與內容 SHA-256；`live-state.json` 保存機械事實、observedAt 與同值首次觀察的 changedAt。以暫存檔加 rename 原子替換，board.md 判斷欄仍由總指揮維護。
 - `console.mjs task-ack <lines/工作線/report.md>` 由 readCommanderScope 解析任務，拒絕無任務及越界路徑；最新報告雜湊不同即為未核對，核對後重寫會再次出現。
 - 保留使用者所有檔案；不刪除任務、工作線、報告或其他使用者資料，只清除本次寫入建立的暫存檔。
-- 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等 Morgan（`Morgan（`、`Morgan 試用／決定…`、`等 Morgan`、`pending-hannah`）才歸等你，只提到她的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`（正本任務沒有機械事實、不寫），無任務維持上游輸出。
+- 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等擁有者（名字取自 config 的 `ownerName`，預設「使用者」：`<名>（`、`<名> 試用／決定…`、`等 <名>`、`pending-owner`／`pending-hannah`）才歸等你，只提到對方的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`（正本任務沒有機械事實、不寫），無任務維持上游輸出。
 - 專注側欄在 `focus.taskBoard` 存在時只有「工作線」（t）與「待辦」（g）兩分頁（decisions 10-07：待決／全部／封存／閒置分頁移除），分頁列是牆面樣式：選中分頁以 │ 與 ⋄ 圍住、下緣 ┘ └ 開口，未選分頁保留同寬空格不跳動；熱鍵掛在隱藏按鈕上，標籤不畫 `t:`。開面板預設顯示工作線；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。工作線的待決是 `╭ ⋄ 待決 · N` 框、區段標題是「⋄ 字樣 ╌╌╌」；數字粗、標籤淡（待決 · N、n/m 項、已完成 N 項、時間線 · N、還有 N 項）。項目樹整棵放在最急成員的狀態分區（待回答＞受阻＞待驗收＞進行＞待辦／停泊），子項以累積的 ├─／╰─ 跟在父項下、各自保留狀態符號，群組顯示整棵樹的最急狀態。待辦分頁照 round15-todo-spec §2–§4：摘要列、樹（完成子項收起只留 ✶、超過四項留需要處理的再補到三項並列「還有 N 項」）、「已完成 N 項」與「時間線 · N」（預設展開、最近 20 筆）；不加動畫。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
 
 ## Task home (fork)

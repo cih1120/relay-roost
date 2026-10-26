@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { executeTaskCommand } from "./task-commands.mjs";
 import { executeCoreCommand } from "./task-core-commands.mjs";
 import { readTask } from "./task-store.mjs";
+import { PENDING_FILE, LEGACY_PENDING_FILE } from "./owner-name.mjs";
 import { taskStateView } from "./task-core-generated.mjs";
 import { forkTaskStateView } from "./task-generated.mjs";
 
@@ -101,7 +102,7 @@ export function readTaskFolder(dir) {
   }
   const readme = textOf(path.join(dir, "README.md"));
   const board = textOf(path.join(dir, "board.md"));
-  const pending = textOf(path.join(dir, "pending-hannah.md"));
+  const pending = textOf(path.join(dir, PENDING_FILE)) || textOf(path.join(dir, LEGACY_PENDING_FILE));
   const problems = [];
   const folders = entriesOf(path.join(dir, "lines")).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   return {

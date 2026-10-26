@@ -8,6 +8,7 @@ import { readTaskFolder, unacked } from "./task-board.mjs";
 import { tasksDirectory } from "./task-core-home.mjs";
 import { readTask } from "./task-store.mjs";
 import { dataHome } from "./state-dirs.mjs";
+import { PENDING_FILE } from "./owner-name.mjs";
 
 export const taskHome = (env = process.env) => tasksDirectory(env);
 const inside = (root, file) => file.startsWith(root + path.sep);
@@ -66,9 +67,9 @@ export function newTask(name, { env = process.env, cwd = process.cwd(), now = ne
   const folder = path.join(taskHome(env), `${date}-${slug}`);
   fs.mkdirSync(taskHome(env), { recursive: true });
   fs.mkdirSync(folder);
-  fs.writeFileSync(path.join(folder, "README.md"), `home: ${fs.realpathSync(cwd)}｜現任總指揮：${env.HERDR_PANE_ID}｜總指揮 v1\n\n# ${name}\n\n- board.md：工作線、待辦與已結事項。\n- pending-hannah.md：等待回答的問題。\n- lines/：工作線筆記與報告。\n`);
+  fs.writeFileSync(path.join(folder, "README.md"), `home: ${fs.realpathSync(cwd)}｜現任總指揮：${env.HERDR_PANE_ID}｜總指揮 v1\n\n# ${name}\n\n- board.md：工作線、待辦與已結事項。\n- ${PENDING_FILE}：等待回答的問題。\n- lines/：工作線筆記與報告。\n`);
   fs.writeFileSync(path.join(folder, "board.md"), "## 活著的線\n\n| 白話任務名 | worktree | session | HEAD | 狀態 | 下一步 | 卡在什麼 | 最後核對 |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n\n## 待辦\n\n## 已結\n");
-  fs.writeFileSync(path.join(folder, "pending-hannah.md"), "# 等待回答\n\n（無）\n");
+  fs.writeFileSync(path.join(folder, PENDING_FILE), "# 等待回答\n\n（無）\n");
   fs.mkdirSync(path.join(folder, "lines"));
   return bindTask(folder, env);
 }

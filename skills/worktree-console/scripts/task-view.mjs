@@ -6,6 +6,7 @@ import { activeRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
+import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
@@ -23,8 +24,6 @@ const ITEM_STATUS_NOTE = { parked: "停泊", cancelled: "已取消" };
 const STATE_SECTION_ORDER = { waiting: 0, permission: 1, blocked: 2, anomaly: 3, review: 4, busy: 5, idle: 6, offline: 7, unknown: 8, done: 9 };
 const value = (text) => text && text !== "—" ? text.replace(/<!--\s*line=[^\s>]+\s*-->/g, "").trim().replace(/^`|`$/g, "") : "";
 const physical = (text) => text ? normalize(text.replace(/^~(?=\/|$)/, os.homedir())) : null;
-// A row that waits on Morgan says so (「Morgan（pending-hannah.md）」「Morgan 試用」「等 Morgan」); one that only mentions her (who paused it) does not.
-const WAITS_ON_HUMAN = /pending-hannah|^\s*Morgan\s*(?:[（(]|試用|決定|確認|回覆|批准|選)|等\s*Morgan/i;
 const isSelf = (session, self) => !!session && !!self && (session.handle === self.handle || !!self.paneKey && session.paneKey === self.paneKey);
 
 
@@ -156,6 +155,7 @@ function safeTimelineRows(state, events) {
 }
 
 export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessions = [], terminals = sessions.map(s => ({ handle: s.handle, sessionId: s.agent?.sessionId, agentAlive: !!s.agent })), self, scope, now = Date.now() }) {
+  const waitsOnOwner = waitsOnOwnerPattern(ownerName());
   const unread = new Set(unackedPaths);
   const used = new Set();
   const cards = [];
@@ -258,7 +258,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       const kind = session?.status?.kind ?? "offline";
       const lineState = report?.done ? "done" : report?.status || report?.done === false ? "busy" : "unknown";
       const sessionState = kind === "done" ? "idle" : ["busy", "waiting", "permission", "anomaly", "idle", "offline"].includes(kind) ? kind : "unknown";
-      const state = ["busy", "waiting", "permission", "anomaly"].includes(sessionState) ? sessionState : WAITS_ON_HUMAN.test(blocked) ? "waiting" : blocked ? "blocked" : session ? sessionState : lineState === "done" ? "done" : "offline";
+      const state = ["busy", "waiting", "permission", "anomaly"].includes(sessionState) ? sessionState : waitsOnOwner.test(blocked) ? "waiting" : blocked ? "blocked" : session ? sessionState : lineState === "done" ? "done" : "offline";
       cards.push({ key: session?.paneKey ?? `line:${key}`, name, line: row.line ?? null, state, lineState, sessionState, detail: sessionState === "permission" ? `等待授權${blocked || next ? `：${blocked || next}` : ""}` : sessionState === "anomaly" ? `異常：${[session?.status?.raw, blocked].filter(Boolean).join("；") || "需手動排程"}` : blocked || next, star, session, reportPath: report?.path ?? null, reportAt: report?.mtime ?? null, worktree: session?.cwd ?? value(row.worktree), sessionId: session?.agent?.sessionId ?? null, at: session?.agent?.stateStartedAt ?? null, activityAt: session?.agent?.stateStartedAt ?? null });
     }
     const observed = (matches.length ? matches : [null]).map((session) => ({ handle: session?.handle ?? null, alive: !!session, kind: session?.status?.kind ?? null, reportHash: report?.hash ?? null }));

@@ -65,14 +65,14 @@ test("M1 回答與 typed operations 原子提交，pending 立即移除但工作
   const question = { id: "question", text: "選哪個方案？", options: ["甲", "乙"], recommendation: "甲", status: "open", sourceRef: "spec.md", affectedItemIds: [] };
   const { root, cmd } = setup(t, [question]);
   executeTaskCommand(root, "read");
-  assert.match(fs.readFileSync(path.join(root, "pending-hannah.md"), "utf8"), /選哪個方案/);
+  assert.match(fs.readFileSync(path.join(root, "pending-owner.md"), "utf8"), /選哪個方案/);
   cmd("question answer", { id: "question", answer: "甲", operations: [{ command: "item add", data: leaf() }, { command: "decision record", data: { id: "decision", text: "採用甲", sourceRef: "question", affectedItemIds: ["leaf"] } }] });
   const state = readTask(root);
   assert.equal(state.revision, 1);
   assert.equal(state.questions[0].status, "answered");
   assert.equal(state.items[0].status, "queued");
   assert.deepEqual(state.authorizations, []);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, "pending-hannah.md"), "utf8"), /選哪個方案/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, "pending-owner.md"), "utf8"), /選哪個方案/);
   assert.match(fs.readFileSync(path.join(root, "decisions.md"), "utf8"), /採用甲/);
 });
 
@@ -163,7 +163,7 @@ test("M1 生成失敗不撤回完成，read 重試補建同 revision 視圖", (t
   const read = executeTaskCommand(root, "read");
   assert.deepEqual(read.viewErrors, []);
   assert.equal(read.revision, result.revision);
-  for (const file of ["board.md", "pending-hannah.md", "decisions.md"]) {
+  for (const file of ["board.md", "pending-owner.md", "decisions.md"]) {
     assert.match(fs.readFileSync(path.join(root, file), "utf8"), new RegExp(`GENERATED / taskId=synthetic-m1 / revision=${result.revision} / generatedAt=.* / 離線快照`));
   }
 });

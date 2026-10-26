@@ -14,7 +14,7 @@ const setConfig = (task, config) => fs.writeFileSync(file(task, ".console/config
 test("pending view lists options and recommendation of an open question", (t) => {
   const task = makeTask(t);
   cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", "--id", "q1"]);
-  assert.match(read(file(task, "pending-hannah.md")), /選項：登入 \/ 結帳/);
+  assert.match(read(file(task, "pending-owner.md")), /選項：登入 \/ 結帳/);
 });
 
 test("decision supersede removes the old one from the generated view and keeps it in state", (t) => {
@@ -33,38 +33,38 @@ test("decision supersede removes the old one from the generated view and keeps i
 
 test("configured pending file name and title are honoured", (t) => {
   const task = makeTask(t);
-  for (const name of ["pending-hannah.md", "decisions.md"]) fs.rmSync(file(task, name));
+  for (const name of ["pending-owner.md", "decisions.md"]) fs.rmSync(file(task, name));
   setConfig(task, { pendingPath: "pending-reviewer.md", pendingTitle: "待 Reviewer 回答", decisionsPath: "decided.md", decisionsTitle: "已定案" });
   cli(task, ["question", "ask", "--text", "要不要上線", "--id", "q1"]);
   cli(task, ["decision", "record", "--text", "晚點上線", "--source", "chat"]);
   assert.match(read(file(task, "pending-reviewer.md")), /^<!-- GENERATED \/[^\n]*\n\n# 待 Reviewer 回答\n[\s\S]*要不要上線/);
   assert.match(read(file(task, "decided.md")), /# 已定案\n[\s\S]*晚點上線/);
-  assert.equal(fs.existsSync(file(task, "pending-hannah.md")), false);
+  assert.equal(fs.existsSync(file(task, "pending-owner.md")), false);
   assert.equal(fs.existsSync(file(task, "decisions.md")), false);
 });
 
 test("defaults stay when nothing is configured", (t) => {
   const task = makeTask(t);
   cli(task, ["question", "ask", "--text", "預設檔名", "--id", "q1"]);
-  assert.match(read(file(task, "pending-hannah.md")), /# 待 Morgan 回答/);
+  assert.match(read(file(task, "pending-owner.md")), /# 待 使用者 回答/);
   assert.match(read(file(task, "decisions.md")), /# 決策/);
 });
 
 test("every generated file starts with the marker line", (t) => {
   const task = makeTask(t);
   cli(task, ["read"]);
-  for (const name of ["board.md", "pending-hannah.md", "decisions.md"]) assert.match(read(file(task, name)), /^<!-- GENERATED \//, name);
+  for (const name of ["board.md", "pending-owner.md", "decisions.md"]) assert.match(read(file(task, name)), /^<!-- GENERATED \//, name);
 });
 
 test("a generated file without the marker is not overwritten and a view error is reported", (t) => {
   const task = makeTask(t);
   fs.writeFileSync(file(task, "decisions.md"), "# 我手寫的決策\n\n- 不要動\n");
-  fs.writeFileSync(file(task, "pending-hannah.md"), "手寫的待答\n");
+  fs.writeFileSync(file(task, "pending-owner.md"), "手寫的待答\n");
   const asked = cli(task, ["question", "ask", "--text", "會被擋嗎", "--id", "q1"]);
   assert.equal(asked.status, 2, asked.stdout + asked.stderr);
   assert.match(asked.stderr + asked.stdout, /decisions\.md[^\n]*標記/);
   assert.equal(read(file(task, "decisions.md")), "# 我手寫的決策\n\n- 不要動\n");
-  assert.equal(read(file(task, "pending-hannah.md")), "手寫的待答\n");
+  assert.equal(read(file(task, "pending-owner.md")), "手寫的待答\n");
   assert.equal(task.state().questions.length, 1);
   assert.equal(cli(task, ["read"]).status, 2);
   // the board is generated and still written; an absent file is created
@@ -97,10 +97,10 @@ test("configured view names cannot point at the state, the readme or each other"
 test("an empty or BOM-prefixed generated file is regenerated, hand-written content is not", (t) => {
   const task = makeTask(t);
   fs.writeFileSync(file(task, "decisions.md"), "");
-  fs.writeFileSync(file(task, "pending-hannah.md"), "  \n");
+  fs.writeFileSync(file(task, "pending-owner.md"), "  \n");
   assert.equal(cli(task, ["read"]).status, 0);
   assert.match(read(file(task, "decisions.md")), /^<!-- GENERATED \//);
-  assert.match(read(file(task, "pending-hannah.md")), /^<!-- GENERATED \//);
+  assert.match(read(file(task, "pending-owner.md")), /^<!-- GENERATED \//);
   fs.writeFileSync(file(task, "decisions.md"), "\uFEFF" + read(file(task, "decisions.md")));
   assert.equal(cli(task, ["read"]).status, 0);
   fs.writeFileSync(file(task, "decisions.md"), "手寫\n");
@@ -189,4 +189,25 @@ test("the decisions view shows the date only, in the task timezone", (t) => {
   const view = read(file(task, "decisions.md"));
   assert.match(view, /舊決策 — 2026-10-02；來源 chat/);
   assert.doesNotMatch(view, /T17:30/);
+});
+
+test("a task that already has pending-hannah.md keeps writing it and gets no second file", (t) => {
+  const task = makeTask(t);
+  fs.renameSync(file(task, "pending-owner.md"), file(task, "pending-hannah.md"));
+  cli(task, ["question", "ask", "--text", "沿用舊檔", "--id", "q1"]);
+  assert.match(read(file(task, "pending-hannah.md")), /沿用舊檔/);
+  assert.equal(fs.existsSync(file(task, "pending-owner.md")), false);
+});
+
+test("ownerName in config.json titles the pending view; both pending names are refused as evidence", (t) => {
+  const task = makeTask(t);
+  fs.mkdirSync(path.join(task.home, "home"), { recursive: true });
+  fs.writeFileSync(path.join(task.home, "home", "config.json"), JSON.stringify({ ownerName: "Morgan" }));
+  cli(task, ["question", "ask", "--text", "有人在等", "--id", "q1"]);
+  assert.match(read(file(task, "pending-owner.md")), /# 待 Morgan 回答/);
+  fs.writeFileSync(file(task, "pending-hannah.md"), "x");
+  for (const view of ["pending-owner.md", "pending-hannah.md"]) {
+    const refused = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", view, "--reviewer", "使用者"]);
+    assert.equal(refused.json?.code, "GENERATED_EVIDENCE", view);
+  }
 });

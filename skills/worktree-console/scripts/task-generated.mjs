@@ -5,6 +5,7 @@ import { generateCoreViews, renderTaskGraph, taskStateView } from "./task-core-g
 import { lineRows } from "./task-fork-lines.mjs";
 import { runAlerts } from "./task-runs.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
+import { ownerName, PENDING_FILE, LEGACY_PENDING_FILE } from "./owner-name.mjs";
 const line = (value) => String(value).replace(/[\r\n]/g, " ");
 export function forkTaskStateView(state) {
   return { ...taskStateView(state), runAlerts: runAlerts(state) };
@@ -38,7 +39,9 @@ function viewSettings(root, state, errors) {
     return name;
   };
   const title = (key, fallback) => (typeof config[key] === "string" && config[key].trim() ? line(config[key]) : fallback);
-  return { pendingPath: pick("pendingPath", "pending-hannah.md"), decisionsPath: pick("decisionsPath", "decisions.md"), pendingTitle: title("pendingTitle", "待 Morgan 回答"), decisionsTitle: title("decisionsTitle", "決策") };
+  // A task that already has pending-hannah.md keeps writing it rather than growing a second file.
+  const legacyOnly = fs.existsSync(path.join(root, LEGACY_PENDING_FILE)) && !fs.existsSync(path.join(root, PENDING_FILE));
+  return { pendingPath: pick("pendingPath", legacyOnly ? LEGACY_PENDING_FILE : PENDING_FILE), decisionsPath: pick("decisionsPath", "decisions.md"), pendingTitle: title("pendingTitle", `待 ${ownerName()} 回答`), decisionsTitle: title("decisionsTitle", "決策") };
 }
 export const decisionsInForce = (state) => {
   const superseded = new Set(state.decisions.flatMap((decision) => decision.supersedes));

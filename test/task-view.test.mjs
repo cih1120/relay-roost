@@ -12,7 +12,7 @@ const now = new Date(2026, 9, 7, 14, 6).getTime();
 const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
 function fixture(extra = {}) {
   return { folder: { dir: "/task", name: "結帳系統 / 本次改版", pending: [], lines: [
-    { line: "wait", worktree: "/work/wait", 白話任務名: "結帳占用提示", 卡在什麼: "等 Morgan 選 tooltip 或 inline" },
+    { line: "wait", worktree: "/work/wait", 白話任務名: "結帳占用提示", 卡在什麼: "等 使用者 選 tooltip 或 inline" },
     { line: "block", worktree: "/work/block", 白話任務名: "API contract", 卡在什麼: "等後端確認欄位" },
     { line: "busy", worktree: "/work/busy", 白話任務名: "補齊測試", 下一步: "補 empty state 測試" },
     { line: "idle", worktree: "/work/idle", 白話任務名: "資源選單", 下一步: "核對結果" },
@@ -28,7 +28,7 @@ test("分區依固定順序，空分區省略，未連工作線仍可見", () =>
   assert.equal(taskBoardModel(fixture({ sessions: [], reports: [], unackedPaths: [], folder: { name: "空任務", lines: [] } })).sections.length, 0);
 });
 
-test("Morgan 卡點歸等你，授權與異常保持獨立狀態", () => {
+test("使用者 卡點歸等你，授權與異常保持獨立狀態", () => {
   const model = taskBoardModel(fixture({ sessions: [...fixture().sessions, session("permission", "permission"), session("waiting", "waiting"), session("anomaly", "anomaly")] }));
   assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["結帳占用提示", "waiting"]);
   assert.deepEqual(model.sections.find((s) => s.key === "blocked").cards.map((c) => c.name), ["API contract"]);
@@ -36,26 +36,53 @@ test("Morgan 卡點歸等你，授權與異常保持獨立狀態", () => {
   assert.equal(model.sections.find((s) => s.key === "anomaly").cards[0].name, "anomaly");
 });
 
-test("卡點只提到 Morgan（例如誰叫停）歸卡住，寫明等 Morgan 或 pending-hannah 才歸等你", () => {
-  const rows = [["paused", "Morgan 10-06 23:5x 叫停"], ["asks", "Morgan（pending-hannah.md）"], ["file", "見 pending-hannah.md"]];
+test("卡點只提到 使用者（例如誰叫停）歸卡住，寫明等 使用者 或 pending-owner 才歸等你", () => {
+  const rows = [["paused", "使用者 10-06 23:5x 叫停"], ["asks", "使用者（pending-owner.md）"], ["file", "見 pending-hannah.md"], ["wait", "等使用者"]];
   const input = fixture({ sessions: [] });
   input.folder.lines = rows.map(([line, why]) => ({ line, worktree: `/work/${line}`, 白話任務名: line, 卡在什麼: why }));
   const model = taskBoardModel(input);
-  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["asks", "file"]);
+  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["asks", "file", "wait"]);
   assert.deepEqual(model.sections.find((s) => s.key === "blocked").cards.map((c) => c.name), ["paused"]);
+});
+
+function withOwnerName(name, body) {
+  const file = path.join(process.env.WORKTREE_CONSOLE_HOME, "config.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ownerName: name }));
+  try { body(); } finally { fs.rmSync(file, { force: true }); }
+}
+const waitingNames = (rows) => {
+  const input = fixture({ sessions: [] });
+  input.folder.lines = rows.map(([line, why]) => ({ line, worktree: `/work/${line}`, 白話任務名: line, 卡在什麼: why }));
+  return (taskBoardModel(input).sections.find((s) => s.key === "waiting")?.cards ?? []).map((c) => c.name);
+};
+
+test("設定 ownerName 為 Morgan 後，等 Morgan、Morgan 試用、Morgan（ 都歸等你，預設名字的句子不再算", () => {
+  withOwnerName("Morgan", () => {
+    assert.deepEqual(waitingNames([["a", "等 Morgan 選方案"], ["b", "Morgan 試用舊版"], ["c", "Morgan（pending-owner.md）"], ["d", "Morgan 10-06 叫停"], ["e", "等使用者"]]), ["a", "b", "c"]);
+  });
+});
+
+test("ownerName 含正規表示式符號時照字面比對，空白值退回使用者", () => {
+  withOwnerName("A.+B", () => {
+    assert.deepEqual(waitingNames([["a", "等 A.+B"], ["b", "等 AxxB"]]), ["a"]);
+  });
+  withOwnerName("   ", () => {
+    assert.deepEqual(waitingNames([["a", "等使用者"]]), ["a"]);
+  });
 });
 
 test("舊完成報告不覆蓋即時工作、等待與授權，線完成另行標記", () => {
   for (const kind of ["busy", "waiting", "permission", "anomaly"]) {
     const input = fixture({ sessions: [session("busy", kind)], reports: [{ line: "busy", path: "lines/busy/report.md", done: true, hash: "done" }] });
-    input.folder.lines[2].卡在什麼 = "Morgan 試用舊版";
+    input.folder.lines[2].卡在什麼 = "使用者 試用舊版";
     if (kind === "anomaly") input.sessions[0].status.raw = "模型呼叫失敗";
     const model = taskBoardModel(input);
     const card = model.sections.flatMap((s) => s.cards).find((c) => c.line === "busy");
     assert.equal(card.sessionState, kind);
     assert.equal(card.lineState, "done");
     assert.equal(card.state, kind);
-    assert.match(card.detail, /Morgan 試用舊版/);
+    assert.match(card.detail, /使用者 試用舊版/);
     if (kind === "anomaly") assert.match(card.detail, /模型呼叫失敗/);
     assert.match(taskBoardText(model, 80).join("\n"), /補齊測試.*✓/);
     if (kind === "permission") assert.match(taskBoardText(model, 80).join("\n"), /等待授權/);

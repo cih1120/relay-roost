@@ -29,7 +29,7 @@ Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-b
 | Script-owned canonical state | `task-state.json`: versioned items, questions, decisions, authorizations, lines, runs, reports, claims and events. |
 | Script-owned evidence | `runs/<runId>/`: brief, launch request/receipt, logs and result manifest. Persist complete results before collecting them into state. |
 | Script-owned protection | `.console/`: configuration, transaction lock, revision backups, migration manifest. `live-state.json` holds reconstructible observations, never intent. |
-| Generated, read-only | Configured board path, `pending-hannah.md`, `decisions.md`; `handoff-vN.md` is a snapshot with optional agent-written handoff rationale. |
+| Generated, read-only | Configured board path, `pending-owner.md` (a task that already has `pending-hannah.md` keeps it), `decisions.md`; `handoff-vN.md` is a snapshot with optional agent-written handoff rationale. |
 
 Generated headers contain `GENERATED / taskId / revision / generatedAt / 離線快照`; `generatedAt` is the state's `updatedAt`, so a read that changes nothing leaves the files untouched while a missing or damaged file is rewritten. Never write generated content back into state. Regeneration failures must be reported and repaired without undoing committed completion.
 
@@ -100,7 +100,7 @@ Snapshot validation cannot prove ID stability across renames/reordering, that a 
 - 原子寫入在目的檔同目錄使用獨立 `.wtc-<pid>-<base64url 啟動身分>-<UUID>.tmp`，名稱長度不隨目的 basename 增加。停用孤兒暫存與 owner 殘檔清理：Node 無可攜的目錄描述符相對刪除 API，根目錄及子目錄均可能被換成 symlink；因此保留殘檔而不冒險刪除任務外文件。交易鎖回收與前版備份保留規則不變；本次寫入自己的暫存檔仍在 finally 清除。
 - 同一 commandId 且相同 command／actor／data 摘要才回傳原 result／revision，不重做操作；不同內容回 `COMMAND_ID_CONFLICT`。摘要不含 expectedRevision。之後其他指令已提交，也不覆寫回舊版；revision 衝突需重讀並以新 commandId 重新判斷。
 - 生成錯誤回傳 `viewErrors`，不撤回已提交事實；`read`／`validate` 與重播會重試生成。三份文件附 GENERATED、taskId、revision、generatedAt（取正本 updatedAt）、離線快照標頭；內容相同不重寫，遺失或損壞才補寫。
-- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生待回答與決策兩份視圖，預設 `pending-hannah.md`（標題「待 Morgan 回答」）與 `decisions.md`（標題「決策」）；`pendingPath`、`pendingTitle`、`decisionsPath`、`decisionsTitle` 可在同一個 config 改，名稱不得與正本、README、policy、看板或彼此相同。看板有「工作線」區段（每條線：名稱、worktree、綁定葉項 done/total、目前葉項的下一步；綁在 group 上的線算該 group 的葉項，見 `task-fork-lines.mjs` 的 `effectiveLineId`），決策視圖有「有效授權」區段（active 者含來源與到期日，另一行計 used／revoked 數）；空集合不印。每份生成檔第一行是 `<!-- GENERATED /` 標記；既有檔案沒有此標記時不覆寫，改回報 view error（檔案不存在才建立）。決策視圖只列未被取代者，被取代的以「另有 N 項已被取代」一行帶過，正本保留。
+- `.console/config.json` 的 `boardPath` 預設 `board.md`，必須在任務內；所有 taskPath 路徑拒絕反斜線、`..`、絕對路徑與 symlink。看板保護判斷與寫入共用未轉換的 `/` 分隔路徑，拒絕正本／證據／保護檔案路徑。另產生待回答與決策兩份視圖，預設 `pending-owner.md`（標題「待 <ownerName> 回答」，`ownerName` 見 docs/configuration.md，預設「使用者」；已有 `pending-hannah.md` 而沒有 `pending-owner.md` 的任務繼續用舊檔，不另生第二份）與 `decisions.md`（標題「決策」）；`pendingPath`、`pendingTitle`、`decisionsPath`、`decisionsTitle` 可在同一個 config 改，名稱不得與正本、README、policy、看板或彼此相同。看板有「工作線」區段（每條線：名稱、worktree、綁定葉項 done/total、目前葉項的下一步；綁在 group 上的線算該 group 的葉項，見 `task-fork-lines.mjs` 的 `effectiveLineId`），決策視圖有「有效授權」區段（active 者含來源與到期日，另一行計 used／revoked 數）；空集合不印。每份生成檔第一行是 `<!-- GENERATED /` 標記；既有檔案沒有此標記時不覆寫，改回報 view error（檔案不存在才建立）。決策視圖只列未被取代者，被取代的以「另有 N 項已被取代」一行帶過，正本保留。
 - `runs/<runId>/result.json` 保存完整原始 submission、run／report、submittedAt 與指令摘要。結果落盤後、state 提交前中斷，`read`／`validate` 在同一鎖內驗來源並補收；沿用原 report ID／requestedAt，舊 attempt／spec 只進 history。壞結果回 `collectionErrors`，不隱藏，也不冒充收件成功。
 
 ### CLI

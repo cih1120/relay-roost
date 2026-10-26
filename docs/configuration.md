@@ -40,6 +40,18 @@ console.mjs task-todos [--expand] [--json]                    # print the todo t
 
 The `task-writing` skill covers the full workflow. Field-level details are in `skills/worktree-console/references/task-state-format.md`.
 
+## Owner name
+
+`ownerName` in `config.json` is the name the task views use for you: the generated pending view is titled 「待 <ownerName> 回答」, a blocker such as 「等 <ownerName>」 or 「<ownerName> 試用」 counts as 等你, and the handoff prompt says when `<ownerName>` comes back. Blank or missing uses `使用者`.
+
+```json
+{
+  "ownerName": "Alex"
+}
+```
+
+New tasks write `pending-owner.md`. A task that already has `pending-hannah.md` and no `pending-owner.md` keeps using that file; both names are recognised as waiting on you.
+
 ## Appearance and themes
 
 Add keys to `config.json` in the config directory; keep any other settings:

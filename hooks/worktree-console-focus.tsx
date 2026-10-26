@@ -518,7 +518,7 @@ const primaryKey = () => {
 
 const starsIn = (node: TodoNode): number => node.stars + node.children.reduce((n, child) => n + starsIn(child), 0)
 // Every level judges a child by its whole subtree: a finished subtree folds into 已完成 unless it still carries ✶; past four,
-// every child whose subtree needs Morgan stays and order fills to three.
+// every child whose subtree needs the owner stays and order fills to three.
 function shownChildren(owner: TodoNode) {
   const open = owner.children.filter(child => !FINISHED.has(child.tone) || starsIn(child) || todoCompletedOpen)
   if (open.length <= 4 || todoShowAll.has(owner.id)) return { children: open, hidden: 0 }
@@ -1204,7 +1204,7 @@ export const register: Register = on => {
     const meanings = new Map<string, string>()
     const remember = (glyph: string, meaning: string) => {
       // Explain only present animation families, without animating the legend itself.
-      // A session that waits on Morgan (等你) is the one that may alternate; a waiting todo item stays a plain ◊.
+      // A session that waits on the owner (等你) is the one that may alternate; a waiting todo item stays a plain ◊.
       const answering = meaning === '等你'
       if (meaning === '執行中') meaning = '工作中'
       if (meaning === '等你') meaning = '待回答'

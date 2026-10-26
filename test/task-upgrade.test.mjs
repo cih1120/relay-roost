@@ -72,7 +72,7 @@ test("reduced → full 成功且 revision 只加一次，產出任務視圖", (t
   const event = after.events.at(-1);
   assert.equal(event.commandId, `task-upgrade:${before.taskId}:${before.revision}`);
   assert.deepEqual(event.actor, { host: "local", id: "task-upgrade" });
-  assert.ok(fs.existsSync(path.join(root, "pending-hannah.md")) && fs.existsSync(path.join(root, "decisions.md")));
+  assert.ok(fs.existsSync(path.join(root, "pending-owner.md")) && fs.existsSync(path.join(root, "decisions.md")));
   assert.deepEqual(validateTaskState(after), { ok: true, errors: [] });
 });
 

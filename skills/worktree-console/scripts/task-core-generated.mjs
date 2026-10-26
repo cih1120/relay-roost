@@ -49,7 +49,7 @@ export function generateCoreViews(root, state, fault = () => {}, { boardPrefix =
   let boardPath = "board.md";
   try { const file = taskPath(root, ".console/config.json"); if (fs.existsSync(file)) boardPath = JSON.parse(fs.readFileSync(file, "utf8")).boardPath ?? boardPath; } catch (error) { errors.push(`設定：${error.message}`); boardPath = null; }
   const header = `<!-- GENERATED / taskId=${state.taskId} / revision=${state.revision} / generatedAt=${state.updatedAt} / 離線快照 -->\n\n`;
-  const reserved = new Set(["task-state.json", "pending-hannah.md", "decisions.md", "readme.md", "policy.md"]);
+  const reserved = new Set(["task-state.json", "pending-owner.md", "pending-hannah.md", "decisions.md", "readme.md", "policy.md"]);
   try {
     if (boardPath !== null) {
       const target = taskPath(root, boardPath).toLowerCase();

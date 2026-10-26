@@ -36,7 +36,7 @@ test("M3a 無 registry 三步首次使用顯示兩小項進度與建立時間線
   assert.throws(() => command(root, "item add", { id: "未提交", kind: "leaf", parentId: "missing", title: "不應出現", order: 0, nextAction: "驗收", sourceRef: "README.md", completionPolicy: [{ criterion: "證據", target: "report.md", evidenceType: "report", verifier: "human" }] }), { code: "INVALID_STATE" });
   assert.deepEqual(readTask(root).events, events);
   assert.doesNotMatch(cli(env, "task-todos", "--timeline"), /未提交/);
-  for (const file of ["pending-hannah.md", "decisions.md", "lines"]) assert.equal(fs.existsSync(path.join(root, file)), false);
+  for (const file of ["pending-owner.md", "decisions.md", "lines"]) assert.equal(fs.existsSync(path.join(root, file)), false);
 });
 test("M3a 共用入口直接報告與驗收同交易完成父項，ack 不代替 accept", t => {
   const { env } = isolated(t); const root = JSON.parse(cli(env, "task-new", "驗收工作")).task; add(root, "parent"); add(root, "leaf", "parent");

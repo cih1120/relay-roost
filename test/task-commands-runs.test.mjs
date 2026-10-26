@@ -27,7 +27,7 @@ test("launch 拒絕生成證據且不留下 run 或 request，工作線證據仍
 });
 
 for (const [title, config, evidence] of [
-  ["非字串 pendingPath 跳過檢視", { pendingPath: 7 }, "pending-hannah.md"],
+  ["非字串 pendingPath 跳過檢視", { pendingPath: 7 }, "pending-owner.md"],
   ["含 NUL 的 boardPath 不阻擋工作線報告", { boardPath: "bad\u0000.md" }, "lines/a/report.md"],
 ]) {
   test(title, (t) => {
@@ -42,7 +42,7 @@ for (const [title, config, evidence] of [
 
 
 for (const kind of ["report", "run"]) {
-  for (const view of ["board.md", "pending-hannah.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD"]) {
+  for (const view of ["board.md", "pending-owner.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD"]) {
     test(`${kind} 拒絕生成文件證據：${view}`, (t) => {
       const task = makeTask(t);
       if (view.startsWith("renamed-")) {

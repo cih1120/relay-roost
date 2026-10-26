@@ -266,9 +266,9 @@ test('兩個無工作線的完成項驗收通過即已核對，board 與 Focus �
   assert.equal(s.payload.taskBoard.unacked, 0);
 });
 
-test('task read 生成內容未變時不重寫 board／pending-hannah／decisions／事件鏡像，遺失或損壞時補寫', async t => {
+test('task read 生成內容未變時不重寫 board／pending-owner／decisions／事件鏡像，遺失或損壞時補寫', async t => {
   const s = await settle(scenario(4)); t.after(s.cleanup);
-  const files = ['board.md', 'pending-hannah.md', 'decisions.md', '.console/events.json'].map(file => path.join(s.root, file));
+  const files = ['board.md', 'pending-owner.md', 'decisions.md', '.console/events.json'].map(file => path.join(s.root, file));
   const snapshot = () => files.map(file => { const stat = fs.statSync(file); return { file, ino: stat.ino, mtimeMs: stat.mtimeMs, text: fs.readFileSync(file, 'utf8') }; });
   const first = snapshot();
   s.cli('task', 'read'); s.cli('task-todos'); s.focus(); s.board();

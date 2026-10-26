@@ -95,6 +95,14 @@ test("缺少檔案回傳空值，無待決問題不產生標題", (t) => {
   assert.deepEqual(readTaskFolder(dir).pending, []);
 });
 
+test("待決檔先讀 pending-owner.md，沒有才退回 pending-hannah.md", (t) => {
+  const { dir, put } = fixture(t);
+  put("pending-hannah.md", "# 舊\n## 舊問題\n");
+  assert.deepEqual(readTaskFolder(dir).pending, ["舊問題"]);
+  put("pending-owner.md", "# 新\n## 新問題\n");
+  assert.deepEqual(readTaskFolder(dir).pending, ["新問題"]);
+});
+
 test("壞表格回報原因且不暴露部分資料列", (t) => {
   const { dir, put } = fixture(t);
   for (const table of ["| 名稱 | 狀態 |\n|---|\n", "| 名稱 | 狀態 |\n|---|---|\n| 正常 | 完成 |\n| 壞列 |\n"]) {

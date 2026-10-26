@@ -76,18 +76,18 @@ Rewrites retain one field's meaning; move remaining facts to their own fields.
 - “真 session 寫 handoff 文件往返驗證” → “驗證交接文件往返”
 
 ### waitingOn
-- “模組 1–4 完成，等 Morgan 試用” → “Morgan 試用控台”
-- “Retro…retro 要等我本人在” → “Morgan 在場複盤”
-- “Upstream PR…only after she checks the UI and says 發” → “Morgan 檢查後授權發 PR”
+- “模組 1–4 完成，等使用者試用” → “使用者試用控台”
+- “Retro…retro 要等我本人在” → “使用者在場複盤”
+- “Upstream PR…only after she checks the UI and says 發” → “使用者檢查後授權發 PR”
 
 ### report outcome
-- “Status: done — 模組 1–4 完成，等 Morgan 試用” → “開發完成，待試用”
+- “Status: done — 模組 1–4 完成，等使用者試用” → “開發完成，待試用”
 - “完整 suite：368 tests，367 通過、1 failure、0 errors” → “全套測試仍有一項失敗”
 - “實跑：隔離 console task add→start→submit→review→accept，父子 done” → “驗收後父子項皆完成”
 
 ### decision text
 - “不做一次性清理…只把 flow 改好” → “只清理本次測試產物”
-- “先在 fork 魔改，Morgan 看了喜歡才挑部分發 PR” → “先試用，再選上游提案”
+- “先在 fork 魔改，使用者看了喜歡才挑部分發 PR” → “先試用，再選上游提案”
 - “原地 handoff＝在本 session 留下 handoff 文件…不 relay、不換 context” → “原地交接只留文件”
 
 ### question text
