@@ -36,6 +36,7 @@ function workerLine(root, owner, { pane, socket = "", scope = "" } = {}) {
   if (receipt) return receipt.line;
   const claims = readTask(root).claims;
   const latest = claims.find((claim) => claim.role.startsWith(WORKER) && claim.phase === "confirmed" && sameIdentity(claim.successor, owner)
+    && claim.hostIds.successorPane === pane && claim.hostIds.socket === socket && claim.hostIds.scope === scope
     && !claims.some((other) => other.role === claim.role && other.generation > claim.generation));
   return latest ? latest.role.slice(WORKER.length) : null;
 }
@@ -46,8 +47,11 @@ export function handoffRole(root, owner, hostIds) {
   if (owner.host !== "herdr") return "commander";
   const line = workerLine(root, owner, hostIds);
   if (line) return `${WORKER}${line}`;
-  const own = readCommanderScope({ selfHandle: hostIds.pane, sessionId: owner.id, socketPath: hostIds.socket, socketSession: hostIds.scope ?? "" });
-  return !own.reason && own.task && own.sameTask(root) ? "commander" : null;
+  // Only this exact pane and session bound to the task; a stale entry left on a reused pane names someone else.
+  const registry = readCommanderScope({ selfHandle: hostIds.pane, sessionId: owner.id, socketPath: hostIds.socket, socketSession: hostIds.scope ?? "" });
+  return !registry.reason && registry.entries.some((r) => r.handle === hostIds.pane && r.session_id === owner.id
+    && r.scope.socket_path === normalize(hostIds.socket) && r.scope.session === (hostIds.scope ?? "")
+    && taskIdentity(r.task) === taskIdentity(normalize(root))) ? "commander" : null;
 }
 
 // Legacy task folders and non-task sessions keep their existing host flow.
@@ -57,7 +61,7 @@ export function beginTaskHandoff(root, owner, requestId, hostIds, role = "comman
   const result = reserveCommanderHandoff(root, request, (previous) =>
     owner.host !== "herdr" ? sameIdentity(previous.successor, owner)
       : role === "commander" ? provenCommander(root, owner, hostIds)
-      : sameIdentity(previous.successor, owner) || role === `${WORKER}${workerLine(root, owner, hostIds)}`);
+      : role === `${WORKER}${workerLine(root, owner, hostIds)}`);
   return { root, owner, ...result };
 }
 

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cacheHandoffActor, checkMutation, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
-import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
+import { beginSourceHandoff, handoffRole, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
@@ -648,7 +648,7 @@ export const COMMANDER_SUCCESSOR_ARGS = ["--model", "opus[1m]", "--effort", "hig
 
 // herdr's version of the same steps: a tab in this workspace, claude started in it, prompts through `agent prompt`.
 async function herdrHandoff(ctx) {
-  const { session, oldHandle, cwd, mode, note, goal, question, role, cache } = ctx;
+  const { session, oldHandle, cwd, mode, note, goal, question, cache } = ctx;
   const fail = failer(ctx);
   const allowed = (destination = false) => {
     const decision = handoffDecision(ctx, destination);
@@ -662,12 +662,18 @@ async function herdrHandoff(ctx) {
   namingError(ctx, "讀取舊分頁名稱", label);
   const { oldName, newName } = handoffNames(ctx, label.result?.tab?.label);
   if (!allowed()) return;
-  const instruction = takeoverInstruction({ note, question, goal, role, cache });
   let taskHandoff;
+  let instruction;
+  let role = ctx.role;
   try {
-    taskHandoff = beginSourceHandoff(currentScope().task, { host: "herdr", id: session }, `handoff:${session}`, {
-      pane: oldHandle, session, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
-      promptHash: handoffPayloadHash(instruction), goalHash: goal ? handoffPayloadHash(goal) : null,
+    const task = currentScope().task;
+    const owner = { host: "herdr", id: session };
+    const ids = { pane: oldHandle, session, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "" };
+    // A line's worker is followed by a plain worker, even when it was bound or registered as a console by hand.
+    if (task && fs.existsSync(path.join(task, "task-state.json")) && handoffRole(task, owner, ids)?.startsWith("worker:")) role = { kind: "none", task: null };
+    instruction = takeoverInstruction({ note, question, goal, role, cache });
+    taskHandoff = beginSourceHandoff(task, owner, `handoff:${session}`, {
+      ...ids, promptHash: handoffPayloadHash(instruction), goalHash: goal ? handoffPayloadHash(goal) : null,
     }, currentScope().identity);
     ctx.taskHandoff = taskHandoff;
   } catch (error) { return fail("認領交棒", error.message); }
