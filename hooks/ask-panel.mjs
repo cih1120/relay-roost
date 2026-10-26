@@ -106,8 +106,8 @@ function postToolUse(input) {
   if (!answers || typeof answers !== "object") return;
   menuEntries(input).forEach((q, i) => {
     const raw = answers[q?.question];
-    if (raw === undefined || raw === null || !String(raw).trim()) return;
-    const answer = (Array.isArray(raw) ? raw : [raw]).map((a) => String(a).replace(RECOMMENDED, "")).join("、");
+    const answer = (Array.isArray(raw) ? raw : [raw]).filter((a) => a !== undefined && a !== null).map((a) => String(a).replace(RECOMMENDED, "").trim()).filter(Boolean).join("、");
+    if (!answer) return;
     const id = menuId(input.tool_use_id, i);
     const own = target.questions.find((x) => x.id === id);
     const open = own?.status === "open" ? own : own ? null : sameOpen(target.questions, q);
@@ -179,13 +179,14 @@ export function chatQuestions(text) {
   return found;
 }
 
-export const chatQuestion = (text) => chatQuestions(text).length > 0;
-
 // A question restated in a later turn is already in the panel; only the short text can be compared.
-const alreadyOpen = (questions, asked) => questions.some((x) => {
-  const t = normal(x.text);
-  return x.status === "open" && t.length >= 6 && asked.some((s) => normal(s).includes(t));
-});
+const alreadyOpen = (questions, asked) => {
+  const a = normal(asked);
+  return questions.some((x) => {
+    const t = normal(x.text);
+    return x.status === "open" && ((t.length >= 6 && a.includes(t)) || (a.length >= 6 && t.includes(a)));
+  });
+};
 
 const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n") : "");
 const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && textOf(e.message?.content).trim() !== ""
@@ -221,7 +222,7 @@ function stop(input) {
   if (filedThisTurn(entries)) return;
   const text = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim() ? input.last_assistant_message : lastAssistantText(entries);
   const asked = chatQuestions(text);
-  if (asked.length === 0 || alreadyOpen(target.questions, asked)) return;
+  if (asked.every((s) => alreadyOpen(target.questions, s))) return;
   process.stdout.write(JSON.stringify({ decision: "block", reason: stopReason(target.root) }));
 }
 

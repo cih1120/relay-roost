@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { makeTask, cli } from "./fixtures/task-cli.mjs";
 import { bindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
-import { chatQuestion, menuQuestion } from "../hooks/ask-panel.mjs";
+import { chatQuestions, menuQuestion } from "../hooks/ask-panel.mjs";
 
 const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "hooks", "ask-panel.mjs");
 const PANE = "w1:p1";
@@ -93,9 +93,9 @@ test("選完記下所選選項（去掉建議標記），自由輸入照存", (t
   assert.deepEqual(c.questions().map((q) => [q.status, q.answer]), [["answered", "現在合併並部署"], ["answered", "先留著，下週再說"]]);
 });
 
-test("多選的答案以「、」串起，每個都去掉建議標記", (t) => {
+test("多選的答案以「、」串起，每個都去掉建議標記、略過空值", (t) => {
   const c = commander(t);
-  c.run("post-tool-use", menu({ [MENU[0].question]: ["現在合併並部署 (Recommended)", "先不要"] }));
+  c.run("post-tool-use", menu({ [MENU[0].question]: ["現在合併並部署（建議）", "", "先不要"] }));
   assert.equal(c.questions()[0].answer, "現在合併並部署、先不要");
 });
 
@@ -161,8 +161,8 @@ const NOT_QUESTIONS = [
 ];
 
 test("聊天問句：結尾幾段的問句才算，連結、要繼續嗎、等待句、自問自答、註明面板已有與更早的段落不算", () => {
-  for (const s of QUESTIONS) assert.equal(chatQuestion(s), true, s);
-  for (const s of NOT_QUESTIONS) assert.equal(chatQuestion(s), false, s);
+  for (const s of QUESTIONS) assert.notEqual(chatQuestions(s).length, 0, s);
+  for (const s of NOT_QUESTIONS) assert.deepEqual(chatQuestions(s), [], s);
 });
 
 let seq = 0;
@@ -201,4 +201,6 @@ test("前幾輪已登記、這輪重提的問題 Stop 放行", (t) => {
   assert.equal(cli(c, ["question", "ask", "--text", "要不要併進整合分支", "--id", "q1"]).status, 0);
   const again = transcript(c, [prompt("嗯"), said("還有一題：mod-polish 要不要併進整合分支？")]);
   assert.equal(c.run("stop", { transcript_path: again }).out, null);
+  const plusNew = transcript(c, [prompt("嗯"), said("mod-polish 要不要併進整合分支？另外要不要今天部署？")]);
+  assert.equal(c.run("stop", { transcript_path: plusNew }).out.decision, "block");
 });
