@@ -1,4 +1,4 @@
-// Fork-only helpers for auto-handoff.mjs: the optional claudeArgs, afterNote and noteInstructions settings.
+// Fork-only helpers for auto-handoff.mjs: the optional claudeArgs, afterNote, noteInstructions and effortFromNote settings.
 // Every function returns today's behaviour when its setting is unset.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -9,11 +9,60 @@ import { backgroundConfig } from "./handoff-background.mjs";
 const AFTER_NOTE_MS = 15_000;
 const MAX_OUTPUT = 64 * 1024;
 
+// The effort words Claude Code accepts; anything else is not an effort.
+export const EFFORT_WORDS = ["low", "medium", "high", "xhigh", "max"];
+
 const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+
+// The default effort for the successor: the env override wins when it is not empty.
+export function effortConfig(c, env = process.env) {
+  const fromEnv = text(env.AUTO_HANDOFF_EFFORT_FROM_NOTE);
+  return { effortFromNote: fromEnv !== undefined ? fromEnv : c.effortFromNote, effortSource: fromEnv !== undefined ? "env" : "config" };
+}
 
 // Raw pass-through of the new keys; validation happens where they are used so a bad value is logged, not thrown.
 export function extraConfig(c) {
-  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), ...backgroundConfig(c) };
+  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), ...effortConfig(c), ...backgroundConfig(c) };
+}
+
+// The configured default effort: {enabled, value} when it is usable, {enabled:false, ignored} with a reason when it is not.
+export function effortSetting(cfg) {
+  const raw = cfg.effortFromNote;
+  if (raw === undefined) return { enabled: false };
+  const name = cfg.effortSource === "env" ? "AUTO_HANDOFF_EFFORT_FROM_NOTE" : "config.effortFromNote";
+  if (typeof raw !== "string") return { enabled: false, ignored: `${name}：不是文字，已忽略` };
+  const value = raw.trim().toLowerCase();
+  if (!value) return { enabled: false, ignored: `${name}：設定值是空的，已忽略` };
+  if (!EFFORT_WORDS.includes(value)) return { enabled: false, ignored: `${name}：「${raw.trim()}」不是 low／medium／high／xhigh／max 之一，已忽略` };
+  return { enabled: true, value };
+}
+
+// The effort named in the handoff note: the first "Effort: <word>" line wins.
+// An unreadable file, no such line or an unknown word falls back to the configured default.
+export function noteEffort(notePath, fallback) {
+  let body;
+  try {
+    body = fs.readFileSync(notePath, "utf8");
+  } catch {
+    return { value: fallback, source: "default" };
+  }
+  const found = /^Effort:\s*(\S+)/im.exec(body)?.[1]?.trim().toLowerCase();
+  return found && EFFORT_WORDS.includes(found) ? { value: found, source: "note" } : { value: fallback, source: "default" };
+}
+
+// The successor's extra arguments with this effort: any --effort they carry is replaced by this one.
+export function applyEffort(args, value) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--effort") {
+      i++;
+      continue;
+    }
+    if (typeof arg === "string" && arg.startsWith("--effort=")) continue;
+    out.push(arg);
+  }
+  return [...out, "--effort", value];
 }
 
 // Shell-style split: whitespace separates, '…' is literal, "…" allows \" and \\, a bare backslash escapes one character.
@@ -145,6 +194,7 @@ export function describeExtras(cfg) {
     cfg.claudeArgs !== undefined && `claudeArgs：${Array.isArray(cfg.claudeArgs) ? cfg.claudeArgs.join(" ") : JSON.stringify(cfg.claudeArgs)}`,
     cfg.afterNote && `afterNote：${cfg.afterNote}`,
     cfg.noteInstructions && `noteInstructions：${cfg.noteInstructions}`,
+    cfg.effortFromNote !== undefined && `effortFromNote：${cfg.effortFromNote}`,
   ].filter(Boolean);
   return rows.join("\n");
 }
