@@ -33,7 +33,7 @@ function noteEffort(note, fallback) {
   try {
     body = fs.readFileSync(note, "utf8");
   } catch {}
-  const found = /^Effort:\s*(\S+)/m.exec(body)?.[1].toLowerCase();
+  const found = /^Effort:[ \t]*(\S+)/im.exec(body)?.[1].toLowerCase();
   return EFFORTS.includes(found) ? { value: found, source: "note" } : { value: fallback, source: "default" };
 }
 

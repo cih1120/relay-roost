@@ -277,6 +277,15 @@ for (const host of HOSTS) {
     if (host === "herdr") assert.deepEqual(s.launchArgv(), ["--effort", "low", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
     else assert.equal(s.command(), `cd ${SQ(repo)} && claude '--effort' 'low' --permission-mode 'acceptEdits'`);
     assert.deepEqual(s.event().effort, { value: "low", source: "default" });
+    const nextLine = rig(host, { config: { effortFromNote: "low" } });
+    await nextLine.handoff("# 交棒說明\n\nEffort:\nhigh\n");
+    assert.deepEqual(nextLine.event().effort, { value: "low", source: "default" }, "值要寫在同一行");
+  });
+
+  test(`${host}：說明的 Effort 鍵不分大小寫`, async () => {
+    const s = rig(host, { config: { effortFromNote: "low" } });
+    await s.handoff("# 交棒說明\n\neffort: High\n");
+    assert.deepEqual(s.event().effort, { value: "high", source: "note" });
   });
 
   test(`${host}：claudeArgs 裡已有 --effort 時，只留一個 --effort，值來自說明`, async () => {
@@ -315,7 +324,7 @@ for (const host of HOSTS) {
       if (host === "herdr") assert.deepEqual(s.launchArgv(), ["-n", "交棒接手 v2", "--permission-mode", "acceptEdits"], JSON.stringify(bad));
       else assert.equal(s.command(), `cd ${SQ(repo)} && claude --permission-mode 'acceptEdits'`, JSON.stringify(bad));
       assert.equal(s.event().effort, undefined, JSON.stringify(bad));
-      assert.match(String(s.event().effortIgnored), /effortFromNote|AUTO_HANDOFF_EFFORT_FROM_NOTE/, JSON.stringify(bad));
+      assert.match(String(s.event().effortIgnored), /^config\.effortFromNote: /, JSON.stringify(bad));
     }
   });
 
@@ -325,7 +334,7 @@ for (const host of HOSTS) {
     if (host === "herdr") assert.deepEqual(s.launchArgv(), ["-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
     else assert.equal(s.command(), `cd ${SQ(repo)} && claude --permission-mode 'acceptEdits'`);
     assert.equal(s.event().effort, undefined);
-    assert.match(String(s.event().effortIgnored), /AUTO_HANDOFF_EFFORT_FROM_NOTE/);
+    assert.match(String(s.event().effortIgnored), /^AUTO_HANDOFF_EFFORT_FROM_NOTE: /);
   });
 }
 
