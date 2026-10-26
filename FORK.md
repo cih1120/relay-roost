@@ -77,7 +77,7 @@ These changes are intended as small, separate modules that avoid changing upstre
 
 ## Contributing upstream
 
-The maintainer checks the actual UI first; small upstream PRs are proposed only after that review, without opening an issue first. The first candidate is an opt-in task list and text graph: reduced shared schema, transactions, completion propagation, direct reports, create/select entry, document template and task-writing skill, with no commander, runs/claims or Herdr pane prerequisite. Focus graphs and previewed Markdown imports are separate later PRs. Session scope, commander actions, ledgers and strict narrow-column limits stay fork-only. This fork does not speak for upstream or represent its direction; please refer to the original project for upstream questions and suggestions.
+The maintainer checks the actual UI first; small upstream PRs are proposed directly only after the maintainer explicitly asks for one, without opening an issue first. The first candidate is an opt-in task list and text graph: reduced shared schema, transactions, completion propagation, direct reports, create/select entry, document template and task-writing skill, with no commander, runs/claims or Herdr pane prerequisite. Focus graphs and previewed Markdown imports are separate later PRs. Session scope, commander actions, ledgers and strict narrow-column limits stay fork-only. This fork does not speak for upstream or represent its direction; please refer to the original project for upstream questions and suggestions.
 
 ## Configuration isolation and install / uninstall
 

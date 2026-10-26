@@ -3,7 +3,7 @@
 ## 2.0.0
 
 - 以 relay-roost 獨立發布（衍生自 worktree-console，MIT 與原作者版權照舊）：plugin 與 marketplace 名稱改為 `relay-roost`，安裝用 `/plugin marketplace add cih1120/relay-roost`；指令前綴改為 `/relay-roost:`，手動交棒仍認得 `/worktree-console:handoff`。
-- 資料目錄改為 `~/.config/relay-roost/`、活動紀錄改為 `~/.relay-roost/`；依序可用 `RELAY_ROOST_HOME`／`WORKTREE_CONSOLE_HOME` 與 `RELAY_ROOST_LOG_DIR`／`WORKTREE_CONSOLE_LOG_DIR` 覆寫。不會自動改讀舊目錄；只有舊目錄在時，`console.mjs prompt` 印一行提示（設變數或 `ln -s`）。
+- 資料目錄改為 `~/.config/relay-roost/`、活動紀錄改為 `~/.relay-roost/`；依序可用 `RELAY_ROOST_HOME`／`WORKTREE_CONSOLE_HOME` 與 `RELAY_ROOST_LOG_DIR`／`WORKTREE_CONSOLE_LOG_DIR` 覆寫。不會自動改讀舊目錄；只有舊目錄在時，`console.mjs board` 與 `prompt` 印一行提示（設變數，或 `ln -s` 連到舊的設定與活動紀錄目錄）。
 - 自己的外觀值改名為 `roost`，舊值 `fork` 仍可用。
 - 新設定 `ownerName`（`config.json`，預設「使用者」）：待回答視圖標題、「等你」判定與留下 handoff 的提示都用這個稱呼；新任務的待回答視圖改名 `pending-owner.md`，既有的 `pending-hannah.md` 照常讀寫。
 - 交棒前查外派的工具不再有預設路徑，需設定 `dispatchRuntime`（或 `AUTO_HANDOFF_DISPATCH_RUNTIME`）才啟用。

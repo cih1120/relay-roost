@@ -53,7 +53,7 @@ worktree-console treats one console as the manager of every session on the machi
 Requirements:
 
 - [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). The console runs inside one of their tabs.
-- [Node.js](https://nodejs.org/) 20 or later.
+- [Node.js](https://nodejs.org/) 22.18 or later.
 - Claude Code. The focus band and side panel need a build with mods (plugin function hooks).
 - Optional: Linear access through Orca (`orca linear …`) for ticket kickoff.
 

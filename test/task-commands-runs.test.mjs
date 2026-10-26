@@ -42,9 +42,10 @@ for (const [title, config, evidence] of [
 
 
 for (const kind of ["report", "run"]) {
-  for (const view of ["board.md", "pending-owner.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD"]) {
+  for (const view of ["board.md", "pending-owner.md", "decisions.md", "renamed-board.md", "renamed-pending.md", "renamed-decisions.md", "absolute", "BOARD.MD", "pending-hannah.md"]) {
     test(`${kind} 拒絕生成文件證據：${view}`, (t) => {
       const task = makeTask(t);
+      if (view === "pending-hannah.md") fs.writeFileSync(path.join(task.root, ".console/config.json"), JSON.stringify({ pendingPath: "renamed-pending.md" }));
       if (view.startsWith("renamed-")) {
         const key = { "renamed-board.md": "boardPath", "renamed-pending.md": "pendingPath", "renamed-decisions.md": "decisionsPath" }[view];
         fs.writeFileSync(path.join(task.root, ".console/config.json"), JSON.stringify({ [key]: view }));

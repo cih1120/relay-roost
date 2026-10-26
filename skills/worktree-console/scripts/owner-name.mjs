@@ -18,7 +18,7 @@ export function ownerName(env = process.env, home = os.homedir()) {
 export const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A row that waits on the owner says so (「<name>（pending-owner.md）」「<name> 試用」「等 <name>」); one that only mentions them does not.
-// The action word must be set apart by a space: the default name 使用者 also starts ordinary phrases such as 使用者選單.
+// For every name the action word must be set apart by a space, as the documented forms are: the default 使用者 also starts ordinary phrases such as 使用者選單.
 export function waitsOnOwnerPattern(name) {
   const who = escapeRegExp(name);
   return new RegExp(`pending-(?:owner|hannah)|^\\s*${who}(?:\\s*[（(]|\\s+(?:試用|決定|確認|回覆|批准|選))|等\\s*${who}`, "i");
