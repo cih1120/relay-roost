@@ -1,7 +1,7 @@
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BOARD_PALETTES, BOARD_THEME, RAIL_THEME, applyBoardTheme, paletteOf } from "../hooks/board-theme.ts";
+import { BOARD_PALETTES, BOARD_THEME, PILL, RAIL_THEME, applyBoardTheme, paletteOf } from "../hooks/board-theme.ts";
 
 // The preview's fork variant (`.window[data-palette=…]`, `--button`, `--button-hover`), written out token by token.
 const PREVIEW = {
@@ -30,4 +30,17 @@ test("config 的 theme 對應面板配色：neutral 系列退回 Dracula（預�
   applyBoardTheme("neutral");
   assert.equal(BOARD_THEME.busy, "#50fa7b");
   assert.equal(RAIL_THEME.busy[0], "#40a75f");
+});
+
+// WCAG relative luminance and contrast ratio of two #rrggbb colours.
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+test("每個配色的標頭徽章文字在徽章底色上至少 4.5:1；深色配色照預覽用 text1", () => {
+  for (const [name, palette] of Object.entries(BOARD_PALETTES)) assert.ok(contrast(palette.pillText, PILL) >= 4.5, `${name} ${palette.pillText}`);
+  assert.equal(BOARD_PALETTES.dracula.pillText, BOARD_PALETTES.dracula.text1);
+  assert.equal(BOARD_PALETTES.gruvbox.pillText, BOARD_PALETTES.gruvbox.text1);
 });

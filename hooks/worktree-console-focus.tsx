@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { BOARD_THEME, RAIL_THEME, applyBoardTheme } from './board-theme.ts'
+import { BOARD_THEME, PILL, RAIL_THEME, applyBoardTheme } from './board-theme.ts'
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
@@ -213,6 +213,13 @@ let tab: Tab = 'pending'
 let sel: string | null = null
 let top = 0
 let follow = true
+// A poll keeps the selection in view while rows move around it, but never after the wheel moved the window: that wins until the selection itself moves.
+let pollFollow = false
+let userScrolled = false
+// A standalone panel survives a failed run (a busy machine, a slow disk) and clears only on the third failure in a row.
+const STANDALONE_FAILURES = 3
+let failedPolls = 0
+let lastGoodAt = 0
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
 // `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
@@ -265,6 +272,8 @@ function leaveLegend(reveal = true) {
 let preferencesLoaded = false
 let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
+// Either switch can veto the fork animations: `focus.motion` is a per-payload flag, config.json's `motion` is the user's setting. Neither can turn them back on over the other.
+const forkMotion = () => focus.motion !== false && appearance.motion
 const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
 const warned = new Set<string>()
 let timelineOpen = false
@@ -304,6 +313,11 @@ async function loadPreferences($: EngineInterface) {
   dense = 'dense' in saved && saved.dense === true
   legendOpen = 'used' in saved && saved.used === true && 'legendOpen' in saved && saved.legendOpen === true
 }
+// Says how many rows are missing; the short form is for a pane too narrow for the full sentence.
+const tallerNotice = (missing: number, cols: number) => {
+  const full = `視窗太矮：再多 ${missing} 列才顯示清單`
+  return cut(width(full) <= cols ? full : `太矮，少 ${missing} 列`, cols)
+}
 const TASK_STATUS = { waiting: '等待回應', permission: '等待授權', blocked: '卡住', anomaly: 'session 異常，需手動排程', busy: '工作中', idle: '閒置', offline: '未連', unknown: '不明', review: '待驗收', done: '任務完成' } as const
 const taskStatus = (state: TaskState) => TASK_STATUS[state]
 const panelBuckets = (): Buckets => ({ attention: [], lines: [], sessions: [], runs: [], ...focus.taskBoard?.buckets })
@@ -334,7 +348,6 @@ const legendPairs = () => [
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
 const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務']
-const PILL = '#7c4a5c'
 const BAR = 20
 type BarPart = [string, string]
 // Six-cell status word: the ideographic space pads a two-character word the way the demo does.
@@ -382,13 +395,13 @@ function merge(cells: BarPart[]): BarPart[] {
 const iconFor = (status: IconStatus, key: string, still?: StatusGlyph) => {
   const base = still ?? statusIcon(status, 0, { animated: false })
   const arrival = events.get(key)
-  if (focus.motion !== false && arrival?.kind === 'arrival' && key === eventKey && arrival.tick <= 12) return eventIcon('arrival', arrival.tick, base)
-  return still ?? statusIcon(status, animationTick, { primary: key === primaryKey(), animated: focus.motion !== false })
+  if (forkMotion() && arrival?.kind === 'arrival' && key === eventKey && arrival.tick <= 12) return eventIcon('arrival', arrival.tick, base)
+  return still ?? statusIcon(status, animationTick, { primary: key === primaryKey(), animated: forkMotion() })
 }
 const eventFor = (key: string) => {
   const event = events.get(key)
   if (!event || event.kind === 'arrival') return null
-  return eventIcon(event.kind, focus.motion !== false && key === eventKey ? event.tick : 4)
+  return eventIcon(event.kind, forkMotion() && key === eventKey ? event.tick : 4)
 }
 let commanderSending = false
 let commanderFailure: string | null = null
@@ -403,7 +416,7 @@ function commanderLine(c: Commander): string {
     if (c.handoff?.state === 'confirmed') return `✓ handoff 已確認：${c.handoff.path}`
     if (c.handoff?.state === 'failed') return '! handoff 未寫出'
     if (c.handoff?.state === 'uncertain') return `? handoff 結果不明：${c.handoff.path}`
-    if (c.handoff?.state === 'writing') return `${eventIcon('writing', focus.motion !== false ? animationTick : 0).glyph} handoff 撰寫中`
+    if (c.handoff?.state === 'writing') return `${eventIcon('writing', forkMotion() ? animationTick : 0).glyph} handoff 撰寫中`
   }
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
   if (c.lastAction?.kind === 'ping') return `› 已送出 Ping ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
@@ -456,7 +469,7 @@ function syncAnimation($: EngineInterface, consume = false) {
     animationTick = 0
   }
   primaryVisible = !!primary && visible.includes(primary)
-  const working = focus.active && (forkView() ? focus.motion !== false && (writing || eventVisible || permissionVisible || primaryVisible || runningVisible) : refined() && appearance.motion && visible.some(key => ['等待授權', '等待回應'].includes(byKey(key)?.status ?? '')))
+  const working = focus.active && (forkView() ? forkMotion() && (writing || eventVisible || permissionVisible || primaryVisible || runningVisible) : refined() && appearance.motion && visible.some(key => ['等待授權', '等待回應'].includes(byKey(key)?.status ?? '')))
   if (!working) {
     animation?.cancel()
     animation = null
@@ -559,6 +572,9 @@ function numberOf(t: Tab, i: number): string | undefined {
   return n < 0 ? undefined : DIGITS[n]
 }
 
+// A card's own rows without its detail: the header, and the question line when it has one.
+const cardRows = (r: Session) => (dense || !r.question ? 1 : 2)
+
 // Compact rows have no borders or gaps; only the chosen card contributes expanded detail.
 function blockRows(rows: Session[], i: number, first: number, cols: number): number {
   const r = rows[i]!
@@ -566,7 +582,7 @@ function blockRows(rows: Session[], i: number, first: number, cols: number): num
   if (!forkView()) return CARD_ROWS + rule
   const inner = Math.max(1, cols - 2)
   const detail = !dense && r.key === chosenOf(rows) ? detailRows(r).reduce((n, text) => n + lineCount(text, inner), 0) + (r.archived ? 2 : 1) : 0
-  const card = (dense || !r.question ? 1 : 2) + detail
+  const card = cardRows(r) + detail
   return card + rule
 }
 const detailRows = (s: Session | null, card?: TaskCard) => (s ? [
@@ -673,7 +689,7 @@ async function apply($: EngineInterface, next: Focus) {
   const sameBoard = (focus.taskBoard?.key ?? 'global') === (next.taskBoard?.key ?? 'global')
   // The window keeps its block offset across a poll while rows inserted above push the selection down, out of the list.
   // A selection that was inside the window stays there; one the wheel scrolled out of view is left where it was.
-  if (sameBoard && selectionInWindow()) follow = true
+  if (sameBoard && selectionInWindow()) pollFollow = true
   if (!sameBoard) {
     previousSessions = null
     previousCards = null
@@ -723,9 +739,16 @@ async function poll($: EngineInterface) {
   polling += 1
   try {
     next = JSON.parse((await run($, ['focus', ...(sessionId ? ['--session', sessionId] : [])])).stdout)
+    failedPolls = 0
+    lastGoodAt = Date.now()
   } catch {
     // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
     if (focus.taskBoard) return
+    if (focus.active && ++failedPolls < STANDALONE_FAILURES) {
+      $.ui.invalidate('ui.render')
+      return
+    }
+    failedPolls = 0
   } finally {
     polling -= 1
   }
@@ -841,6 +864,10 @@ export const register: Register = on => {
     paneOpen = false
     commanderVisible = false
     preferencesLoaded = false
+    pollFollow = false
+    userScrolled = false
+    failedPolls = 0
+    lastGoodAt = 0
     timelineOpen = false
     taskSel = null
     todoSel = null
@@ -979,8 +1006,10 @@ export const register: Register = on => {
     if (focus.active && taskWindow && (tab === 'task' || tab === 'todo')) {
       const { heights, avail } = taskWindow
       const page = !e.pointer && Math.abs(e.by) >= e.bodyRows
+      const before = top
       // The render clamps to the end of its own window, whose height can change as the legend follows what scrolls in.
       top = Math.max(0, Math.min(heights.length - 1, top + Math.sign(e.by) * (page ? Math.max(1, windowEnd(heights, top, avail) - top) : 1)))
+      if (Math.min(top, lastBlockTop(heights, avail)) !== Math.min(before, lastBlockTop(heights, avail))) userScrolled = true
       $.ui.invalidate('ui.render')
       return {}
     }
@@ -1230,6 +1259,12 @@ export const register: Register = on => {
       const legendRows = legendOpen ? meanings.size + (focus.commander ? 2 : 0) : 0
       if (!frame || legendRows <= reserved) break
     }
+    // The 本視窗 strip can leave a session list less than one card (its rows, plus the repo rule on the tabs that have one)
+    // after the footer and the legend are reserved; then only the tabs, the notice and the strip are drawn.
+    const cardAt = rows[Math.min(top, rows.length - 1)]
+    const neededRows = cardAt ? cardRows(cardAt) + (tab !== 'pending' ? 1 : 0) : 0
+    const tooShort = !!frame && sessionTab && !!focus.commander && !!cardAt && (frame.listAvail ?? frame.avail) < neededRows
+    if (tooShort) paneKeys = []
     if (sessionTab) {
       follow = false
       syncAnimation($, true)
@@ -1239,7 +1274,8 @@ export const register: Register = on => {
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
     ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
-    if (sessionTab) pinMovedSelection()
+    if (tooShort) ring = [...TABS.map(x => `tab:${x.id}`), ...commanderKeys]
+    else if (sessionTab) pinMovedSelection()
     const tabLabels = TABS.map(x => `${x.label} ${rowsOf(x.id).length}`)
     const tabs = (
       <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1} flexShrink={0}>
@@ -1279,6 +1315,10 @@ export const register: Register = on => {
         form?.[2] && <Text key="rule-unit" color={BOARD_THEME.text3}>{form[2]}</Text>,
       ]
     }
+    // These sit after everything else the pane draws: the host walks ↑↓ through every Button, drawn or not, and the ring has no place for them.
+    const taskTabKeys = <Box key="tab-keys" height={0} overflow="hidden" flexShrink={0}>
+      {TASK_TABS.map(item => <Button key={`tab-key:${item.id}`} hotkey={item.key} label="" plain onPress={() => pickTaskTab(item.id)} />)}
+    </Box>
     const taskTabs = (above: RuleMark) => {
       const labels = TASK_TABS.map(item => item.id === 'todo' ? `${item.label} ${todoLayout().live.length}` : item.label)
       const active = Math.max(0, TASK_TABS.findIndex(item => item.id === tab))
@@ -1303,9 +1343,6 @@ export const register: Register = on => {
           <Text color={BOARD_THEME.text3}>{'─'.repeat(left)}</Text>
           <Text color={BOARD_THEME.ornament}>{`┘${' '.repeat(span - 2)}└`}</Text>
           {ruleTail(Math.max(0, cols - left - span), above)}
-        </Box>
-        <Box key="tab-keys" height={0} overflow="hidden" flexShrink={0}>
-          {TASK_TABS.map(item => <Button key={`tab-key:${item.id}`} hotkey={item.key} label="" plain onPress={() => pickTaskTab(item.id)} />)}
         </Box>
       </Box>
     }
@@ -1338,7 +1375,9 @@ export const register: Register = on => {
         if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
       }} />,
     ]
-    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
+    const staleMinutes = lastGoodAt ? Math.floor((Date.now() - lastGoodAt) / 60000) : 0
+    const staleHint = failedPolls === 0 ? '' : staleMinutes >= 1 ? `~ 資料 ${staleMinutes} 分前` : '更新失敗，保留上次資料'
+    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleHint && <Text color={BOARD_THEME.blocked}>{staleHint}</Text>}</Box>
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
         ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
@@ -1486,9 +1525,10 @@ export const register: Register = on => {
         visibleTasks = []
         syncAnimation($, true)
         return <Box flexDirection="column" height={bodyRows} overflow="hidden">
-          <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`視窗太矮（${bodyRows} 列，最少 ${minRows}）`, cols)}</Text></Box>
+          <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{tallerNotice(minRows - bodyRows, cols)}</Text></Box>
           {taskTabs({ arrow: '↓', n: 0, show: false })}
           {commanderStrip()}
+          {taskTabKeys}
         </Box>
       }
       const text = (key: string, value: string, color: string = BOARD_THEME.text1, bold = false, backgroundColor?: string) => (
@@ -1516,7 +1556,7 @@ export const register: Register = on => {
       const pill = cut((model.name.split(/[｜|│]/)[0] ?? '').trim(), Math.max(1, cols - width(clock) - 6))
       const header = <Box key="task-header" flexDirection="row" height={1} width={cols} flexShrink={0}>
         <Text color={PILL}>▐</Text>
-        <Text color={BOARD_THEME.ornament} backgroundColor={PILL}>{`✷ ${pill}`}</Text>
+        <Text color={BOARD_THEME.pillText} backgroundColor={PILL}>{`✷ ${pill}`}</Text>
         <Text color={PILL}>▌</Text>
         <Text>{' '.repeat(Math.max(1, cols - 2 - width(`✷ ${pill}`) - width(clock)))}</Text>
         <Text color={BOARD_THEME.text3}>{clock}</Text>
@@ -1541,7 +1581,7 @@ export const register: Register = on => {
         const icon = iconFor(info.word as IconStatus, card.key, { glyph: info.glyph, color: info.tone, labelColor: info.tone })
         const wide = cols >= 60
         const hasBar = card.state === 'running' || (!!card.progress && card.progress.total > 0)
-        const parts = !hasBar ? [] : card.state === 'running' ? slideParts(focus.motion === false ? 0 : animationTick) : barParts(card.progress!.done, card.progress!.total, info.bar, card.state)
+        const parts = !hasBar ? [] : card.state === 'running' ? slideParts(!forkMotion() ? 0 : animationTick) : barParts(card.progress!.done, card.progress!.total, info.bar, card.state)
         const countText = card.progress && card.progress.total > 0 && card.state !== 'running' ? `${card.progress.done}/${card.progress.total} 項` : ''
         const time = ageText(card.at, now)
         const timeSlot = Math.max(5, width(time))
@@ -1621,11 +1661,11 @@ export const register: Register = on => {
       }
       const keyRows = (second: unknown) => <Box key="task-keys" flexDirection="column" height={2} width={cols} flexShrink={0}>
         <Box key="task-keys-1" flexDirection="row" height={1} width={cols}>
-          <Button key="density" label="d 密集" plain dimColor onPress={() => toggle('dense')} />
+          {rowLabel('density', 'd 密集', BOARD_THEME.text3, false, () => toggle('dense'))}
           {quiet('sep1', ' · ')}
-          <Button key="legend" label="l 圖例" plain dimColor onPress={() => toggle('legend')} />
+          {rowLabel('legend', 'l 圖例', BOARD_THEME.text3, false, () => toggle('legend'))}
           {quiet('sep2', ' · ')}
-          <Button key="detail-mode" label="v 操作" plain dimColor onPress={() => toggleActions()} />
+          {rowLabel('detail-mode', 'v 操作', BOARD_THEME.text3, false, () => toggleActions())}
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>
@@ -1682,7 +1722,8 @@ export const register: Register = on => {
         const target = chosenKey === null ? -1 : blocks.findIndex(block => block.select === chosenKey)
         const lastSelectable = blocks.reduce((last, block, i) => block.select === undefined ? last : i, -1)
         const avail = room
-        if (follow && target >= 0) {
+        const reveal = follow || (pollFollow && !userScrolled)
+        if (reveal && target >= 0) {
           const selectables = blocks.flatMap((block, i) => block.select === undefined ? [] : [i])
           const extent = blocks[target]!.extent ?? 0
           revealBlock(heights, avail, { start: target, extent, next: selectables.find(i => i > target + extent) ?? -1, first: target === selectables[0], last: target === lastSelectable })
@@ -1693,7 +1734,9 @@ export const register: Register = on => {
         for (const block of blocks.slice(from, to)) block.seen?.()
         for (const row of buckets.attention) visibleTasks.push({ key: row.key } as PanelCard)
         taskWindow = { heights, avail, span, target }
+        if (follow) userScrolled = false
         follow = false
+        pollFollow = false
         syncAnimation($, true)
         const at = (drawing += 1)
         if (repin) {
@@ -1721,6 +1764,7 @@ export const register: Register = on => {
             ? [<Text key="t" color={BOARD_THEME.text3}>t 工作線 · Enter 展開／收合</Text>]
             : [<Text key="t" color={BOARD_THEME.text3}>t 工作線 · g 待辦</Text>])}
           {hotkeys}
+          {taskTabKeys}
         </Box>
       }
       if (tab === 'todo') {
@@ -2028,6 +2072,13 @@ export const register: Register = on => {
             <Button key={`name:${r.key}`} label="" plain onPress={() => pickCard($, r)} />,
           ]
         })}
+      </Box>
+    )
+    if (tooShort) return (
+      <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={bodyRows} overflow="hidden">
+        {tabs}
+        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`${tallerNotice(neededRows - (frame?.listAvail ?? 0), cols)}${staleHint ? `　${staleHint}` : ''}`, cols)}</Text></Box>
+        {commanderStrip()}
       </Box>
     )
     const at = (drawing += 1)

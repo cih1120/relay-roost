@@ -47,7 +47,7 @@ Add keys to `config.json` in the config directory; keep any other settings:
 
 - **appearance:** `fork` (relay-roost's look, the default), or upstream's `refined` and `classic`, drawn exactly as upstream draws them. A missing or unknown value uses `fork`; an unknown value is reported once. With a task bound, the 工作線 and 待辦 tabs always use relay-roost's look.
 - **theme:** for the `fork` look, `dracula`, `gruvbox` or `light`; `neutral` and `neutral-light` fall back to `dracula`. The panel, the focus band and the commander buttons share one set of colour tokens (`hooks/board-theme.ts`), so they change together. For `refined`, all five themes apply as upstream documents them; `classic` ignores the theme.
-- **motion:** applies to `refined` only. The `fork` look always animates, within its own limits: only the primary question, one new arrival and one handoff move at a time, and the timer stops when nothing visible is animating.
+- **motion:** applies to `fork` and `refined` (`classic` has no animation). `true` (default) animates only what needs you: the primary question, one new arrival and a handoff being written. `false` keeps every icon at its first frame and stops the animation timer.
 
 Settings load when the session starts and each time the panel opens, so reopen the panel to apply edits. Only the console's own tab reads the file. A file that is not valid JSON falls back to the defaults with one notice.
 
@@ -68,7 +68,7 @@ An interview must keep the question format, goal file location and finish line t
 
 ## Handoff options
 
-The handoff skill and the auto-handoff hook work without configuration. Optional settings (`claudeArgs`, `afterNote`, `noteInstructions`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
+The handoff skill and the auto-handoff hook work without configuration. Optional settings (`claudeArgs`, `afterNote`, `noteInstructions`, `effortFromNote`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
 
 ## Context usage notices
 
