@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { logHome } from "./state-dirs.mjs";
 
 const CLIP = 120;
 const STATE = ".state";
@@ -13,7 +14,7 @@ const DUP_WINDOW = 30 * 1000;
 const PREFIX = 20;
 
 function logDir() {
-  return process.env.WORKTREE_CONSOLE_LOG_DIR || path.join(os.homedir(), ".worktree-console");
+  return logHome(process.env, os.homedir());
 }
 
 function projectsDir() {

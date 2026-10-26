@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { legacyHint } from "./state-dirs.mjs";
 import { parseArgs } from "node:util";
 import {
   LABELS,
@@ -1319,6 +1321,8 @@ function promptCommand() {
   console.log(`檔案：${file}`);
   console.log(`來源：${custom ? "自訂" : "內建"}`);
   console.log(`需求訪談：${interview ? "有" : "無"}`);
+  const hint = legacyHint(process.env, os.homedir(), fs.existsSync);
+  if (hint) console.log(hint);
 }
 
 function herdrReportCommand() {

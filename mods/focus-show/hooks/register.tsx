@@ -1,7 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 async function home($: EngineInterface) {
-  return (await $.env.get('WORKTREE_CONSOLE_HOME')) || `${await $.env.get('HOME')}/.config/worktree-console`
+  // A copy of the main plugin's state-dirs.mjs dataHome: this plugin is installed on its own and cannot import from it.
+  return (await $.env.get('RELAY_ROOST_HOME')) || (await $.env.get('WORKTREE_CONSOLE_HOME')) || `${await $.env.get('HOME')}/.config/relay-roost`
 }
 
 // `/focus-show <票號>`: the worktree-console focus band saves a question's report under the console home, and this prints it as markdown.

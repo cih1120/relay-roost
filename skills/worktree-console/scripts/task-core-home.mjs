@@ -4,7 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { atomicWrite, taskPath, readTask, checked, fail } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
-export const modeHome = (env = process.env) => path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config/worktree-console"));
+import { dataHome } from "./state-dirs.mjs";
+export const modeHome = (env = process.env) => path.resolve(dataHome(env, os.homedir()));
 export function readTaskMode(env = process.env) {
   const file = path.join(modeHome(env), "fork-task-mode.json");
   let bytes;

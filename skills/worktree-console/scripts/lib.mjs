@@ -7,6 +7,7 @@ import { clip, isConsoleSession, readEvents, transcriptFor, writeManaged } from 
 import { CACHE_HANDOFF_TEXT, KEEPALIVE_TEXT, TAKEOVER_HEAD } from "../../../hooks/auto-handoff.mjs";
 import { maybeTerminals, terminals } from "./terminals.mjs";
 import { readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
+import { dataHome } from "./state-dirs.mjs";
 
 export { orcaBin, runOrca } from "./terminals.mjs";
 
@@ -38,7 +39,7 @@ export const ALIAS = /^[a-z]{3,5}$/;
 const CLIP_BRANCH = 8;
 
 export function consoleHome() {
-  return process.env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console");
+  return dataHome(process.env, os.homedir());
 }
 
 const REGISTRY = "consoles.json";

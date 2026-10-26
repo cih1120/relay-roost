@@ -55,7 +55,7 @@ Settings load when the session starts and each time the panel opens, so reopen t
 
 Every time the console starts it reads one prompt file in full and follows it. To use your own:
 
-1. Copy `skills/worktree-console/references/prompt.md` (near-empty) or `templates/prompt.md` (with a kickoff interview) to `prompt.md` in the config directory.
+1. Copy `skills/worktree-console/references/prompt.md` (near-empty) or `templates/prompt.md` (with a kickoff interview) to `~/.config/relay-roost/prompt.md` (under `$RELAY_ROOST_HOME` if you set it).
 2. Edit it. When this file exists the console reads only it, and plugin updates never touch it.
 3. Restart the console. `console.mjs prompt` prints which file is in use and whether it has an interview section.
 
@@ -64,7 +64,26 @@ The file has up to two sections, by heading:
 - `## 中控台`: extra rules for the console itself, in plain language.
 - `## 需求訪談`: if present, every ticket starts with an interview that settles the goal and acceptance criteria before any coding, then a fresh session builds it.
 
-An interview must keep the question format, goal file location and finish line that `templates/prompt.md` shows, or the console loses track of it.
+During an interview the new session reads your `## 需求訪談` section, asks you questions until the goal is settled, writes a goal file, and stops. The console relays each question to you, then hands the goal to a fresh session to build it. Whatever you write in the section, keep these, or the console loses track:
+
+- **Question format.** One question at a time, in plain text (no menus), in this shape. The focus band reads the options from it, and an answer like `b` is sent back by letter.
+
+  ```text
+  **第 N 題：<question>？**
+
+  <optional background>
+
+  - **a.** <option>: <explanation>
+  - **b.** <option>: <explanation>
+
+  建議：<letter>, <reason>
+  ```
+
+  Options use lowercase `a`, `b`, `c`. Put nothing after the options except the `建議：` (recommendation) line.
+- **Goal file.** Write it to `.goals/<slug>.md` in the main checkout, using the slug the first message gives. The handoff turns its `**驗收準則**` (acceptance criteria) list into the checks the building session must show, skipping items marked 🔧 (no test yet) or ⚠️ (needs a human), and fills in the `**實作方案**` (approach) line.
+- **Finish line.** When the goal is settled, reply with only `定稿完成：<absolute path of the goal file>` and wait. The console takes it from there.
+
+`templates/prompt.md` is a complete working example.
 
 ## Handoff options
 

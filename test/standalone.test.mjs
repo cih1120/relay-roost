@@ -66,10 +66,10 @@ test("看板對齊列：一律是「等你確認開工」", () => {
   assert.equal(aligningRow("PROJ-1", "x", "app").activity, "等你確認開工");
 });
 
-test("README 說明怎麼客製中控台 prompt 與需求訪談要守的格式", () => {
-  const readme = read("README.md");
-  const section = readme.slice(readme.indexOf("## Customizing the console prompt"), readme.indexOf("## Development"));
-  for (const want of ["~/.config/worktree-console/prompt.md", "templates/prompt.md", "## 需求訪談", "## 中控台", "定稿完成：", ".goals/<slug>.md", "建議："]) assert.ok(section.includes(want), want);
+test("設定文件說明怎麼客製中控台 prompt 與需求訪談要守的格式", () => {
+  const doc = read("docs/configuration.md");
+  const section = doc.slice(doc.indexOf("## Customizing the console prompt"), doc.indexOf("## Handoff options"));
+  for (const want of ["~/.config/relay-roost/prompt.md", "templates/prompt.md", "## 需求訪談", "## 中控台", "定稿完成：", ".goals/<slug>.md", "建議："]) assert.ok(section.includes(want), want);
 });
 
 test("開工與交棒說明：做不做需求訪談看中控台 prompt 有沒有那一段；/goal 規則寫在中控台自己的交棒說明", () => {
@@ -113,10 +113,10 @@ test("「agent-skills:」只出現在 README 與舊對話紀錄的測試資料",
   assert.deepEqual(hits, []);
 });
 
-test("plugin 名稱是 worktree-console；marketplace 列出 worktree-console 與 focus-show", () => {
-  assert.equal(json(".claude-plugin/plugin.json").name, "worktree-console");
+test("plugin 名稱是 relay-roost；marketplace 列出 relay-roost 與 focus-show", () => {
+  assert.equal(json(".claude-plugin/plugin.json").name, "relay-roost");
   const market = json(".claude-plugin/marketplace.json");
-  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [["worktree-console", "."], ["focus-show", "./mods/focus-show"]]);
+  assert.deepEqual(market.plugins.map((p) => [p.name, p.source]), [["relay-roost", "."], ["focus-show", "./mods/focus-show"]]);
   assert.equal(json("mods/focus-show/.claude-plugin/plugin.json").name, "focus-show");
 });
 
@@ -134,11 +134,11 @@ test("hooks.json 註冊專注橫條、自動交棒與過程紀錄，指到的檔
   assert.ok(fs.existsSync(path.join(root, "hooks", "worktree-console-focus.tsx")));
 });
 
-test("資料路徑與鑰匙圈名稱照舊", () => {
-  assert.match(read("skills/worktree-console/scripts/lib.mjs"), /path\.join\(os\.homedir\(\), "\.config", "worktree-console"\)/);
+test("資料路徑走 state-dirs；交棒與鑰匙圈名稱照舊", () => {
+  assert.match(read("skills/worktree-console/scripts/lib.mjs"), /dataHome\(process\.env, os\.homedir\(\)\)/);
   assert.match(read("hooks/auto-handoff.mjs"), /path\.join\(os\.homedir\(\), "\.config", "claude-handoff"\)/);
   assert.match(read("skills/worktree-console/scripts/linear.mjs"), /SERVICE = "worktree-console-linear"/);
-  assert.match(read("skills/worktree-console/scripts/log.mjs"), /\.worktree-console/);
+  assert.match(read("skills/worktree-console/scripts/log.mjs"), /logHome\(process\.env, os\.homedir\(\)\)/);
 });
 
 test("每個測試檔先載入 isolate-env，跑測試不會碰到真的 herdr 或 Orca", () => {

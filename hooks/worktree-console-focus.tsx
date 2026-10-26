@@ -3,6 +3,7 @@ import { BOARD_THEME, PILL, RAIL_THEME, applyBoardTheme } from './board-theme.ts
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
+import { dataHome } from '../skills/worktree-console/scripts/state-dirs.mjs'
 import { loadAppearance, DEFAULT_APPEARANCE, ROOST_APPEARANCE, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
 import { statusCell, columns, truncateColumns } from './status-view.ts'
 
@@ -293,7 +294,8 @@ let previousCards: Map<string, TaskCard> | null = null
 let previousSessions: Set<string> | null = null
 
 async function loadPreferences($: EngineInterface) {
-  const home = await $.env.get('WORKTREE_CONSOLE_HOME') || `${await $.env.get('HOME')}/.config/worktree-console`
+  const env = { RELAY_ROOST_HOME: await $.env.get('RELAY_ROOST_HOME'), WORKTREE_CONSOLE_HOME: await $.env.get('WORKTREE_CONSOLE_HOME') }
+  const home = dataHome(env, await $.env.get('HOME'))
   const warnings: string[] = []
   let text = '{}'
   try { text = await $.fs.read(`${home}/config.json`) } catch {}

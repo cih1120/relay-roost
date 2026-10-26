@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { dataHome } from "./state-dirs.mjs";
 
 const absolute = (v) => typeof v === "string" && path.isAbsolute(v);
 const atMillis = (v) => typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN;
@@ -252,7 +253,7 @@ export function checkMutation(manager, target, expected = null, actor = null) {
 export function cacheHandoffActor(handle, sessionId, env = process.env) {
   const registry = readCommanderScope({ env });
   if (registry.reason) return null;
-  const home = env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console");
+  const home = dataHome(env, os.homedir());
   for (const task of new Set(registry.entries.map((r) => r.task))) {
     let state;
     try { state = JSON.parse(fs.readFileSync(scopeStatePath(home, "keepalive.json", { key: task }), "utf8")); }

@@ -13,6 +13,7 @@ import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console
 import { describeBackground, waitForBackground } from "./handoff-background.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
+import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -78,7 +79,7 @@ export function handoffHome() {
 }
 
 function consoleRegistry() {
-  return path.join(process.env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"), "consoles.json");
+  return path.join(dataHome(process.env, os.homedir()), "consoles.json");
 }
 
 export function readJson(file, fallback) {

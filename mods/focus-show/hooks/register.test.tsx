@@ -39,10 +39,15 @@ test('/focus-show <代號> prints the report the focus band saved, as markdown i
   }
 })
 
-test('without WORKTREE_CONSOLE_HOME it reads the console home under ~/.config', async ($, on) => {
-  if (!(await start($, on, { '/Users/me/.config/worktree-console/show/focusui.md': '### 💬 focusui 等你回應' }, { HOME: '/Users/me' }))) return
+test('without RELAY_ROOST_HOME or WORKTREE_CONSOLE_HOME it reads ~/.config/relay-roost', async ($, on) => {
+  if (!(await start($, on, { '/Users/me/.config/relay-roost/show/focusui.md': '### 💬 focusui 等你回應', '/Users/me/.config/worktree-console/show/focusui.md': '舊位置' }, { HOME: '/Users/me' }))) return
   expect((await $.command.run({ command: 'focus-show', args: 'focusui' })).text).toBe('### 💬 focusui 等你回應')
   expect((await $.command.run({ command: 'focus-show', args: '' })).text).toBe('用法：/focus-show <票號>')
+})
+
+test('RELAY_ROOST_HOME wins over WORKTREE_CONSOLE_HOME', async ($, on) => {
+  if (!(await start($, on, { '/tmp/rr/show/focusui.md': '新', '/tmp/wtc/show/focusui.md': '舊' }, { RELAY_ROOST_HOME: '/tmp/rr', WORKTREE_CONSOLE_HOME: '/tmp/wtc' }))) return
+  expect((await $.command.run({ command: 'focus-show', args: 'focusui' })).text).toBe('新')
 })
 
 test('/focus-show 多帶的參數被忽略', async ($, on) => {

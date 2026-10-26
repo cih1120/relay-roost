@@ -4,10 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readCommanderScope } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
 
 function registered(handle, env) {
   if (!handle) return false;
-  const home = env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console");
+  const home = dataHome(env, os.homedir());
   try {
     const list = JSON.parse(fs.readFileSync(path.join(home, "consoles.json"), "utf8"));
     return Array.isArray(list) && list.includes(handle);

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { watcherPrompt } from "../skills/worktree-console/scripts/lib.mjs";
 import { clip, logEvent, managedTarget } from "../skills/worktree-console/scripts/log.mjs";
+import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
 
 function readStdin() {
   try {
@@ -16,7 +17,7 @@ function readStdin() {
 
 function consoleHandles() {
   try {
-    const file = path.join(process.env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"), "consoles.json");
+    const file = path.join(dataHome(process.env, os.homedir()), "consoles.json");
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
     return Array.isArray(value) ? value : [];
   } catch {

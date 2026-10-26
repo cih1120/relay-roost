@@ -7,6 +7,7 @@ import { legacyEntry, normalize, scopeName, scopePaths, readCommanderScope, targ
 import { readTaskFolder, unacked } from "./task-board.mjs";
 import { tasksDirectory } from "./task-core-home.mjs";
 import { readTask } from "./task-store.mjs";
+import { dataHome } from "./state-dirs.mjs";
 
 export const taskHome = (env = process.env) => tasksDirectory(env);
 const inside = (root, file) => file.startsWith(root + path.sep);
@@ -119,7 +120,7 @@ function retireTaskEntries(task, env) {
 // Keepalive, handoff session and event records are rebuilt on demand; handoff notes are the user's words and stay.
 function dropScopeState(task, env) {
   const name = scopeName(task);
-  const consoleHome = env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console");
+  const consoleHome = dataHome(env, os.homedir());
   const handoffHome = env.AUTO_HANDOFF_HOME || path.join(os.homedir(), ".config", "claude-handoff");
   fs.rmSync(path.join(consoleHome, "scopes", name), { recursive: true, force: true });
   for (const part of ["sessions", "events"]) fs.rmSync(path.join(handoffHome, "scopes", name, part), { recursive: true, force: true });
