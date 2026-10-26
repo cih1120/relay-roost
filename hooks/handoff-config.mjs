@@ -1,4 +1,4 @@
-// Fork-only helpers for auto-handoff.mjs: the optional claudeArgs, afterNote and noteInstructions settings.
+// Fork-only helpers for auto-handoff.mjs: the optional claudeArgs, afterNote, noteInstructions and effortFromNote settings.
 // Every function returns today's behaviour when its setting is unset.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -9,11 +9,44 @@ import { backgroundConfig } from "./handoff-background.mjs";
 const AFTER_NOTE_MS = 15_000;
 const MAX_OUTPUT = 64 * 1024;
 
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
 const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
 
 // Raw pass-through of the new keys; validation happens where they are used so a bad value is logged, not thrown.
 export function extraConfig(c) {
-  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), ...backgroundConfig(c) };
+  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), effortFromNote: c.effortFromNote, ...backgroundConfig(c) };
+}
+
+// effortFromNote names the default effort; AUTO_HANDOFF_EFFORT_FROM_NOTE wins when it is not blank. {} when neither is set.
+function effortDefault(cfg, env) {
+  const fromEnv = text(env.AUTO_HANDOFF_EFFORT_FROM_NOTE);
+  const [name, raw] = fromEnv !== undefined ? ["AUTO_HANDOFF_EFFORT_FROM_NOTE", fromEnv] : ["config.effortFromNote", cfg.effortFromNote];
+  if (raw === undefined) return {};
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return EFFORTS.includes(value) ? { value } : { ignored: `${name}: 不是 ${EFFORTS.join("／")} 之一，已忽略` };
+}
+
+// The first `Effort: <word>` line of the final note; an unreadable note, no line or an unknown word falls back.
+function noteEffort(note, fallback) {
+  let body = "";
+  try {
+    body = fs.readFileSync(note, "utf8");
+  } catch {}
+  const found = /^Effort:[ \t]*(\S+)/im.exec(body)?.[1].toLowerCase();
+  return EFFORTS.includes(found) ? { value: found, source: "note" } : { value: fallback, source: "default" };
+}
+
+// effortFromNote applied to a successor's args: every --effort in them gives way to the note's (or the default) effort.
+// A bound commander keeps its pinned effort, so it is left alone. `event` is what the handoff event records, or null.
+export function withNoteEffort(args, cfg, { note, bound, env = process.env }) {
+  if (bound) return { args, event: null };
+  const { value, ignored } = effortDefault(cfg, env);
+  if (ignored) return { args, event: { effortIgnored: ignored } };
+  if (!value) return { args, event: null };
+  const effort = noteEffort(note, value);
+  const rest = args.filter((a, i) => a !== "--effort" && args[i - 1] !== "--effort" && !a.startsWith("--effort="));
+  return { args: [...rest, "--effort", effort.value], event: { effort } };
 }
 
 // Shell-style split: whitespace separates, '…' is literal, "…" allows \" and \\, a bare backslash escapes one character.
@@ -145,6 +178,7 @@ export function describeExtras(cfg) {
     cfg.claudeArgs !== undefined && `claudeArgs：${Array.isArray(cfg.claudeArgs) ? cfg.claudeArgs.join(" ") : JSON.stringify(cfg.claudeArgs)}`,
     cfg.afterNote && `afterNote：${cfg.afterNote}`,
     cfg.noteInstructions && `noteInstructions：${cfg.noteInstructions}`,
+    cfg.effortFromNote !== undefined && `effortFromNote：${cfg.effortFromNote}`,
   ].filter(Boolean);
   return rows.join("\n");
 }

@@ -12,7 +12,7 @@ import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/sc
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 import { describeBackground, waitForBackground } from "./handoff-background.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
-import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
+import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -108,7 +108,13 @@ export function readConfig() {
   return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO, ...extraConfig(c) };
 }
 
-const successorArgs = (session) => resolveClaudeArgs(readConfig(), process.env, (ignored) => updateEvent(session, { claudeArgsIgnored: ignored }));
+const successorArgs = (session, { note, bound = false } = {}) => {
+  const cfg = readConfig();
+  const claudeArgs = resolveClaudeArgs(cfg, process.env, (ignored) => updateEvent(session, { claudeArgsIgnored: ignored }));
+  const { args, event } = withNoteEffort(claudeArgs, cfg, { note, bound });
+  if (event) updateEvent(session, event);
+  return args;
+};
 
 export function truthy(v) {
   return !!v && !/^(0|false|no|off)$/i.test(String(v).trim());
@@ -518,7 +524,7 @@ async function orcaHandoff(ctx) {
 
   const term = findTerminal(oldHandle);
   const worktree = term?.worktreePath || cwd;
-  const command = `cd ${shellQuote(cwd)} && claude${shellArgs(successorArgs(session))}${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
+  const command = `cd ${shellQuote(cwd)} && claude${shellArgs(successorArgs(session, { note }))}${mode ? ` --permission-mode ${shellQuote(mode)}` : ""}`;
   steps.push("開新分頁");
   if (!allowed()) return;
   ctx.started = true;
@@ -704,7 +710,7 @@ async function herdrHandoff(ctx) {
   const name = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
   if (!allowed(true)) return;
   ctx.started = true;
-  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", ...successorArgs(session), "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
+  const ready = herdr(["agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", String(Number(process.env.AUTO_HANDOFF_READY_MS || 60000)), "--", ...successorArgs(session, { note, bound: role.kind === "bound" }), "-n", newName, ...(role.kind === "bound" ? COMMANDER_SUCCESSOR_ARGS : []), ...(mode ? ["--permission-mode", mode] : [])]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");
 
   if (!allowed(true)) return;
