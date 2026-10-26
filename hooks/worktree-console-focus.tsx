@@ -216,6 +216,10 @@ let follow = true
 // A poll keeps the selection in view while rows move around it, but never after the wheel moved the window: that wins until the selection itself moves.
 let pollFollow = false
 let userScrolled = false
+// A standalone panel survives a failed run (a busy machine, a slow disk) and clears only on the third failure in a row.
+const STANDALONE_FAILURES = 3
+let failedPolls = 0
+let lastGoodAt = 0
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
 // `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
@@ -268,7 +272,7 @@ function leaveLegend(reveal = true) {
 let preferencesLoaded = false
 let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
-// `focus.motion` is a per-payload override; config.json's `motion` is the user's setting. Either one false stops the fork animations.
+// Either switch can veto the fork animations: `focus.motion` is a per-payload flag, config.json's `motion` is the user's setting. Neither can turn them back on over the other.
 const forkMotion = () => focus.motion !== false && appearance.motion
 const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
 const warned = new Set<string>()
@@ -569,6 +573,9 @@ function numberOf(t: Tab, i: number): string | undefined {
   return n < 0 ? undefined : DIGITS[n]
 }
 
+// A card's own rows without its detail: the header, and the question line when it has one.
+const cardRows = (r: Session) => (dense || !r.question ? 1 : 2)
+
 // Compact rows have no borders or gaps; only the chosen card contributes expanded detail.
 function blockRows(rows: Session[], i: number, first: number, cols: number): number {
   const r = rows[i]!
@@ -576,7 +583,7 @@ function blockRows(rows: Session[], i: number, first: number, cols: number): num
   if (!forkView()) return CARD_ROWS + rule
   const inner = Math.max(1, cols - 2)
   const detail = !dense && r.key === chosenOf(rows) ? detailRows(r).reduce((n, text) => n + lineCount(text, inner), 0) + (r.archived ? 2 : 1) : 0
-  const card = (dense || !r.question ? 1 : 2) + detail
+  const card = cardRows(r) + detail
   return card + rule
 }
 const detailRows = (s: Session | null, card?: TaskCard) => (s ? [
@@ -668,8 +675,6 @@ async function show($: EngineInterface, tag: string) {
 }
 
 async function apply($: EngineInterface, next: Focus) {
-  failedPolls = 0
-  lastGoodAt = Date.now()
   // Only the console reads config.json, so another tab never toasts about it.
   // session.start clears preferencesLoaded, so a load or reload re-reads config.json at the first apply even though the panel never went inactive.
   if (next.active && (!focus.active || !preferencesLoaded)) await loadPreferences($)
@@ -729,16 +734,14 @@ async function apply($: EngineInterface, next: Focus) {
 
 // Each `console.mjs focus` costs real CPU, so a slow machine must not stack polls: the timer skips a tick while one runs.
 let polling = 0
-// A standalone panel survives a failed run (a busy machine, a slow disk) and clears only on the third failure in a row.
-const STANDALONE_FAILURES = 3
-let failedPolls = 0
-let lastGoodAt = 0
 
 async function poll($: EngineInterface) {
   let next: Focus = { active: false }
   polling += 1
   try {
     next = JSON.parse((await run($, ['focus', ...(sessionId ? ['--session', sessionId] : [])])).stdout)
+    failedPolls = 0
+    lastGoodAt = Date.now()
   } catch {
     // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
     if (focus.taskBoard) return
@@ -746,6 +749,7 @@ async function poll($: EngineInterface) {
       $.ui.invalidate('ui.render')
       return
     }
+    failedPolls = 0
   } finally {
     polling -= 1
   }
@@ -861,6 +865,10 @@ export const register: Register = on => {
     paneOpen = false
     commanderVisible = false
     preferencesLoaded = false
+    pollFollow = false
+    userScrolled = false
+    failedPolls = 0
+    lastGoodAt = 0
     timelineOpen = false
     taskSel = null
     todoSel = null
@@ -999,9 +1007,10 @@ export const register: Register = on => {
     if (focus.active && taskWindow && (tab === 'task' || tab === 'todo')) {
       const { heights, avail } = taskWindow
       const page = !e.pointer && Math.abs(e.by) >= e.bodyRows
-      userScrolled = true
+      const before = top
       // The render clamps to the end of its own window, whose height can change as the legend follows what scrolls in.
       top = Math.max(0, Math.min(heights.length - 1, top + Math.sign(e.by) * (page ? Math.max(1, windowEnd(heights, top, avail) - top) : 1)))
+      if (Math.min(top, lastBlockTop(heights, avail)) !== Math.min(before, lastBlockTop(heights, avail))) userScrolled = true
       $.ui.invalidate('ui.render')
       return {}
     }
@@ -1219,12 +1228,9 @@ export const register: Register = on => {
     let end = rows.length
     const sessionTab = tab !== 'task' && tab !== 'todo'
     paneKeys = []
-    // The 本視窗 strip can leave a session list less than one compact card; then only the tabs and the strip are drawn.
-    const compactCard = rows.length ? (dense || !rows[0]!.question ? 1 : 2) : 0
-    const tooShort = dock && sessionTab && !!focus.commander && baseAvail < compactCard
     // Reserve visible legend families before determining the tail window; never shrink after drawing.
     // The task tabs keep their own window over `top`, so this one leaves it alone there.
-    for (let reserved = 0; sessionTab && !tooShort && reserved <= baseAvail; reserved++) {
+    for (let reserved = 0; sessionTab && reserved <= baseAvail; reserved++) {
       top = requestedTop
       if (frame) {
         frame.avail = baseAvail - reserved
@@ -1254,6 +1260,12 @@ export const register: Register = on => {
       const legendRows = legendOpen ? meanings.size + (focus.commander ? 2 : 0) : 0
       if (!frame || legendRows <= reserved) break
     }
+    // The 本視窗 strip can leave a session list less than one card (its rows, plus the repo rule on the tabs that have one)
+    // after the footer and the legend are reserved; then only the tabs, the notice and the strip are drawn.
+    const cardAt = rows[Math.min(top, rows.length - 1)]
+    const neededRows = cardAt ? cardRows(cardAt) + (tab !== 'pending' ? 1 : 0) : 0
+    const tooShort = !!frame && sessionTab && !!focus.commander && !!cardAt && (frame.listAvail ?? frame.avail) < neededRows
+    if (tooShort) paneKeys = []
     if (sessionTab) {
       follow = false
       syncAnimation($, true)
@@ -1364,7 +1376,8 @@ export const register: Register = on => {
         if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
       }} />,
     ]
-    const staleHint = failedPolls > 0 ? `~ 資料 ${Math.max(0, Math.floor((Date.now() - lastGoodAt) / 60000))} 分前` : ''
+    const staleMinutes = lastGoodAt ? Math.floor((Date.now() - lastGoodAt) / 60000) : 0
+    const staleHint = failedPolls === 0 ? '' : staleMinutes >= 1 ? `~ 資料 ${staleMinutes} 分前` : '更新失敗，保留上次資料'
     const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleHint && <Text color={BOARD_THEME.blocked}>{staleHint}</Text>}</Box>
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
@@ -2065,7 +2078,7 @@ export const register: Register = on => {
     if (tooShort) return (
       <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={bodyRows} overflow="hidden">
         {tabs}
-        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{tallerNotice(compactCard - baseAvail, cols)}</Text></Box>
+        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`${tallerNotice(neededRows - (frame?.listAvail ?? 0), cols)}${staleHint ? `　${staleHint}` : ''}`, cols)}</Text></Box>
         {commanderStrip()}
       </Box>
     )
