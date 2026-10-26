@@ -5,6 +5,8 @@ export type BoardTokens = {
   text1: string; text2: string; text3: string
   waiting: string; blocked: string; busy: string; star: string; self: string; error: string
   button: string; buttonHover: string; ornament: string
+  // The header badge's text on PILL: the preview's text1, except light, whose text1 is too dark on it.
+  pillText: string
   // The colour of a tree's trunk (rail level 0): the button grey, except where the preview gives it the dim text colour.
   trunk: string
 }
@@ -20,21 +22,23 @@ export const BOARD_PALETTES = {
     S0: '#282a36', S1: '#343746', SEL: '#44475a',
     text1: '#f8f8f2', text2: '#c3c8de', text3: '#9aa1c2',
     waiting: '#ff79c6', blocked: '#ffb86c', busy: '#50fa7b', star: '#f1fa8c', self: '#bd93f9', error: '#ff7b7b',
-    button: '#565a78', buttonHover: '#62689a', ornament: '#e6c7cd', trunk: '#565a78',
+    button: '#565a78', buttonHover: '#62689a', ornament: '#e6c7cd', trunk: '#565a78', pillText: '#f8f8f2',
   },
   gruvbox: {
     S0: '#282828', S1: '#32302f', SEL: '#504945',
     text1: '#ebdbb2', text2: '#d5c4a1', text3: '#bdae93',
     waiting: '#d3869b', blocked: '#fe8019', busy: '#b8bb26', star: '#fabd2f', self: '#d3869b', error: '#fb4934',
-    button: '#665c54', buttonHover: '#7c6f64', ornament: '#d3869b', trunk: '#665c54',
+    button: '#665c54', buttonHover: '#7c6f64', ornament: '#d3869b', trunk: '#665c54', pillText: '#ebdbb2',
   },
   light: {
     S0: '#fdf6e3', S1: '#eee8d5', SEL: '#e2dbc5',
     text1: '#394c52', text2: '#4d6267', text3: '#586e75',
     waiting: '#a82b73', blocked: '#a34f00', busy: '#397900', star: '#856100', self: '#6755aa', error: '#b62e32',
-    button: '#cfc6ad', buttonHover: '#c2b897', ornament: '#7c4a5c', trunk: '#586e75',
+    button: '#cfc6ad', buttonHover: '#c2b897', ornament: '#7c4a5c', trunk: '#586e75', pillText: '#fdf6e3',
   },
 } as const satisfies Record<string, BoardTokens>
+// The header badge's background, the same in every palette (the preview's `.badge`).
+export const PILL = '#7c4a5c'
 export type BoardPalette = keyof typeof BOARD_PALETTES
 
 // The preview's fork look has no neutral palette: choosing one there falls back to Dracula.
