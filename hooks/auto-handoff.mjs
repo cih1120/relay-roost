@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cacheHandoffActor, checkMutation, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
-import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
+import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
@@ -665,10 +665,10 @@ async function herdrHandoff(ctx) {
   const instruction = takeoverInstruction({ note, question, goal, role, cache });
   let taskHandoff;
   try {
-    taskHandoff = beginTaskHandoff(currentScope().task, { host: "herdr", id: session }, `handoff:${session}`, {
+    taskHandoff = beginSourceHandoff(currentScope().task, { host: "herdr", id: session }, `handoff:${session}`, {
       pane: oldHandle, session, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
       promptHash: handoffPayloadHash(instruction), goalHash: goal ? handoffPayloadHash(goal) : null,
-    });
+    }, currentScope().identity);
     ctx.taskHandoff = taskHandoff;
   } catch (error) { return fail("認領交棒", error.message); }
   if (taskHandoff && !taskHandoff.launch) {

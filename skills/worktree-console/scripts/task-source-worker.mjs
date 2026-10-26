@@ -31,6 +31,8 @@ const reservation = withTaskLock(root, (state, commit) => {
 if (!reservation) process.exit(1);
 const claim = readTask(root).claims.find((entry) => entry.id === claimId);
 const ids = claim.hostIds;
+// A worker source is never bound to the task; the commander scope that delegated its handoff authorizes both ends.
+const delegated = claim.role.startsWith("worker:") ? ids.actor ?? null : undefined;
 if (ids.socket !== (process.env.HERDR_SOCKET_PATH ?? "") || ids.scope !== (process.env.HERDR_SESSION ?? "")) throw new Error("交棒宿主範圍已變更");
 const snapshot = () => {
   const result = runHerdr(["api", "snapshot"]);
@@ -52,9 +54,10 @@ const manager = {
 const protection = await closeTaskSource({ root, owner: claim.owner, claim }, {
   inspectRun(run) { return inspectLocalRun(run, snapshot()); },
   notify(notice) {
-    const actor = { selfHandle: ids.successorPane, sessionId: claim.successor.id };
+    if (delegated === null) throw new Error("工作線交棒缺少委任範圍");
+    const actor = delegated ?? { selfHandle: ids.successorPane, sessionId: claim.successor.id };
     const scope = readCommanderScope(actor);
-    if (scope.task && normalize(scope.task) !== normalize(root)) throw new Error("接手 pane 已綁定其他任務");
+    if (delegated ? normalize(scope.task) !== normalize(root) : scope.task && normalize(scope.task) !== normalize(root)) throw new Error("接手 pane 已綁定其他任務");
     const allowed = checkMutation(manager, { handle: ids.successorPane }, { sessionId: claim.successor.id }, actor);
     if (!allowed.ok) throw new Error(allowed.reason);
     const sent = runHerdr(["agent", "prompt", ids.successorPane,
@@ -64,7 +67,8 @@ const protection = await closeTaskSource({ root, owner: claim.owner, claim }, {
   close() {
     // A replay after a successful close only resumes observation, never closes a replacement session.
     if (!snapshot().panes.some((pane) => pane.pane_id === ids.pane)) return;
-    const actor = { selfHandle: ids.pane, sessionId: claim.owner.id };
+    if (delegated === null) throw new Error("工作線交棒缺少委任範圍");
+    const actor = delegated ?? { selfHandle: ids.pane, sessionId: claim.owner.id };
     const scope = readCommanderScope(actor);
     if (normalize(scope.task) !== normalize(root)) throw new Error("來源 pane 已解除綁定或改綁其他任務");
     const allowed = checkMutation(manager, { handle: ids.pane }, { sessionId: claim.owner.id }, actor);

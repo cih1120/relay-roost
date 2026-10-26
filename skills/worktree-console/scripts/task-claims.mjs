@@ -32,6 +32,18 @@ export function reserveCommanderHandoff(root, request, prove) {
   return reserveHandoff(root, request, prove);
 }
 
+const PENDING = { active: "保留中", launching: "啟動中", launched: "已啟動待確認", unknown: "結果未確認" };
+
+// An unconfirmed claim holds its generation until reconciled; name it and what to check instead of a bare refusal.
+function pendingClaim(claim) {
+  const ids = claim.hostIds ?? {};
+  const chain = claim.role === "commander" ? "總指揮" : claim.role.startsWith("worker:") ? `工作線 ${claim.role.slice(7)}` : claim.role;
+  return `交棒來源身分不符：${chain}第 ${claim.generation} 代交棒（claim ${claim.id}）${PENDING[claim.phase] ?? claim.phase}，`
+    + `原來源 session ${claim.owner.id}（pane ${ids.pane ?? "未記錄"}），目的 pane ${ids.successorPane ?? "未記錄"}`
+    + `${claim.successor ? `（session ${claim.successor.id}）` : ""}，請求於 ${claim.handoffRequest?.requestedAt ?? "未記錄"}。`
+    + `下一步：${claim.nextAction ?? "核對原交棒請求"}：查目的 pane 是否收到原交棒指令；收到就由原請求完成確認，否則須經明確授權作廢此 claim，本次未認領、未另開分頁`;
+}
+
 function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner, requestId, reason = "接續任務", hostIds = {} }, prove) {
   return mutate(root, owner, (state) => {
     const chain = state.claims.filter((claim) => claim.role === role);
@@ -41,7 +53,7 @@ function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner,
     const existing = state.claims.find((claim) => claim.role === role && claim.generation === sourceGeneration);
     const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
     if (existing) {
-      if (!sameIdentity(existing.owner, owner)) fail("OWNER_MISMATCH", "交棒來源身分不符");
+      if (!sameIdentity(existing.owner, owner)) fail("OWNER_MISMATCH", existing.phase === "confirmed" ? "交棒來源身分不符" : pendingClaim(existing));
       if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
     }
     checkQueueOwner(state, owner);

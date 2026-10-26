@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { legacyEntry, normalize, scopeName, scopePaths, readCommanderScope, targetFromTerminal } from "./commander-scope.mjs";
+import { herdrKey, legacyEntry, normalize, scopeName, scopePaths, readCommanderScope, targetFromTerminal } from "./commander-scope.mjs";
 import { readTaskFolder, unacked } from "./task-board.mjs";
 import { tasksDirectory } from "./task-core-home.mjs";
 import { readTask } from "./task-store.mjs";
@@ -17,10 +17,7 @@ function identity(env) {
   if (!path.isAbsolute(env.HERDR_SOCKET_PATH || "")) throw new Error("無法確認 herdr socket 路徑。");
   return [env.HERDR_SOCKET_PATH, env.HERDR_SESSION ?? "", env.HERDR_PANE_ID];
 }
-export function registryKey(env = process.env) {
-  const json = `[${identity(env).map((v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)).join(", ")}]`;
-  return createHash("sha256").update(json, "utf8").digest("hex");
-}
+export const registryKey = (env = process.env) => herdrKey(identity(env));
 const ownFile = (env) => path.join(scopePaths(env).registry, registryKey(env) + ".json");
 export const hasOwnEntry = (env) => fs.existsSync(ownFile(env));
 export function taskFolderReason(task) {

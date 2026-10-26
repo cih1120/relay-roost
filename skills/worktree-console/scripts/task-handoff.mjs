@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readTask, withTaskLock, fail } from "./task-store.mjs";
 import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
-import { currentCommander } from "./commander-scope.mjs";
+import { currentCommander, herdrKey, normalize, readCommanderScope, taskIdentity } from "./commander-scope.mjs";
 import { protectOwnerRuns } from "./task-runs.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 
@@ -23,13 +23,53 @@ function provenCommander(root, owner, hostIds = {}) {
   return currentCommander(root, { pane: hostIds.pane, session: owner.id, socket: hostIds.socket, scope: hostIds.scope }, herdrSnapshot());
 }
 
+const WORKER = "worker:";
+
+// A worker's line comes from the launcher's latest receipt for that line, matched on session, pane and herdr scope,
+// or from the line's own chain naming it as the confirmed successor. Note text never names a line.
+function workerLine(root, owner, { pane, socket = "", scope = "" } = {}) {
+  const registry = readCommanderScope({ selfHandle: pane, sessionId: owner.id, socketPath: socket, socketSession: scope });
+  if (registry.reason) return null;
+  const key = herdrKey([normalize(socket), scope, ""]);
+  const receipt = registry.receipts.find((r) => r.host === "herdr" && r.session === owner.id && r.handle === pane && r.scope === key
+    && taskIdentity(r.task) === taskIdentity(normalize(root)));
+  if (receipt) return receipt.line;
+  const claims = readTask(root).claims;
+  const latest = claims.find((claim) => claim.role.startsWith(WORKER) && claim.phase === "confirmed" && sameIdentity(claim.successor, owner)
+    && !claims.some((other) => other.role === claim.role && other.generation > claim.generation));
+  return latest ? latest.role.slice(WORKER.length) : null;
+}
+
+// Which chain a source hands off on. The line wins over a binding, so a worker bound by hand never takes the commander chain;
+// a scope delegated to the source (the watcher's cache handoff, the console's interview handoff) proves neither.
+export function handoffRole(root, owner, hostIds) {
+  if (owner.host !== "herdr") return "commander";
+  const line = workerLine(root, owner, hostIds);
+  if (line) return `${WORKER}${line}`;
+  const own = readCommanderScope({ selfHandle: hostIds.pane, sessionId: owner.id, socketPath: hostIds.socket, socketSession: hostIds.scope ?? "" });
+  return !own.reason && own.task && own.sameTask(root) ? "commander" : null;
+}
+
 // Legacy task folders and non-task sessions keep their existing host flow.
 export function beginTaskHandoff(root, owner, requestId, hostIds, role = "commander") {
   if (!root || !fs.existsSync(path.join(root, "task-state.json"))) return null;
   const request = { owner, role, requestId, hostIds, reason: "接續任務" };
   const result = reserveCommanderHandoff(root, request, (previous) =>
-    owner.host !== "herdr" || role !== "commander" ? sameIdentity(previous.successor, owner) : provenCommander(root, owner, hostIds));
+    owner.host !== "herdr" ? sameIdentity(previous.successor, owner)
+      : role === "commander" ? provenCommander(root, owner, hostIds)
+      : sameIdentity(previous.successor, owner) || role === `${WORKER}${workerLine(root, owner, hostIds)}`);
   return { root, owner, ...result };
+}
+
+// For a source the caller did not prove to be the commander. A worker's claim keeps the delegating `actor`
+// (a readCommanderScope identity), the authority the source worker later closes and notifies under.
+export function beginSourceHandoff(root, owner, requestId, hostIds, actor) {
+  if (!root || !fs.existsSync(path.join(root, "task-state.json"))) return null;
+  const role = handoffRole(root, owner, hostIds);
+  if (!role) fail("CLAIM_ROLE", "無法確認交棒來源是本任務總指揮或哪條工作線（沒有本任務綁定、對得上的工作線回條或該線交棒紀錄），未認領、未另開分頁");
+  if (role === "commander") return beginTaskHandoff(root, owner, requestId, hostIds, role);
+  if (!actor) fail("CLAIM_ROLE", "工作線交棒缺少委任的總指揮範圍，未認領、未另開分頁");
+  return beginTaskHandoff(root, owner, requestId, { ...hostIds, actor }, role);
 }
 
 export function recordTaskPane(context, pane) {

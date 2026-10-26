@@ -70,7 +70,7 @@ export const legacyEntry = (r) => isRecord(r) && !("host" in r) && absolute(r.ta
 // A notes README naming a state folder (`state: <path>` or 「待辦正本：魔改版任務 <path>」) makes them one owner.
 const STATE_LINE = /^state:[ \t]*(\S.*?)[ \t]*$/m;
 const FORK_LINE = /^待辦正本：魔改版任務[ \t]*([^\s（(]+)/m;
-function taskIdentity(task, env = process.env) {
+export function taskIdentity(task, env = process.env) {
   let readme;
   try { readme = fs.readFileSync(path.join(task, "README.md"), "utf8"); }
   catch { return task; }
@@ -132,7 +132,7 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
         if (r.worktree != null && !worktree) { doubtOf(task, `receipt 路徑無法確認：${file}`); continue; }
         if (!worktree) continue;
         const key = `${task}\0${parts[0]}`;
-        const candidate = { ...r, worktree, task, gen: Number(r.gen || 0), at: mtime, file };
+        const candidate = { ...r, worktree, task, line: parts[0], gen: Number(r.gen || 0), at: mtime, file };
         const old = latest.get(key);
         if (!old || candidate.gen > old.gen || (candidate.gen === old.gen && candidate.at > old.at)) latest.set(key, candidate);
       }
@@ -201,6 +201,12 @@ export function currentCommander(task, { pane, session, socket, scope = "" } = {
   if (!binding || binding.session_id !== session || taskIdentity(binding.task, env) !== taskIdentity(normalize(task), env)) return false;
   const agent = snapshot?.agents?.find((entry) => entry.pane_id === pane);
   return agent?.agent_session?.kind === "id" && agent.agent_session.value === session;
+}
+
+// Python's json.dumps (ensure_ascii, ", " separators) of the values, hashed: the launcher's scope and registry keys.
+export function herdrKey(values) {
+  const json = `[${values.map((v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)).join(", ")}]`;
+  return createHash("sha256").update(json, "utf8").digest("hex");
 }
 
 export function scopeName(key) {

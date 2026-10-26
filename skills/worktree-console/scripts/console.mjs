@@ -63,7 +63,7 @@ import { taskBoardModel, taskBoardText, rekeyBuckets } from "./task-view.mjs";
 import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro, unboundInTaskFolder } from "./task-home.mjs";
 import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
-import { beginTaskHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
+import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
@@ -1069,10 +1069,13 @@ async function handoff() {
   const entered = enterHandoff(guardSession);
   if (!entered.ok) done(false, `[${label}] ${entered.notice}`, "外派執行中");
   flag = entered.flag;
-  taskHandoff = beginTaskHandoff(taskScope.task, { host: m.name, id: sourceSession }, `handoff:${sourceSession}`, {
-    pane: values.from, session: sourceSession, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
-    promptHash: handoffPayloadHash(goal),
-  });
+  try {
+    // The interview source is usually a line's worker, not this console: its own role picks the chain.
+    taskHandoff = beginSourceHandoff(taskScope.task, { host: m.name, id: sourceSession }, `handoff:${sourceSession}`, {
+      pane: values.from, session: sourceSession, socket: process.env.HERDR_SOCKET_PATH ?? "", scope: process.env.HERDR_SESSION ?? "",
+      promptHash: handoffPayloadHash(goal),
+    }, taskScope.identity);
+  } catch (error) { done(false, `[${label}] 交棒失敗：認領交棒（${error.message}），訪談分頁保留`, `認領交棒：${error.message}`); }
   if (taskHandoff && !taskHandoff.launch) {
     started = true;
     if (taskHandoff.claim.phase === "confirmed") {
