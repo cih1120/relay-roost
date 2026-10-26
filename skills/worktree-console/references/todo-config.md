@@ -4,7 +4,7 @@
 | --- | --- |
 | `console.mjs todo --repo R` | 待開工的票：`### 待開工`，空一行後是 markdown 表格 `代號｜票號｜標題`（代號依序 a、b、c）（每列不超過 100 欄）；沒有符合的票就什麼都不印；沒有設定檔印 `skip:no-config`，`titlePrefixes` 為空印 `skip:disabled`，Linear 或 Orca 讀不到印 `skip:<error.code>` |
 
-`todo` 從 Linear 抓出「指派給我、狀態類型是 unstarted、有排進任何 Cycle」的票，再依個人設定檔 `config.json` 篩選（放在中控台設定目錄：有設 `WORKTREE_CONSOLE_HOME` 就是它，否則 `~/.config/worktree-console/`；寫之前先 `echo "${WORKTREE_CONSOLE_HOME:-$HOME/.config/worktree-console}"` 確認目錄）：
+`todo` 從 Linear 抓出「指派給我、狀態類型是 unstarted、有排進任何 Cycle」的票，再依個人設定檔 `config.json` 篩選（放在中控台設定目錄：有設 `RELAY_ROOST_HOME` 就是它，否則 `~/.config/relay-roost/`；寫之前先 `echo "${RELAY_ROOST_HOME:-$HOME/.config/relay-roost}"` 確認目錄）：
 
 ```json
 { "titlePrefixes": ["[FE]", "Chris - "], "excludeLabels": ["會議"] }

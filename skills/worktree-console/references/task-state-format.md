@@ -14,7 +14,7 @@ Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 
 新任務只有 README、task-state、`.console/config.json` 與生成 board；不預建工作線或待答／決策台帳。
 Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduced 狀態補成完整 fork 形狀（questions／decisions／authorizations／lines／runs／claims 補 `[]`），commandId `task-upgrade:<taskId>:<revision>`；已是完整形狀時重跑不再寫入（有升級紀錄時回 `replay:true`）；違反 fork 限制時列出每項並不寫入，`--check` 只列不寫。
 Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
-位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
+位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${RELAY_ROOST_HOME:-~/.config/relay-roost}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
 `task report accept --id <report-id> --by <role>` 由指定驗收者完成，同一交易也將報告標為已核對（ack）；reject 保留原 ack，ack 不代替 accept。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
 `task-bind` 只接受已驗證的 state folder；失效綁定拒絕並提示重新綁定，不退回全機。Markdown-only 預覽匯入與 Focus 接線留 M3b／後續 PR。

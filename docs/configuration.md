@@ -4,10 +4,16 @@ Everything here is optional. Without any settings, relay-roost behaves as a plai
 
 ## Where state lives
 
-- `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/`: console registry, focus state, archive, `config.json`, `fork-task-mode.json` and your own `prompt.md`.
+- `${RELAY_ROOST_HOME:-~/.config/relay-roost}/`: console registry, focus state, archive, `config.json`, `fork-task-mode.json` and your own `prompt.md`. `WORKTREE_CONSOLE_HOME` is honoured when `RELAY_ROOST_HOME` is not set.
+- `${RELAY_ROOST_LOG_DIR:-~/.relay-roost}/`: the activity log of console and session events (`WORKTREE_CONSOLE_LOG_DIR` likewise).
 - `~/.config/claude-handoff/`: handoff settings and notes.
-- `~/.worktree-console/`: the activity log of console and session events.
 - The Linear token, when used, is kept in the macOS keychain under `worktree-console-linear`.
+
+Coming from worktree-console? relay-roost never reads `~/.config/worktree-console` on its own; `console.mjs prompt` prints a hint when only the old directory exists. Keep using it with `export RELAY_ROOST_HOME=~/.config/worktree-console`, or link it once:
+
+```sh
+ln -s ~/.config/worktree-console ~/.config/relay-roost && ln -s ~/.worktree-console ~/.relay-roost
+```
 
 Disabling or uninstalling the plugin leaves configuration, tasks, the commander registry and running watchers in place. Clearing configuration never deletes a task.
 

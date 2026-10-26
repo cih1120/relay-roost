@@ -8,7 +8,7 @@
 | --- | --- |
 | 啟動檢查 | `herdr status`：`server` 段的 `status: running` 才繼續，否則停下回報 |
 | 代號 | 子 session 的 handle 是 herdr 的 pane id（例如 `w2:p3`），`send --terminal`、`--from` 都用它 |
-| repo 名單 | herdr 目前開著的工作區所在的 repo，加上中控台記住的 repo（開工或掃描時遇到就記，存在 `~/.config/worktree-console/herdr-repos.json`）；工作區關掉後該 repo 的票照樣在。第一次用主 checkout 完整路徑帶 `--repo`，之後可以只寫 repo 名稱 |
+| repo 名單 | herdr 目前開著的工作區所在的 repo，加上中控台記住的 repo（開工或掃描時遇到就記，存在 `~/.config/relay-roost/herdr-repos.json`）；工作區關掉後該 repo 的票照樣在。第一次用主 checkout 完整路徑帶 `--repo`，之後可以只寫 repo 名稱 |
 | 票號 | 開工時中控台自記 worktree 路徑↔票號、暱稱、是否做需求訪談（`herdr-worktrees.json`）；沒記到的照 branch 名稱推 |
 | Linear | 一律用 `<base>/scripts/linear.mjs`（直接呼叫 Linear API，Orca 關著也能用），不用 `orca linear` |
 | 新 worktree 的位置 | herdr 設定檔 `[worktrees] directory`，沒設就是 `~/.herdr/worktrees/<repo>/<資料夾名稱>` |
@@ -45,7 +45,7 @@ herdr 只回報 idle／working／blocked／done／unknown，中控台再讀子 s
 - idle／done：herdr 看過的完成也會變 idle，所以紀錄裡下過指令且回完話就算 ⏸ 回覆完畢，沒下過指令才算 💤 閒置。
 - blocked 或 unknown 但紀錄讀不到（hook 沒登記、檔案損毀）→ **⚠️ session 異常，需手動排程**：排在待回覆與專注排隊的最前面，詳情附子 session 畫面；使用者回它時原文照送（打字＋Enter，不轉成 a、b、c），送完回一行 `[代號] 已原文送出（session 異常，請到分頁確認）`。
 
-每次讀狀態腳本都會在 `~/.config/worktree-console/herdr-audit.jsonl` 寫一筆對照紀錄（herdr 原始狀態、中控台顯示的狀態、只從對話紀錄與畫面推出的狀態，三者不一致時標出），中控台不讀、不改它。
+每次讀狀態腳本都會在 `~/.config/relay-roost/herdr-audit.jsonl` 寫一筆對照紀錄（herdr 原始狀態、中控台顯示的狀態、只從對話紀錄與畫面推出的狀態，三者不一致時標出），中控台不讀、不改它。
 
 ## 交棒與 `/goal`
 

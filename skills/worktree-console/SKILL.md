@@ -47,9 +47,9 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 
 同一個 worktree 有兩個以上 claude session（扣掉中控台自己）時，依開啟順序編號成 `<票號>#1`、`<票號>#2`（Orca 沒給建立時間就依 paneKey 固定排序）；只有一個時不加編號。`resolve` 候選與 `detail` 用最後一則指令區分各 session；指令為空（例如接續舊對話的 session）就改顯示 `說：<該 session 最後回覆最後一段的前 20 字>`，兩者都空才顯示「（無）」。回報標題、看板列、`resolve` 的 `tag`、`detail` 都用同一套編號。不同 repo 的代號撞名時（例如兩個 repo 的主 checkout 都是 `dev`），看板、回報、待回覆清單、`resolve` 都改用 `<repo 名稱>/<代號>`（如 `proj-v2/dev`），指揮也用它；沒撞名時代號不加前綴。
 
-沒票也沒暱稱的 worktree（同票同 repo 有多個 worktree 時括號裡那段也是）由中控台替它取暱稱：`board`、`after-send`、watcher 回報最後出現 `待取暱稱：<branch>（<repo>）、…` 時，這一輪先替每個 branch 取一個 3～5 個英文小寫字母、念得出意思的暱稱（例如 `feat/backend-api-request-comment` → `cmnt`），用 `console.mjs nickname` 存下（撞名就換一個再存），不必告訴使用者，存好再處理其他事。暱稱存在 `~/.config/worktree-console/nicknames.json`，之後看板、卡片、回報、`/focus-show` 都用它當代號（同票同 repo 是 `<票號>(<暱稱>)`），不加 repo 前綴；還沒取名前代號是拿掉類型前綴、截到 8 格加「…」的 branch（例如 `backend…`）。指揮時打暱稱、截短代號或完整 branch 名稱都認得。
+沒票也沒暱稱的 worktree（同票同 repo 有多個 worktree 時括號裡那段也是）由中控台替它取暱稱：`board`、`after-send`、watcher 回報最後出現 `待取暱稱：<branch>（<repo>）、…` 時，這一輪先替每個 branch 取一個 3～5 個英文小寫字母、念得出意思的暱稱（例如 `feat/backend-api-request-comment` → `cmnt`），用 `console.mjs nickname` 存下（撞名就換一個再存），不必告訴使用者，存好再處理其他事。暱稱存在 `~/.config/relay-roost/nicknames.json`，之後看板、卡片、回報、`/focus-show` 都用它當代號（同票同 repo 是 `<票號>(<暱稱>)`），不加 repo 前綴；還沒取名前代號是拿掉類型前綴、截到 8 格加「…」的 branch（例如 `backend…`）。指揮時打暱稱、截短代號或完整 branch 名稱都認得。
 
-中控台之間互相排除：每個中控台跑 `board` 時會把自己的 Orca 分頁登記在 `~/.config/worktree-console/consoles.json`，登記過的分頁不上看板、不被回報；分頁關掉後自動除名。watcher 在拿到範圍鎖後立刻登記，被拒絕的 `--takeover` 不登記。正在自動交棒的舊 session（寫交棒說明起）與新 session（確認接手前）同樣不上看板、不被回報。
+中控台之間互相排除：每個中控台跑 `board` 時會把自己的 Orca 分頁登記在 `~/.config/relay-roost/consoles.json`，登記過的分頁不上看板、不被回報；分頁關掉後自動除名。watcher 在拿到範圍鎖後立刻登記，被拒絕的 `--takeover` 不登記。正在自動交棒的舊 session（寫交棒說明起）與新 session（確認接手前）同樣不上看板、不被回報。
 
 ## 主動回報（watcher）
 
@@ -79,7 +79,7 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 - ⏸ 回覆完畢、或用純文字出題的 💬，停下滿 50 分鐘（Orca 的 `stateStartedAt`）沒人回：送一次固定的續命訊息，只請它回「收到」、不要做任何事。原題由中控台記住，從送出續命到你回覆前，看板、待回覆清單、專注面板一直顯示原題與原選項，不會出現「收到」。續命完全不出聲：不叫醒中控台、不重新回報、不算你回覆過，專注排隊順序不變。它多講話或動了工具時才印 `[票號] 續命時沒照指示只回「收到」，畫面照舊顯示原題`；跳出授權或選單時照實顯示。
 - 續命那輪停下後再滿 50 分鐘仍沒人回：context 滿 15 萬 token 就用既有 handoff 流程換新 session（新 session 讀完交棒說明只原樣貼出原題），印 `[票號] 已自動交棒（快取將到期）`；未滿 15 萬就不再送任何訊息，讓它自然過期。
 - 換手過的 session 在看板、待回覆清單、專注卡片的最後動態／問題前加「♻️」，你回覆它後消失；在你回覆前它不續命、不交棒。你回覆任一子 session 後，它的計數歸零，下次停下重新計時。
-- 🔐 等待授權、開著選單的 💬、封存、💤 閒置與拋棄式（見 `references/ask.md`）的 session 一律不碰；watcher 沒在跑時也不續命、不交棒。紀錄在 `~/.config/worktree-console/keepalive.json`。
+- 🔐 等待授權、開著選單的 💬、封存、💤 閒置與拋棄式（見 `references/ask.md`）的 session 一律不碰；watcher 沒在跑時也不續命、不交棒。紀錄在 `~/.config/relay-roost/keepalive.json`。
 
 ## 待開工的票
 
@@ -151,11 +151,11 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
   - 子 session 自己附了建議也要寫出每題的具體做法，不能只寫「照它的建議」：同意就照抄具體內容，不同意或從 git／規劃檔看到矛盾就直說並給自己的版本。
   - 資料來源只限子 session 的完整回覆＋worktree 狀態（branch、`git status`、未 push commit、階段、目標檔／`plan.md` 等規劃檔），**不讀實作 code**；查不到的事實寫成「先叫子 session 查 X」。
   - 為什麼值得加：使用者打「詳情」就是要拍板，只看原文還得自己想答案；中控台補上每題的具體做法，看建議段就能回，也是〈指揮〉「照建議」展開時的內容來源。
-- 中控台關掉重開後，重新走〈硬需求與啟動〉即可：看板只讀 Orca 的 worktree、票號綁定與 git；狀態檔只有中控台登記表、封存紀錄、專注狀態與續命紀錄，都在 `~/.config/worktree-console/`（綁任務的中控台，專注狀態與續命紀錄各任務一份，放在 `scopes/<任務>/` 底下；未綁任務仍是 `focus.json`）。
+- 中控台關掉重開後，重新走〈硬需求與啟動〉即可：看板只讀 Orca 的 worktree、票號綁定與 git；狀態檔只有中控台登記表、封存紀錄、專注狀態與續命紀錄，都在 `~/.config/relay-roost/`（綁任務的中控台，專注狀態與續命紀錄各任務一份，放在 `scopes/<任務>/` 底下；未綁任務仍是 `focus.json`）。
 
 ## 界線
 
-- 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已推送」。過程紀錄的 commit 由 watcher 在 `~/.worktree-console` 自己做，中控台不碰。
+- 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已推送」。過程紀錄的 commit 由 watcher 在 `~/.relay-roost` 自己做，中控台不碰。
 - Linear 只讀。herdr 模式的 Linear API key 只放在 macOS 鑰匙圈，由使用者自己在終端機設定；key 不進對話、指令參數或任何輸出。
 - 同一任務範圍只留一個監看中的中控台；其他任務的中控台與 watcher 保持獨立。
 - 不走 Orca orchestration 的一次性任務模式（Run／Dispatch／worker_done）。

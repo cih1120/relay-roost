@@ -28,7 +28,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - 本地試用沿用 README 的 `--plugin-dir` 方式；任務模式預設關閉，以 `task-new`／`task-bind` 明確啟用。Herdr 選取只登記本 pane。
 - Fork 專用 `task-upgrade [--dir <資料夾>] [--check]` 把 `task-new` 建的 reduced 任務一次升為完整 fork 形狀（見 `references/task-state-format.md`）；fork 的標題上限為 30 格。
 - Fork 的 task 指令支援 flags：`run start／submit／abort`、`rename`、`question ask`、`decision record`、`authorization record／use／revoke`、`line add`、`item update --line`（需先 `task-upgrade`）；生成視圖不覆寫沒有 GENERATED 標記的既有檔案，檔名與標題可在 `.console/config.json` 設定（見 `references/task-state-format.md`）。
-- 設定目錄為 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}`。Fork 使用 `fork-task-mode.json`，任務位置依序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`；不讀取 PR #6 的任務選取或預設任務目錄。
+- 設定目錄為 `${RELAY_ROOST_HOME:-~/.config/relay-roost}`。Fork 使用 `fork-task-mode.json`，任務位置依序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`；不讀取 PR #6 的任務選取或預設任務目錄。
 - 首次缺少 fork 設定時，只有含 boolean `enabled` 的舊 `task-mode.json` 會原文複製一次；PR #6 的 `{task,tasksDir}` 格式略過。共用檔不修改、不刪除；遷移保留舊 fork 指定的 task／tasksDir，既有任務不搬移。明確設定目錄時，請選 fork 任務，不選 PR #6 的 v2 資料。
 - `task-mode disable` 關閉全域 fork 任務模式；在 Herdr 也解除本 pane 綁定，不刪任務。停用／移除 plugin 不會刪除設定、任務、commander registry、報告或已啟動的 watcher。
 - 移除前讓各中控台結束自己的 watcher 執行，並用 `task-unbind` 解除各自的 Herdr 綁定；需接手時用同任務的 `watch.mjs --takeover`，只核對同範圍鎖與程序身分，不清理其他任務。移除後保留的設定與 registry 可供重新安裝沿用；任務及證據應先備份，不把清設定當成刪任務。
@@ -36,7 +36,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 
 ## 外觀設定
 
-- `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`roost` 是本 fork 的外觀，也是預設（舊值 `fork` 仍可用）；`refined` 與 `classic` 是上游的兩種外觀，照上游原樣繪製。
+- `${RELAY_ROOST_HOME:-~/.config/relay-roost}/config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`roost` 是本 fork 的外觀，也是預設（舊值 `fork` 仍可用）；`refined` 與 `classic` 是上游的兩種外觀，照上游原樣繪製。
 - 沒有 config.json、沒有 `appearance`、或值不認得時用 `roost`；不認得的值提示一次。只設 `theme`、`motion` 或其他欄位不改變外觀（`theme` 只換 `roost` 的配色）。
 - `motion: false` 同時停止 `roost` 與 `refined` 的動畫。`theme` 決定 `roost` 的配色：`dracula`、`gruvbox`、`light` 各有 `hooks/board-theme.ts` 的一組色碼（與 demo 魔改版逐 token 相同），`neutral` 與 `neutral-light` 退回 `dracula`（demo 魔改版沒有中性色）。專注帶與 commander 按鈕和面板共用同一組 token，所以也跟著 `theme` 換色。
 - 綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀，不受 `appearance` 影響。
@@ -81,12 +81,12 @@ Morgan checks the actual UI first; small upstream PRs are proposed directly only
 
 ## Configuration isolation and install / uninstall
 
-Local trials use README's `--plugin-dir` setup. Task mode is opt-in. The fork uses `fork-task-mode.json` in `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}`; task-directory precedence is `WORKTREE_CONSOLE_TASKS_DIR`, the fork's `tasksDir`, then `fork-tasks/` in that home. When the fork file is missing, a legacy `task-mode.json` is copied once only if `enabled` is boolean. PR #6 selections are ignored; the shared file is never changed or deleted. Migration keeps existing fork paths without moving tasks; explicit selections must not point at PR #6 v2 data.
+Local trials use README's `--plugin-dir` setup. Task mode is opt-in. The fork uses `fork-task-mode.json` in `${RELAY_ROOST_HOME:-~/.config/relay-roost}`; task-directory precedence is `WORKTREE_CONSOLE_TASKS_DIR`, the fork's `tasksDir`, then `fork-tasks/` in that home. When the fork file is missing, a legacy `task-mode.json` is copied once only if `enabled` is boolean. PR #6 selections are ignored; the shared file is never changed or deleted. Migration keeps existing fork paths without moving tasks; explicit selections must not point at PR #6 v2 data.
 
 Disabling or uninstalling the plugin leaves configuration, tasks, commander registry entries and running watchers intact. `task-mode disable` disables global fork selection and also unbinds the current Herdr pane. Before removal, end each console's own watcher invocation and use `task-unbind` for its binding. `watch.mjs --takeover` only takes over the same scope after checking process identity; other tasks remain untouched. Keep task evidence backed up; clearing configuration is not task deletion.
 
 ## Appearance setting
 
-`appearance` in `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/config.json` chooses the look of the session tabs and the focus band: `roost` is relay-roost's look and the default (the former value `fork` still selects it); `refined` and `classic` are upstream's two looks, drawn as upstream draws them. With no config.json, no `appearance`, or an unknown value the look is `roost`, and an unknown value is reported once. Setting only `theme`, `motion` or anything else does not change the look.
+`appearance` in `${RELAY_ROOST_HOME:-~/.config/relay-roost}/config.json` chooses the look of the session tabs and the focus band: `roost` is relay-roost's look and the default (the former value `fork` still selects it); `refined` and `classic` are upstream's two looks, drawn as upstream draws them. With no config.json, no `appearance`, or an unknown value the look is `roost`, and an unknown value is reported once. Setting only `theme`, `motion` or anything else does not change the look.
 
 `motion: false` stops the animations of both `roost` and `refined` (`classic` has none). `theme` drives the fork palette: `dracula`, `gruvbox` and `light` each have a token set in `hooks/board-theme.ts` that equals the demo's fork variant, and `neutral` and `neutral-light` fall back to `dracula`. The focus band and the commander chips share those tokens, so they follow `theme` too. With a task bound, the 工作線 and 待辦 tabs are always the fork's, whatever `appearance` says. The value is defined once, as `ROOST_APPEARANCE` in `hooks/console-theme.ts`, where an alias maps the former `fork` to it.

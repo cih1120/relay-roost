@@ -1,6 +1,6 @@
 # 中控台 prompt
 
-含〈需求訪談〉的範本。要用就複製到 `~/.config/worktree-console/prompt.md`（有設 `WORKTREE_CONSOLE_HOME` 時是它底下的 `prompt.md`）再改：那裡有檔案時中控台只讀那一份，不讀內建版本，plugin 更新也不會蓋掉。`console.mjs prompt` 會印出這次讀的是哪一份、有沒有〈需求訪談〉一段。
+含〈需求訪談〉的範本。要用就複製到 `~/.config/relay-roost/prompt.md`（有設 `RELAY_ROOST_HOME` 時是它底下的 `prompt.md`）再改：那裡有檔案時中控台只讀那一份，不讀內建版本，plugin 更新也不會蓋掉。`console.mjs prompt` 會印出這次讀的是哪一份、有沒有〈需求訪談〉一段。
 
 ## 中控台
 
