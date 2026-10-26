@@ -12,7 +12,7 @@ import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const consoleScript = path.join(root, "skills", "worktree-console", "scripts", "console.mjs");
 const fakeHerdr = path.join(root, "test", "fixtures", "worktree-console", "fake-herdr.mjs");
-const TITLE = "把結帳占用提示做完整並驗收";
+const TITLE = "把結帳優惠提示做完整並驗收";
 
 // A herdr world with a console pane w1:p1 and a task folder; `labels` are tab labels already open in the workspace.
 function fixture(t, { labels = [], transcripts = true } = {}) {
@@ -55,7 +55,7 @@ test("opens a named tab, binds the task and sends the takeover instruction", (t)
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
   const [pane] = newPanes(f);
-  const name = "把結帳占用…｜總指揮 v1";
+  const name = "把結帳優惠…｜總指揮 v1";
   assert.match(res.out, new RegExp(`^terminal: ${pane.pane_id}\\nname: ${name}\\n$`));
   assert.equal(pane.label, name);
   assert.equal(pane.cwd, f.cwd);
@@ -74,10 +74,10 @@ test("opens a named tab, binds the task and sends the takeover instruction", (t)
 });
 
 test("generation follows the highest existing commander tab", (t) => {
-  const f = fixture(t, { labels: ["把結帳占用…｜總指揮 v2", "把結帳占用…｜總指揮 v7", "別的任務｜總指揮 v9", "把結帳占用…｜總指揮 v3（已交接）"] });
+  const f = fixture(t, { labels: ["把結帳優惠…｜總指揮 v2", "把結帳優惠…｜總指揮 v7", "別的任務｜總指揮 v9", "把結帳優惠…｜總指揮 v3（已交接）"] });
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
-  assert.match(res.out, /name: 把結帳占用…｜總指揮 v8\n/);
+  assert.match(res.out, /name: 把結帳優惠…｜總指揮 v8\n/);
 });
 
 test("--name and --gen override the defaults", (t) => {
@@ -147,10 +147,10 @@ test("a --gen that already exists is refused", (t) => {
 });
 
 test("a long title becomes 11 cells plus an ellipsis, and that form is what generation matches", (t) => {
-  const f = fixture(t, { labels: ["把結帳占用…｜總指揮 v3"] });
+  const f = fixture(t, { labels: ["把結帳優惠…｜總指揮 v3"] });
   const res = f.run("--dir", f.task);
   assert.equal(res.code, 0, res.out + res.err);
-  assert.match(res.out, /name: 把結帳占用…｜總指揮 v4\n/);
+  assert.match(res.out, /name: 把結帳優惠…｜總指揮 v4\n/);
 });
 
 test("--notes puts the README line 1 instruction in", (t) => {
@@ -192,11 +192,11 @@ process.exit(res.status);
 });
 
 test("with --notes and no --name the base name is the notes README's 任務 field", (t) => {
-  const f = fixture(t, { labels: ["claude-pers…｜總指揮 v42"] });
+  const f = fixture(t, { labels: ["acme-storef…｜總指揮 v42"] });
   const notes = path.join(f.dir, "notes-folder");
   fs.mkdirSync(notes);
   fs.writeFileSync(path.join(notes, "README.md"), "home: /x\n任務：acme-storefront\n\n# 別的標題\n");
   const res = f.run("--dir", f.task, "--notes", notes);
   assert.equal(res.code, 0, res.out + res.err);
-  assert.match(res.out, /name: claude-pers…｜總指揮 v43\n/);
+  assert.match(res.out, /name: acme-storef…｜總指揮 v43\n/);
 });

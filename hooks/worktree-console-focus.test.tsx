@@ -1926,13 +1926,13 @@ function paintOf(root: Painted, text: string): { color?: string; bold?: boolean 
 }
 
 test('refined neutral：底列摘要與 repo、問題同為 dim 灰，階段小標也是 dim 且不加粗', async ($, on) => {
-  const c = card('甲', { repo: 'frontend', summary: '現場結帳端埋' })
+  const c = card('甲', { repo: 'frontend', summary: '現場結帳埋點' })
   const w = world({ ...focusOf('甲', []), sessions: [c] })
   appearanceConfig.set(w, { appearance: 'refined', motion: false })
   await start($, on, w)
   await openPane($)
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  expect(paintOf(await ui.drawn(), '現場結帳端埋')?.color).toBe('gray')
+  expect(paintOf(await ui.drawn(), '現場結帳埋點')?.color).toBe('gray')
   const stage = await ui.find({ type: 'Text', text: '實作中' })
   expect(stage?.props.color).toBe('gray')
   expect(stage?.props.bold).toBeFalsy()
@@ -1941,7 +1941,7 @@ test('refined neutral：底列摘要與 repo、問題同為 dim 灰，階段小�
 
 for (const cols of [36, 46, 70, 80]) {
   test(`refined：${cols} 欄 repo／階段／長摘要底列只佔一行`, async ($, on) => {
-    const c = card('甲', { repo: 'frontend', summary: '現場結帳端埋-metrics-完整摘要' })
+    const c = card('甲', { repo: 'frontend', summary: '現場結帳埋點-metrics-完整摘要' })
     const w = world({ ...focusOf('甲', []), sessions: [c] })
     appearanceConfig.set(w, { appearance: 'refined', motion: false })
     await start($, on, w)
@@ -1952,7 +1952,7 @@ for (const cols of [36, 46, 70, 80]) {
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain(cols === 36 ? '實作中' : cols < 46 ? '實作中 · frontend' : 'frontend')
     if (cols >= 46) expect(lines[0]).not.toContain('實作中')
-    expect(lines[0]).toContain('現場結帳端埋')
+    expect(lines[0]).toContain('現場結帳埋點')
     expect(lines[0]).toContain('…')
     expect(cardWidth(lines[0]!)).toBeLessThanOrEqual(cols - 6)
     if (cols === 36) expect(lines[0]).not.toContain('frontend')

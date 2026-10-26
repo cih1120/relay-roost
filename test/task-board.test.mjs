@@ -24,7 +24,7 @@ const board = `# Board（只有總指揮改）
 ## 活著的線
 | 白話任務名 | worktree | session | HEAD | 狀態 | 下一步 | 卡在什麼 | 最後核對 |
 |---|---|---|---|---|---|---|---|
-| worktree-console 模組 1 範圍隔離 | ~/Documents/GitHub/_trial/worktree-console-dev | — | dbc8c50＋未 commit | done：357 測試全過（lines/wtc-m1/report-1.md） | 等 Morgan 試用 | Morgan 試用 | 2026-10-07 總指揮 v2 |
+| worktree-console 模組 1 範圍隔離 | ~/code/my-app-dev | — | dbc8c50＋未 commit | done：357 測試全過（lines/wtc-m1/report-1.md） | 等 Morgan 試用 | Morgan 試用 | 2026-10-07 總指揮 v2 |
 | wtc-m2a <!-- line=wtc-m2a --> | 同上 dev worktree | 背景施工 | — | 施工中 | 收回 review、測試 | — | 2026-10-07 |
 
 ## 待辦（總指揮，照順序）

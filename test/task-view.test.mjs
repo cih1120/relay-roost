@@ -12,7 +12,7 @@ const now = new Date(2026, 9, 7, 14, 6).getTime();
 const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
 function fixture(extra = {}) {
   return { folder: { dir: "/task", name: "結帳系統 / 本次改版", pending: [], lines: [
-    { line: "wait", worktree: "/work/wait", 白話任務名: "結帳占用提示", 卡在什麼: "等 使用者 選 tooltip 或 inline" },
+    { line: "wait", worktree: "/work/wait", 白話任務名: "結帳優惠提示", 卡在什麼: "等 使用者 選 tooltip 或 inline" },
     { line: "block", worktree: "/work/block", 白話任務名: "API contract", 卡在什麼: "等後端確認欄位" },
     { line: "busy", worktree: "/work/busy", 白話任務名: "補齊測試", 下一步: "補 empty state 測試" },
     { line: "idle", worktree: "/work/idle", 白話任務名: "資源選單", 下一步: "核對結果" },
@@ -30,7 +30,7 @@ test("分區依固定順序，空分區省略，未連工作線仍可見", () =>
 
 test("使用者 卡點歸等你，授權與異常保持獨立狀態", () => {
   const model = taskBoardModel(fixture({ sessions: [...fixture().sessions, session("permission", "permission"), session("waiting", "waiting"), session("anomaly", "anomaly")] }));
-  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["結帳占用提示", "waiting"]);
+  assert.deepEqual(model.sections.find((s) => s.key === "waiting").cards.map((c) => c.name), ["結帳優惠提示", "waiting"]);
   assert.deepEqual(model.sections.find((s) => s.key === "blocked").cards.map((c) => c.name), ["API contract"]);
   assert.equal(model.sections.find((s) => s.key === "permission").cards[0].name, "permission");
   assert.equal(model.sections.find((s) => s.key === "anomaly").cards[0].name, "anomaly");
@@ -159,7 +159,7 @@ const cellWidth = (text) => [...text].reduce((n, c) => n + (/[\u2e80-\ua4cf\uac0
 test("46 與 36 格中英混排截斷不溢出，星號與時間欄對齊", () => {
   const input = fixture();
   input.folder.name = "很長的中文任務名稱與英文 task ".repeat(5);
-  input.folder.lines[2].白話任務名 = "結帳占用提示與加班時間很長的名稱".repeat(2);
+  input.folder.lines[2].白話任務名 = "結帳優惠提示與運費計算很長的名稱".repeat(2);
   input.folder.lines[2].下一步 = "全形標點：，／？".repeat(8);
   for (const width of [46, 36]) {
     const lines = taskBoardText(taskBoardModel(input), width);
@@ -659,7 +659,7 @@ test("只有 Markdown 的任務（沒有 canonical state）也帶 buckets：sess
   const input = fixture({ sessions: [withKey("wait", "idle", 18), withKey("busy", "busy", 1), withKey("ask", "waiting", 3), withKey("perm", "permission", 4)] });
   const { buckets } = taskBoardModel(input);
   assert.deepEqual(buckets.attention.map((row) => [row.key, row.kind, row.name, row.sessionId]), [["pane-ask", "waiting", "ask", "s-ask"], ["pane-perm", "permission", "perm", "s-perm"]]);
-  assert.deepEqual(buckets.sessions.map((row) => [row.key, row.name, row.state]), [["pane-wait", "結帳占用提示", "idle"], ["pane-busy", "補齊測試", "working"]]);
+  assert.deepEqual(buckets.sessions.map((row) => [row.key, row.name, row.state]), [["pane-wait", "結帳優惠提示", "idle"], ["pane-busy", "補齊測試", "working"]]);
   // A line without a live session is listed while unfinished (blocked, or not connected); the finished 匯出格式 is not.
   assert.deepEqual(buckets.lines.map((row) => [row.key, row.name, row.state, row.detail]), [
     ["line:block", "API contract", "blocked", "等後端確認欄位"], ["line:idle", "資源選單", "queued", "核對結果"], ["line:offline", "批次權限", "queued", "確認權限需求"],
