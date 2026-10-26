@@ -45,8 +45,11 @@ worktree-console treats one console as the manager of every session on the machi
 ## Screenshots
 
 <p align="center">
-  <img src="./assets/cover/shots/todo.png" alt="The 待辦 tab: a todo tree with status glyphs, progress bars and a timeline" width="60%">
+  <img src="./assets/screenshots/workline.png" alt="The 工作線 tab: pending decisions, work lines with progress, sessions and dispatched jobs" width="49%">
+  <img src="./assets/screenshots/todo.png" alt="The 待辦 tab: a todo tree with status glyphs, progress bars and a timeline" width="49%">
 </p>
+
+<p align="center"><sub>Sample data from a demo task, rendered from the real panel.</sub></p>
 
 ## Install
 
