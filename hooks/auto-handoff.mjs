@@ -90,7 +90,7 @@ export function readJson(file, fallback) {
   }
 }
 
-function writeJson(file, value) {
+export function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // Readers poll these files from other processes; rename keeps them from seeing a truncated one.
   const temp = `${file}.${process.pid}.tmp`;

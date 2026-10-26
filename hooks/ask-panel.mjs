@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson } from "./auto-handoff.mjs";
+import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, writeJson } from "./auto-handoff.mjs";
 import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
@@ -92,13 +92,24 @@ function ask(root, id, filed) {
 const menuId = (toolUseId, i) => `auq-${toolUseId}-${i}`;
 const menuEntries = (input) => (Array.isArray(input.tool_input?.questions) ? input.tool_input.questions : []);
 
+// Which question each menu entry went to, so a replayed hook answers that one and never files the entry again.
+const LINKS_MAX = 200;
+const linksFile = () => path.join(handoffHome(), "ask-panel-links.json");
+const linkedId = (toolUseId, i) => readJson(linksFile(), {})[menuId(toolUseId, i)] ?? null;
+function link(toolUseId, i, id) {
+  const links = Object.entries({ ...readJson(linksFile(), {}), [menuId(toolUseId, i)]: id }).slice(-LINKS_MAX);
+  writeJson(linksFile(), Object.fromEntries(links));
+}
+
 function preToolUse(input) {
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
   menuEntries(input).forEach((q, i) => {
     const id = menuId(input.tool_use_id, i);
-    if (target.questions.some((x) => x.id === id) || sameOpen(target.questions, q)) return;
-    ask(target.root, id, menuQuestion(q));
+    if (linkedId(input.tool_use_id, i) || target.questions.some((x) => x.id === id)) return;
+    const same = sameOpen(target.questions, q);
+    if (same) link(input.tool_use_id, i, same.id);
+    else if (ask(target.root, id, menuQuestion(q))) link(input.tool_use_id, i, id);
   });
 }
 
@@ -112,10 +123,16 @@ function postToolUse(input) {
     const answer = (Array.isArray(raw) ? raw : [raw]).filter((a) => a !== undefined && a !== null).map((a) => String(a).replace(RECOMMENDED, "").trim()).filter(Boolean).join("、");
     if (!answer) return;
     const id = menuId(input.tool_use_id, i);
-    const own = target.questions.find((x) => x.id === id);
-    const open = own?.status === "open" ? own : own ? null : sameOpen(target.questions, q);
-    if (open) runTask(target.root, ["question", "answer", "--id", open.id, "--answer", answer]);
-    else if (!own && ask(target.root, id, menuQuestion(q))) runTask(target.root, ["question", "answer", "--id", id, "--answer", answer]);
+    const filedId = linkedId(input.tool_use_id, i) ?? (target.questions.some((x) => x.id === id) ? id : null);
+    if (filedId) {
+      if (target.questions.find((x) => x.id === filedId)?.status === "open") runTask(target.root, ["question", "answer", "--id", filedId, "--answer", answer]);
+      return;
+    }
+    const same = sameOpen(target.questions, q);
+    const to = same ? same.id : ask(target.root, id, menuQuestion(q)) ? id : null;
+    if (!to) return;
+    link(input.tool_use_id, i, to);
+    runTask(target.root, ["question", "answer", "--id", to, "--answer", answer]);
   });
 }
 

@@ -115,6 +115,16 @@ test("總指揮已手動登記的同一題不重登，選單的答案記到那�
   assert.equal(c.questions().length, 2);
 });
 
+test("選單回答重送一次，答案仍只記在手動登記的那一題，不另補一筆", (t) => {
+  const c = commander(t);
+  assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", "--id", "q-manual"]).status, 0);
+  const only = { tool_name: "AskUserQuestion", tool_use_id: "toolu_1", tool_input: { questions: [MENU[1]] }, tool_response: { questions: [MENU[1]], answers: { [MENU[1].question]: "要" } } };
+  c.run("pre-tool-use", only);
+  c.run("post-tool-use", only);
+  c.run("post-tool-use", only);
+  assert.deepEqual(c.questions().map((q) => [q.id, q.status, q.answer]), [["q-manual", "answered", "要"]]);
+});
+
 test("兩個選單題裁切後一樣但全文不同，各自登記，答案各記各的", (t) => {
   const c = commander(t);
   const entry = (where) => ({ header: "部署", question: `要不要把這個版本部署到${where}？`, multiSelect: false, options: [{ label: "要", description: "" }, { label: "不要", description: "" }] });
