@@ -64,6 +64,14 @@ are English.
 - 無任務時顯示沿用上游，但已被任務認領的 sessions 禁止操作。登記目錄本身讀不到時 `reason` 非空：看板只顯示原因、不列全機 sessions。單一壞檔逐筆處理：只有 `{task, at}` 的舊格式登記仍認領該任務 receipts、不認領 pane；能指出所屬任務的壞登記／壞 receipt 讓該任務的操作暫停（自己 pane 除外），指不出任務的壞登記讓未認領 sessions 的操作暫停；看板照常顯示並以 `notice` 一行說明。receipt 值 `-` 代表空欄位；`HERDR_SESSION` 未設定時以空字串比對。mutation 被拒回傳 `{ok:false, reason}`。每次送文字、按鍵、建立／關閉 pane、封存、移除 worktree 前，用 `checkMutation()` 重讀來源與 session 身分；不可用先前清單當授權。
 - watcher 以 task path（未綁任務為 `global`）持有鎖；takeover 只動同範圍且程序身分吻合的鎖。任務的 keepalive 與 handoff sessions／notes／events 放在各 home 的 `scopes/<scopeName(key)>/`；global 使用原路徑。快取交棒只接受同範圍 `handing` 紀錄授權的確切 session；Stop hook 仍重查來源、新 pane 與 ownership。保留上游時序、門檻與訊息。
 
+## Ask panel (fork)
+
+- `hooks/ask-panel.mjs` 讓總指揮問 Morgan 的題自己進任務「待回答」：設定 `${AUTO_HANDOFF_HOME}/config.json` 的 `askPanel.enabled`（`enable|disable|status`，預設關）；只在 herdr pane、`consoleRoleFor` 為 bound 時動作，正本是綁定資料夾或其 README 指向的狀態資料夾（`taskIdentity`），須有 `questions`。寫入一律經 `console.mjs task question ask|answer --dir`；任何失敗放行。
+- 選單（PreToolUse／PostToolUse matcher `AskUserQuestion`）：id `auq-<tool_use_id>-<i>`；題目＝header＋最後一句裁 28 格、全文進 `--source`；選項去 ` (Recommended)` 裁 24 格，帶尾巴者為 `--recommend`。已有同題 open（正規化相等、全文包含 ≥6 字的既有題目，或既有來源含全文）不重登，post 改答那一題；沒登記過就補登記成已答。答案取 `tool_response.answers[題目全文]`，label 去 (Recommended)，自由文字照存。
+- UserPromptSubmit：有 open 題就列最多 5 題與確切的 `question answer` 指令；「（中控台」或 `<` 開頭的自動訊息不提醒。
+- Stop：`stop_hook_active`、本回合已開選單或跑過 `question ask` 時放行。偵測只看最後 3 段（純選項段不算數），先剝連結、URL、inline code；以 ?／？ 結尾的句子或「請你選／決定」才算，排除「要繼續嗎」、未對 Morgan 的等待句、下一句「因為…」自答、註明面板上已有的段落。真實紀錄（2026-10-26 兩任總指揮 42 回合）命中 11 次、白擋 1 次；只看最後一段會漏掉問題後面接建議段的真問題。
+- 測試在 `test/ask-panel.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
+
 ## Commander actions (fork)
 
 - `commander-actions.mjs` 只接受已綁定任務、registry 指向自己 pane 且 session 身分吻合的 console；worker 與未綁定 console 不顯示按鈕，指令以繁體中文拒絕。

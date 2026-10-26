@@ -29,6 +29,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ask-panel.mjs\" pre-tool-use",
+            "timeout": 20
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -40,6 +50,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ask-panel.mjs\" post-tool-use",
+            "timeout": 20
+          }
+        ]
       }
     ],
     "Stop": [
@@ -49,6 +69,11 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/auto-handoff.mjs\" stop",
             "timeout": 900
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ask-panel.mjs\" stop",
+            "timeout": 5
           }
         ]
       }
@@ -64,6 +89,11 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context-notice.mjs\" user-prompt",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ask-panel.mjs\" user-prompt",
             "timeout": 5
           }
         ]

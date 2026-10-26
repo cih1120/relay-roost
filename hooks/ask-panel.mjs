@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+// Fork-only: questions a bound commander asks land in the task's 待回答 by themselves.
+// AskUserQuestion menus are filed and answered by the pre/post hooks, a reply that ends on a chat question
+// blocks the Stop once, and every prompt reminds the commander of the open questions. Off until `enable`.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson } from "./auto-handoff.mjs";
+import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
+import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
+
+const SELF = fileURLToPath(import.meta.url);
+const TEXT_MAX = 28;
+const OPTION_MAX = 24;
+const REMIND_MAX = 5;
+// Commanders put a recommendation or a note after the question; the last paragraph alone missed those on real transcripts.
+const CLOSING_PARAS = 3;
+const RECOMMENDED = /\s*\(Recommended\)\s*$/;
+
+const configFile = () => path.join(handoffHome(), "config.json");
+const enabled = () => readJson(configFile(), {}).askPanel?.enabled === true;
+
+// The task state folder of a registered commander bound to a task, or null.
+export function askTarget(sessionId, env = process.env) {
+  if (!enabled() || !env.HERDR_PANE_ID) return null;
+  const role = consoleRoleFor({ handle: env.HERDR_PANE_ID, sessionId: sessionId || env.CLAUDE_CODE_SESSION_ID, env });
+  if (role.kind !== "bound") return null;
+  const root = taskIdentity(role.task, env);
+  const state = readJson(path.join(root, "task-state.json"), null);
+  return Array.isArray(state?.questions) ? { root, questions: state.questions } : null;
+}
+
+export function clip(text, max) {
+  if (displayWidth(text) <= max) return text;
+  let out = "";
+  for (const g of graphemes(text)) {
+    if (displayWidth(out + g) > max - 1) break;
+    out += g;
+  }
+  return `${out}…`;
+}
+
+const oneLine = (text) => String(text ?? "").replace(/[\p{Cc}\p{Zl}\p{Zp}​-‌‎-‏‪-‮⁠-⁯﻿]+/gu, " ").replace(/\s+/g, " ").trim();
+const lastSentence = (text) => oneLine(text).split(/(?<=[。！？!?])\s*/).filter(Boolean).at(-1) ?? "";
+const plainLabel = (label) => oneLine(label).replace(RECOMMENDED, "");
+const normal = (text) => String(text ?? "").normalize("NFC").replace(/[\p{P}\p{S}\s]/gu, "").toLowerCase();
+
+// What one AskUserQuestion entry files: the panel row is header + last sentence; the full wording goes to the source.
+export function menuQuestion(q) {
+  const header = oneLine(q?.header);
+  const last = lastSentence(q?.question);
+  const options = (Array.isArray(q?.options) ? q.options : []).map((o) => oneLine(o?.label)).filter(Boolean);
+  const recommended = options.find((o) => RECOMMENDED.test(o));
+  return {
+    text: clip(header && last ? `${header}：${last}` : header || last, TEXT_MAX),
+    options: options.map((o) => clip(plainLabel(o), OPTION_MAX)),
+    recommend: recommended === undefined ? null : clip(plainLabel(recommended), OPTION_MAX),
+    source: `AskUserQuestion: ${oneLine(q?.question)}`,
+  };
+}
+
+// An open question the commander already filed for the same menu entry.
+export function sameOpen(questions, q, filed = menuQuestion(q)) {
+  const full = normal(q?.question);
+  return questions.find((x) => {
+    if (x.status !== "open") return false;
+    const t = normal(x.text);
+    return t === normal(filed.text) || (t.length >= 6 && full.includes(t)) || (!!full && normal(x.sourceRef).includes(full));
+  }) ?? null;
+}
+
+function task(root, args) {
+  const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", ...args, "--dir", root], { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" });
+  if (run.status !== 0) process.stderr.write(`ask-panel: task ${args.slice(0, 2).join(" ")} 失敗：${(run.stdout || run.stderr || "").trim().split("\n").at(-1)}\n`);
+  return run.status === 0;
+}
+
+function ask(root, id, filed) {
+  const args = ["question", "ask", "--id", id, "--text", filed.text, "--source", filed.source];
+  for (const o of filed.options) args.push("--option", o);
+  if (filed.recommend !== null) args.push("--recommend", filed.recommend);
+  return task(root, args);
+}
+
+const menuId = (toolUseId, i) => `auq-${toolUseId}-${i}`;
+const menuEntries = (input) => (Array.isArray(input.tool_input?.questions) ? input.tool_input.questions : []);
+
+function preToolUse(input) {
+  const target = askTarget(input.session_id);
+  if (!target || !input.tool_use_id) return;
+  menuEntries(input).forEach((q, i) => {
+    const id = menuId(input.tool_use_id, i);
+    if (target.questions.some((x) => x.id === id) || sameOpen(target.questions, q)) return;
+    ask(target.root, id, menuQuestion(q));
+  });
+}
+
+function postToolUse(input) {
+  const target = askTarget(input.session_id);
+  if (!target || !input.tool_use_id) return;
+  const answers = input.tool_response?.answers ?? input.tool_input?.answers;
+  if (!answers || typeof answers !== "object") return;
+  menuEntries(input).forEach((q, i) => {
+    const raw = answers[q?.question];
+    if (raw === undefined || raw === null || !String(raw).trim()) return;
+    const answer = String(raw).replace(RECOMMENDED, "");
+    const id = menuId(input.tool_use_id, i);
+    const own = target.questions.find((x) => x.id === id);
+    const open = own?.status === "open" ? own : own ? null : sameOpen(target.questions, q);
+    if (open) task(target.root, ["question", "answer", "--id", open.id, "--answer", answer]);
+    else if (!own && ask(target.root, id, menuQuestion(q))) task(target.root, ["question", "answer", "--id", id, "--answer", answer]);
+  });
+}
+
+export function reminderText(root, open) {
+  const list = open.slice(0, REMIND_MAX).map((q) => `${q.text}（${q.id}）`).join("；");
+  const more = open.length > REMIND_MAX ? `，另有 ${open.length - REMIND_MAX} 題` : "";
+  return `（中控台自動提醒，不是使用者的新指令）任務待回答 ${open.length} 題：${list}${more}。如果這則訊息是在回答其中一題，先執行 \`node ${quote(CONSOLE_SCRIPT)} task question answer --dir ${quote(root)} --id <id> --answer '<她的原話>'\`，再照答案做事；不是就忽略這則提醒。`;
+}
+
+function userPrompt(input) {
+  const prompt = String(input.prompt ?? "").trim();
+  if (!prompt || prompt.startsWith("（中控台") || prompt.startsWith("<")) return;
+  const target = askTarget(input.session_id);
+  const open = target?.questions.filter((q) => q.status === "open") ?? [];
+  if (open.length === 0) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: reminderText(target.root, open) } }));
+}
+
+function proseLines(text) {
+  const out = [];
+  let fenced = false;
+  for (const line of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    else if (!fenced && !/^\s*>/.test(line)) out.push(line);
+  }
+  return out;
+}
+
+const LINK = /!?\[([^\]]*)\]\([^)\s]*\)/g;
+const URL = /\b[a-z][\w+.-]*:\/\/\S+/gi;
+const CODE = /`[^`\n]*`/g;
+const OPTION_LINE = /^\s*(?:[①-⑳]|[A-Za-z][.)、．]|\d+[.)、．]|[-*•])\s*\S/;
+const ASKS = /[?？]\s*[)）」』*]*$/;
+const PICK = /(?:請|麻煩)(?:你|妳)?(?:選|決定|拍板)/;
+// Not a question for Morgan: the permission-style「要繼續嗎？」, a waiting line, a question answered in the next breath.
+const CONTINUE = /(?:要不要|要我|需要|要)繼續(?:嗎|呢)?\s*[?？]|繼續嗎\s*[?？]|\b(?:continue|proceed)\s*\?/i;
+const WAITING = /等[^，。！？\n]{0,15}?(?:回報|結束|跑完|完成|做完|通知|好了|回來|結果|交回|寫完)/;
+const TO_OWNER = /你|妳|owner/i;
+const ANSWERED = /^(?:因為|是因為|原因是|答案是|就是|because)/i;
+// The commander says the question is already in the panel (「面板上也有」「面板上已登記」).
+const IN_PANEL = /面板[^。！？\n]{0,8}?(?:也有|都有|已登記|登記了|已經登記)/;
+
+// The closing paragraphs of a reply, stripped of links, URLs and inline code; option lists do not use up the count.
+export function closingParagraphs(text, count = CLOSING_PARAS) {
+  const paras = proseLines(text).map((l) => l.replace(LINK, "$1").replace(URL, "").replace(CODE, "")).join("\n")
+    .split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const lines = (p) => p.split("\n").filter((l) => l.trim());
+  let i = paras.length;
+  for (let left = count; i > 0 && left > 0; ) if (!lines(paras[--i]).every((l) => OPTION_LINE.test(l))) left--;
+  return paras.slice(i);
+}
+
+export function chatQuestion(text) {
+  for (const line of closingParagraphs(text).filter((p) => !IN_PANEL.test(p)).flatMap((p) => p.split("\n"))) {
+    const parts = line.split(/(?<=[。！？!?])\s*/).map((s) => s.trim()).filter(Boolean);
+    for (const [i, s] of parts.entries()) {
+      if (PICK.test(s)) return true;
+      if (!ASKS.test(s) || CONTINUE.test(s) || (WAITING.test(s) && !TO_OWNER.test(s))) continue;
+      if (parts[i + 1] && ANSWERED.test(parts[i + 1])) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n") : "");
+const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && textOf(e.message?.content).trim() !== ""
+  && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result"));
+
+// Since the last prompt the commander already opened a menu or ran `question ask` itself.
+export function filedThisTurn(entries) {
+  const start = entries.findLastIndex(realPrompt);
+  return entries.slice(start + 1).some((e) => e.type === "assistant" && Array.isArray(e.message?.content) && e.message.content.some((p) =>
+    p.type === "tool_use" && (p.name === "AskUserQuestion" || (p.name === "Bash" && /\bquestion\s+ask\b/.test(String(p.input?.command ?? ""))))));
+}
+
+function lastAssistantText(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.type === "assistant" && !e.isSidechain) {
+      const t = textOf(e.message?.content).trim();
+      if (t) return t;
+    }
+  }
+  return "";
+}
+
+export function stopReason(root) {
+  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 Morgan，但任務待回答沒有登記這題，面板看不到。如果真的要她回答：用她看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果那不是要她回答的問題，直接結束這一輪。`;
+}
+
+function stop(input) {
+  if (input.stop_hook_active) return;
+  const target = askTarget(input.session_id);
+  if (!target) return;
+  const entries = input.transcript_path ? readEntries(input.transcript_path, true) : [];
+  if (filedThisTurn(entries)) return;
+  const text = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim() ? input.last_assistant_message : lastAssistantText(entries);
+  if (!chatQuestion(text)) return;
+  process.stdout.write(JSON.stringify({ decision: "block", reason: stopReason(target.root) }));
+}
+
+function configure(command) {
+  const c = readJson(configFile(), {});
+  if (command !== "status") {
+    fs.mkdirSync(path.dirname(configFile()), { recursive: true });
+    const tmp = `${configFile()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ ...c, askPanel: { ...c.askPanel, enabled: command === "enable" } }, null, 2));
+    fs.renameSync(tmp, configFile());
+  }
+  console.log(`中控台提問進面板：${enabled() ? "開啟" : "關閉"}（設定檔 ${configFile()}）`);
+}
+
+function readStdin() {
+  try {
+    return JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+const HOOKS = { "pre-tool-use": preToolUse, "post-tool-use": postToolUse, "user-prompt": userPrompt, stop };
+const [command] = process.argv.slice(2);
+if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
+  if (HOOKS[command]) {
+    try { HOOKS[command](readStdin()); }
+    catch (error) { process.stderr.write(`ask-panel: ${error?.message ?? error}\n`); }
+  } else if (["enable", "disable", "status"].includes(command)) configure(command);
+  else {
+    console.log("用法：ask-panel.mjs <pre-tool-use|post-tool-use|user-prompt|stop|enable|disable|status>");
+    process.exit(1);
+  }
+}
