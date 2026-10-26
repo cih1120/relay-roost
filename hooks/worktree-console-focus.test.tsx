@@ -1861,7 +1861,7 @@ test('refined：46 欄以上階段是標頭右側灰色小標，更窄移到底�
     const corner = (await ui.find({ key: `corner:${cards[0]!.key}` }))!.text
     if (header) expect(corner).toBe('acme-storefront')
     else if (cols === 36) expect(corner).toBe('實作中')
-    else expect(corner).toMatch(/^實作中 · claude/)
+    else expect(corner).toMatch(/^實作中 · acme/)
     expect((await ui.find({ key: `corner:${cards[2]!.key}` }))!.text).not.toContain('·')
     await ui.unmount()
   }
