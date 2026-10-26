@@ -7,11 +7,12 @@ export const THEMES = {
   gruvbox: palette('#ebdbb2', '#d5c4a1', '#bdae93', '#928374', '#fbf1c7', '#b8bb26', '#d3869b', '#fe8019', '#83a598', '#ff5c4d', '#282828'),
   light: palette('#394c52', '#4d6267', '#586e75', '#7f8f90', '#1f7a73', '#397900', '#a82b73', '#a34f00', '#1f5fa8', '#b62e32', '#fdf6e3'),
 } satisfies Record<string, ConsoleTheme>
-// This fork's own look, and its default. The name is provisional; rename it here only.
-export const FORK_APPEARANCE = 'fork'
-const APPEARANCES = ['refined', 'classic', FORK_APPEARANCE] as const
+// relay-roost's own look, and its default. `fork`, its name before relay-roost, still selects it.
+export const ROOST_APPEARANCE = 'roost'
+const APPEARANCES = ['refined', 'classic', ROOST_APPEARANCE] as const
+const ALIASES: Record<string, (typeof APPEARANCES)[number]> = { fork: ROOST_APPEARANCE }
 export type Appearance = { appearance: (typeof APPEARANCES)[number]; theme: keyof typeof THEMES; motion: boolean }
-export const DEFAULT_APPEARANCE: Appearance = { appearance: FORK_APPEARANCE, theme: 'neutral', motion: true }
+export const DEFAULT_APPEARANCE: Appearance = { appearance: ROOST_APPEARANCE, theme: 'neutral', motion: true }
 export function loadAppearance(text: string, warnings: string[]): Appearance {
   const result = { ...DEFAULT_APPEARANCE }
   let config: unknown
@@ -22,7 +23,7 @@ export function loadAppearance(text: string, warnings: string[]): Appearance {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return result
   const values = config as Record<string, unknown>
   for (const key of ['appearance', 'theme', 'motion'] as const) {
-    const value = values[key]
+    const value = key === 'appearance' && typeof values[key] === 'string' && Object.hasOwn(ALIASES, values[key]) ? ALIASES[values[key] as string] : values[key]
     if (value === undefined) continue
     const valid = key === 'appearance' ? APPEARANCES.some(name => name === value) : key === 'theme' ? typeof value === 'string' && Object.hasOwn(THEMES, value) : typeof value === 'boolean'
     if (valid) {

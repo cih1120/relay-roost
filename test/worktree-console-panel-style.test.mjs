@@ -93,7 +93,7 @@ async function withPanel(theme, cols, body) {
   let terminal;
   const timer = setTimeout(() => { spawnSync("tmux", ["-L", socket, "kill-server"]); }, 100_000);
   try {
-    terminal = await terminalFixture({ taskBoard: data.taskBoard, commander: data.commander, columns: WINDOW[cols], socket, config: { appearance: "fork", theme, motion: false }, motion: false });
+    terminal = await terminalFixture({ taskBoard: data.taskBoard, commander: data.commander, columns: WINDOW[cols], socket, config: { appearance: "roost", theme, motion: false }, motion: false });
     await terminal.open();
     const snapshot = async (ready = () => true) => {
       for (let i = 0; i < 60; i++) {

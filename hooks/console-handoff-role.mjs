@@ -26,7 +26,7 @@ export function consoleRoleFor({ handle, sessionId, env = process.env } = {}) {
 export const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 export function boundConsoleText(task, consoleScript) {
-  return `你是任務 ${task} 的 worktree-console 中控台，只管這個任務：讀完後先執行 \`node ${quote(consoleScript)} task-bind ${quote(task)}\`（印出的路徑要等於 ${task}；失敗或不同就停下回報，不要啟動中控台），再載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉啟動，第 6 步掛 watcher 時直接加 --takeover。`;
+  return `你是任務 ${task} 的 worktree-console 中控台，只管這個任務：讀完後先執行 \`node ${quote(consoleScript)} task-bind ${quote(task)}\`（印出的路徑要等於 ${task}；失敗或不同就停下回報，不要啟動中控台），再載入 relay-roost:worktree-console skill，照〈硬需求與啟動〉啟動，第 6 步掛 watcher 時直接加 --takeover。`;
 }
 
 export const GLOBAL_CONSOLE_TEXT = "舊 session 登記過 worktree-console 中控台但沒有綁任務，這次交棒不自動接手中控台：除非交棒說明或使用者明確要你當全機中控台，否則不要載入 worktree-console skill、不要掛 watcher。";

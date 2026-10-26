@@ -2369,20 +2369,21 @@ test('設定檔：appearance 明確決定外觀；沒有檔案、沒有這個欄
   // The fork look fills the selected card; upstream frames it, and only refined draws the status cell.
   const look = async () => {
     const card = await ui.find({ key: 'card:perm@1' })
-    if (Object.values(BOARD_PALETTES).some(palette => palette.SEL === card?.props.backgroundColor) && card?.props.borderStyle === undefined) return 'fork'
+    if (Object.values(BOARD_PALETTES).some(palette => palette.SEL === card?.props.backgroundColor) && card?.props.borderStyle === undefined) return 'roost'
     if (card?.props.borderStyle !== 'double') return undefined
     return (await ui.find({ key: 'status:perm@1' })) ? 'refined' : 'classic'
   }
-  expect(await look()).toBe('fork')
+  expect(await look()).toBe('roost')
   for (const [config, expected] of [
-    [{}, 'fork'],
-    [{ theme: 'dracula' }, 'fork'],
-    [{ motion: false }, 'fork'],
-    [{ theme: 'gruvbox', motion: false, other: 1 }, 'fork'],
-    [{ appearance: 'fork' }, 'fork'],
+    [{}, 'roost'],
+    [{ theme: 'dracula' }, 'roost'],
+    [{ motion: false }, 'roost'],
+    [{ theme: 'gruvbox', motion: false, other: 1 }, 'roost'],
+    [{ appearance: 'roost' }, 'roost'],
+    [{ appearance: 'fork' }, 'roost'],
     [{ appearance: 'refined' }, 'refined'],
     [{ appearance: 'classic' }, 'classic'],
-    [{ appearance: 'fork', theme: 'dracula' }, 'fork'],
+    [{ appearance: 'fork', theme: 'dracula' }, 'roost'],
   ] as const) {
     appearanceConfig.set(w, config)
     await openPane($)
@@ -2392,11 +2393,11 @@ test('設定檔：appearance 明確決定外觀；沒有檔案、沒有這個欄
   appearanceConfig.set(w, { appearance: '錯誤外觀' })
   await openPane($)
   await openPane($)
-  expect(await look()).toBe('fork')
-  expect(w.toasts).toEqual(['config.json 的 appearance 不認得：錯誤外觀，改用 fork'])
+  expect(await look()).toBe('roost')
+  expect(w.toasts).toEqual(['config.json 的 appearance 不認得：錯誤外觀，改用 roost'])
   appearanceConfig.delete(w)
   await openPane($)
-  expect(await look()).toBe('fork')
+  expect(await look()).toBe('roost')
   await ui.unmount()
 })
 

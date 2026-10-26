@@ -192,6 +192,8 @@ test("手動觸發：輸入 /worktree-console:handoff 時用量沒過門檻、�
   assert.equal(s.run("stop").out, "", "交棒後同一次指令不再觸發");
   const again = scenario([user("<command-name>/handoff</command-name>"), reply(HAIKU, 5_000)], { orca: false });
   assert.equal(again.run("stop").json.decision, "block", "/handoff 簡寫也算");
+  const renamed = scenario([user("<command-name>/relay-roost:handoff</command-name>"), reply(HAIKU, 5_000)], { orca: false });
+  assert.equal(renamed.run("stop").json.decision, "block", "/relay-roost:handoff 也算");
 });
 
 test("保底產檔：擋下要求寫說明後連續 2 次停下仍沒有交棒檔，hook 自己產一份並照樣交棒", async () => {
@@ -376,7 +378,7 @@ test("takeoverInstruction：bound 寫出 task-bind 絕對指令與任務路徑�
   assert.ok(text.startsWith(TAKEOVER_HEAD) && text.includes(NOTE));
   assert.ok(text.includes(`你是任務 ${TASK} 的 worktree-console 中控台`));
   assert.ok(text.includes(`node ${SCRIPT} task-bind '${TASK}'`), "絕對路徑的 task-bind 指令（任務路徑含空白所以加引號）");
-  assert.ok(text.indexOf("task-bind") < text.indexOf("載入 worktree-console:worktree-console skill"));
+  assert.ok(text.indexOf("task-bind") < text.indexOf("載入 relay-roost:worktree-console skill"));
   assert.match(text, /失敗或不同就停下回報，不要啟動中控台/);
   assert.match(text, /第 6 步掛 watcher 時直接加 --takeover/);
   assert.doesNotMatch(text, /引用完照交棒說明的下一步接著做/, "中控台接手後不再要求照下一步做事");
@@ -401,7 +403,7 @@ test("takeoverInstruction：登記過但沒綁任務＋cache＋待答問題 → 
 test("takeoverInstruction：Orca 的 legacy 中控台角色與上游文字逐字相同，沒登記的 legacy 等於 none", () => {
   const upstream = `${legacyInstruction({ note: NOTE }).replace("引用完照交棒說明的下一步接著做。", "")}`.replace(/(依交棒說明」[^。]*。)$/, "$1");
   const text = takeoverInstruction({ note: NOTE, role: { kind: "legacy", console: true } });
-  assert.ok(text.endsWith("你是 worktree-console 中控台：讀完後載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。"));
+  assert.ok(text.endsWith("你是 worktree-console 中控台：讀完後載入 relay-roost:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。"));
   assert.ok(text.startsWith(upstream));
   assert.equal(takeoverInstruction({ note: NOTE, role: { kind: "legacy", console: false } }), legacyInstruction({ note: NOTE }));
 });

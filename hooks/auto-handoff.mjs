@@ -62,7 +62,7 @@ const DEFAULT_RATIO = 0.4;
 const NOTE_STOPS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const NATIVE_1M = /claude-(opus-4-[78]|opus-5|sonnet-5|fable-5|mythos)/i;
-const MANUAL_COMMAND = /<command-name>\/(?:worktree-console:)?handoff<\/command-name>/;
+const MANUAL_COMMAND = /<command-name>\/(?:relay-roost:|worktree-console:)?handoff<\/command-name>/;
 const GOAL_SET = /Goal set/;
 const GOAL_EVIDENCE = "收工前須在本 session 重新執行並貼出 `/goal` 全部證據";
 const UNSUPPORTED = "自動交棒只支援 Orca 與 herdr：這個終端機兩者都不是（沒有 HERDR_ENV=1，也沒有 ORCA_TERMINAL_HANDLE），沒辦法自動開新 session。";
@@ -372,7 +372,7 @@ export function takeoverInstruction({ note, question, goal, role = { kind: "none
     return `${TAKEOVER_HEAD}先完整讀 ${note} 。讀完後第一則回覆只原樣貼出交棒說明最後〈待答問題（原文）〉那段，不加任何前言、說明或結語，貼完就停下等使用者回答，回答後再照交棒說明接著做。`;
   }
   const parts = [`${TAKEOVER_HEAD}先完整讀 ${note} ，第一則回覆先用兩三句引用交棒說明裡的進度與下一步（標明「依交棒說明」），不要回頭問說明裡已經講清楚的事。`];
-  if (legacy) parts.push("你是 worktree-console 中控台：讀完後載入 worktree-console:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。");
+  if (legacy) parts.push("你是 worktree-console 中控台：讀完後載入 relay-roost:worktree-console skill，照〈硬需求與啟動〉重新啟動，第 6 步掛 watcher 時直接加 --takeover。");
   else if (isConsole) parts.push(boundConsoleText(role.task, consoleScript));
   else if (role.kind === "global") parts.push(GLOBAL_CONSOLE_TEXT);
   if (question) parts.push("交棒說明最後有〈待答問題（原文）〉：引用完先把那段原文原樣重問使用者，等使用者回答再繼續，不要自己往下做。");

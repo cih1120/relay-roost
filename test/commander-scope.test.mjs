@@ -471,7 +471,7 @@ test("綁定任務且登記過的中控台交棒：新 pane 在送出接手指�
   assert.ok(prompt.registryHandles.includes(ev.newHandle), "送出接手指令時新 pane 已在 registry");
   assert.equal(h.taskOf(ev.newHandle), f.taskA);
   assert.match(prompt.text, new RegExp(`你是任務 .*任務 A.* 的 worktree-console 中控台`));
-  assert.match(prompt.text, /task-bind[\s\S]*載入 worktree-console:worktree-console skill[\s\S]*--takeover/);
+  assert.match(prompt.text, /task-bind[\s\S]*載入 relay-roost:worktree-console skill[\s\S]*--takeover/);
   assert.deepEqual(h.consoles().sort(), ["w9:p9", ev.newHandle].sort());
   assert.equal(ev.isConsole, true);
 });

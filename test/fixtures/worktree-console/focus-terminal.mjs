@@ -83,7 +83,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   const capture = () => tmux("capture-pane", "-p", "-t", "fixture:0.0");
   const plain = text => text.replace(/\x1b\[[0-9;:]*m/g, "");
   // The prompt row is empty, and inside the panel the selected row (framed upstream, barred in the fork look) holds the inverse focus run.
-  const forkLook = !!taskBoard || (config.appearance ?? "fork") === "fork";
+  const forkLook = !!taskBoard || ["roost", "fork"].includes(config.appearance ?? "roost");
   const ready = () => {
     const lines = tmux("capture-pane", "-p", "-e", "-t", "fixture:0.0").split("\n");
     const text = lines.map(plain);

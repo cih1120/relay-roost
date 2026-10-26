@@ -215,7 +215,7 @@ async function sessionStep(terminal, key, card) {
 // In the fork look the selected card carries its 查看問題 button right after its name: every move reshapes the ring
 // under the index the engine keeps.
 test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移動後選中卡逐步正確，焦點反白只在選中的卡名上", { timeout: 60_000 }, async () => {
-  const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
+  const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "roost" });
   try {
     await terminal.open();
     for (const [key, card] of [["w", "reply0"], ["Down", "reply1"], ["Down", "reply2"], ["Up", "reply1"], ["Up", "reply0"], ["q", "reply0"], ["Down", "reply1"], ["Up", "reply0"]])
@@ -228,7 +228,7 @@ test("真實終端：魔改版外觀的 session 分頁，切分頁與上下移�
 // A poll that takes a row away shifts every button after it, while the engine keeps the place it had.
 for (const dense of [false, true]) {
   test(`真實終端：魔改版外觀${dense ? "密集模式" : ""}的 session 分頁，輪詢拿掉前一張卡或選中的卡後焦點在選中的卡名，下一個 ↓ 只移一張`, { timeout: 120_000 }, async () => {
-    const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "fork" });
+    const terminal = await terminalFixture({ counts: [4, 6, 0, 0], columns: 151, appearance: "roost" });
     try {
       await terminal.open();
       await sessionStep(terminal, "w", "reply0");

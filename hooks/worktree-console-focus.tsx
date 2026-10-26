@@ -3,7 +3,7 @@ import { BOARD_THEME, PILL, RAIL_THEME, applyBoardTheme } from './board-theme.ts
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
-import { loadAppearance, DEFAULT_APPEARANCE, FORK_APPEARANCE, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
+import { loadAppearance, DEFAULT_APPEARANCE, ROOST_APPEARANCE, THEMES, type Appearance, type ConsoleTheme } from './console-theme.ts'
 import { statusCell, columns, truncateColumns } from './status-view.ts'
 
 type Session = {
@@ -274,7 +274,7 @@ let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
 // Either switch can veto the fork animations: `focus.motion` is a per-payload flag, config.json's `motion` is the user's setting. Neither can turn them back on over the other.
 const forkMotion = () => focus.motion !== false && appearance.motion
-const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
+const forkView = () => !!focus.taskBoard || appearance.appearance === ROOST_APPEARANCE
 const warned = new Set<string>()
 let timelineOpen = false
 let taskSel: string | null = null

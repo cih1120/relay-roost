@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: 立刻把目前的 Claude Code session 交棒給新 session：先寫交棒說明，Orca 或 herdr 內自動開新分頁接手並關掉舊的，兩者以外只寫說明並提示。也管自動交棒（context 用到上限一定比例時自動換手）的開關與比例。Use when 使用者輸入 /worktree-console:handoff、說「現在交棒」「換新 session 接手」「handoff now」，或要開關、調整自動交棒。
+description: 立刻把目前的 Claude Code session 交棒給新 session：先寫交棒說明，Orca 或 herdr 內自動開新分頁接手並關掉舊的，兩者以外只寫說明並提示。也管自動交棒（context 用到上限一定比例時自動換手）的開關與比例。Use when 使用者輸入 /relay-roost:handoff、說「現在交棒」「換新 session 接手」「handoff now」，或要開關、調整自動交棒。
 ---
 
 # Handoff
@@ -9,7 +9,7 @@ description: 立刻把目前的 Claude Code session 交棒給新 session：先�
 
 交棒的實際流程由本 plugin 的 Stop hook（`hooks/auto-handoff.mjs`）執行，這個 skill 只負責觸發與設定。
 
-## 手動交棒（使用者輸入 `/worktree-console:handoff`）
+## 手動交棒（使用者輸入 `/relay-roost:handoff`）
 
 不要開始新的工作，也不要自己寫交棒說明：用一句話回「收到，結束這一輪後開始交棒」就結束這一輪。Stop hook 會擋下並告訴你交棒說明要寫到哪個檔、要寫哪些內容，照它做即可。用量沒到門檻、自動交棒沒開啟也照樣交棒。
 
