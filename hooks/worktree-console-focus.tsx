@@ -1295,6 +1295,10 @@ export const register: Register = on => {
         form?.[2] && <Text key="rule-unit" color={BOARD_THEME.text3}>{form[2]}</Text>,
       ]
     }
+    // These sit after everything else the pane draws: the host walks ↑↓ through every Button, drawn or not, and the ring has no place for them.
+    const taskTabKeys = <Box key="tab-keys" height={0} overflow="hidden" flexShrink={0}>
+      {TASK_TABS.map(item => <Button key={`tab-key:${item.id}`} hotkey={item.key} label="" plain onPress={() => pickTaskTab(item.id)} />)}
+    </Box>
     const taskTabs = (above: RuleMark) => {
       const labels = TASK_TABS.map(item => item.id === 'todo' ? `${item.label} ${todoLayout().live.length}` : item.label)
       const active = Math.max(0, TASK_TABS.findIndex(item => item.id === tab))
@@ -1319,9 +1323,6 @@ export const register: Register = on => {
           <Text color={BOARD_THEME.text3}>{'─'.repeat(left)}</Text>
           <Text color={BOARD_THEME.ornament}>{`┘${' '.repeat(span - 2)}└`}</Text>
           {ruleTail(Math.max(0, cols - left - span), above)}
-        </Box>
-        <Box key="tab-keys" height={0} overflow="hidden" flexShrink={0}>
-          {TASK_TABS.map(item => <Button key={`tab-key:${item.id}`} hotkey={item.key} label="" plain onPress={() => pickTaskTab(item.id)} />)}
         </Box>
       </Box>
     }
@@ -1506,6 +1507,7 @@ export const register: Register = on => {
           <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`視窗太矮（${bodyRows} 列，最少 ${minRows}）`, cols)}</Text></Box>
           {taskTabs({ arrow: '↓', n: 0, show: false })}
           {commanderStrip()}
+          {taskTabKeys}
         </Box>
       }
       const text = (key: string, value: string, color: string = BOARD_THEME.text1, bold = false, backgroundColor?: string) => (
@@ -1741,6 +1743,7 @@ export const register: Register = on => {
             ? [<Text key="t" color={BOARD_THEME.text3}>t 工作線 · Enter 展開／收合</Text>]
             : [<Text key="t" color={BOARD_THEME.text3}>t 工作線 · g 待辦</Text>])}
           {hotkeys}
+          {taskTabKeys}
         </Box>
       }
       if (tab === 'todo') {
