@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 任務面板：選中最後一張卡後用滾輪往上捲，下一次輪詢不再把窗口拉回底部；滾輪捲動後輪詢不移動窗口，選取再移動才重新跟隨。
 - 未綁任務的面板遇到 `console.mjs focus` 單次失敗不再整個清空：保留最後一次的面板並在底部操作列提示「~ 資料 N 分前」，連續失敗 3 次才清空，任何一次成功即歸零。
 - 魔改版（`fork`）外觀現在遵守 `config.json` 的 `motion: false`：所有動畫（待授權呼吸、待回答交替、新到閃爍、進度滑動、handoff 撰寫中）一併停止；README 與 FORK.md 的說明及外觀範例同步（範例改為預設的 `fork`）。
 - 本 session 還有外派（dispatch.sh）在跑時，自動交棒（手動、context、快取三種觸發；Orca 與 herdr）與訪談轉執行都不啟動接手 session：不認領、不開新分頁、不關舊分頁，印出逐筆外派清單，外派結束後同一個觸發再停一次即照常交棒。查詢結果無法確認也擋下；不因 `waitForBackground` 的延後次數或時間放行。watcher 的快取交棒遇到外派先暫緩並每輪重查，外派結束才送出一次。需設定 `dispatchRuntime`（或環境變數 `AUTO_HANDOFF_DISPATCH_RUNTIME`），或預設路徑 `~/Documents/GitHub/acme-storefront/scripts/lib/dispatch_runtime.py` 存在；都沒有時行為與以前完全相同。

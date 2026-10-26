@@ -213,6 +213,9 @@ let tab: Tab = 'pending'
 let sel: string | null = null
 let top = 0
 let follow = true
+// A poll keeps the selection in view while rows move around it, but never after the wheel moved the window: that wins until the selection itself moves.
+let pollFollow = false
+let userScrolled = false
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
 // `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
@@ -677,7 +680,7 @@ async function apply($: EngineInterface, next: Focus) {
   const sameBoard = (focus.taskBoard?.key ?? 'global') === (next.taskBoard?.key ?? 'global')
   // The window keeps its block offset across a poll while rows inserted above push the selection down, out of the list.
   // A selection that was inside the window stays there; one the wheel scrolled out of view is left where it was.
-  if (sameBoard && selectionInWindow()) follow = true
+  if (sameBoard && selectionInWindow()) pollFollow = true
   if (!sameBoard) {
     previousSessions = null
     previousCards = null
@@ -991,6 +994,7 @@ export const register: Register = on => {
     if (focus.active && taskWindow && (tab === 'task' || tab === 'todo')) {
       const { heights, avail } = taskWindow
       const page = !e.pointer && Math.abs(e.by) >= e.bodyRows
+      userScrolled = true
       // The render clamps to the end of its own window, whose height can change as the legend follows what scrolls in.
       top = Math.max(0, Math.min(heights.length - 1, top + Math.sign(e.by) * (page ? Math.max(1, windowEnd(heights, top, avail) - top) : 1)))
       $.ui.invalidate('ui.render')
@@ -1695,7 +1699,8 @@ export const register: Register = on => {
         const target = chosenKey === null ? -1 : blocks.findIndex(block => block.select === chosenKey)
         const lastSelectable = blocks.reduce((last, block, i) => block.select === undefined ? last : i, -1)
         const avail = room
-        if (follow && target >= 0) {
+        const reveal = follow || (pollFollow && !userScrolled)
+        if (reveal && target >= 0) {
           const selectables = blocks.flatMap((block, i) => block.select === undefined ? [] : [i])
           const extent = blocks[target]!.extent ?? 0
           revealBlock(heights, avail, { start: target, extent, next: selectables.find(i => i > target + extent) ?? -1, first: target === selectables[0], last: target === lastSelectable })
@@ -1706,7 +1711,9 @@ export const register: Register = on => {
         for (const block of blocks.slice(from, to)) block.seen?.()
         for (const row of buckets.attention) visibleTasks.push({ key: row.key } as PanelCard)
         taskWindow = { heights, avail, span, target }
+        if (follow) userScrolled = false
         follow = false
+        pollFollow = false
         syncAnimation($, true)
         const at = (drawing += 1)
         if (repin) {
