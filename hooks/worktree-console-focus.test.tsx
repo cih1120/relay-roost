@@ -2813,6 +2813,13 @@ test('空的區段仍印標題、沒有待決時不畫框', async ($, on) => {
   await ui.unmount()
 })
 
+test('標頭徽章文字用配色的 pillText，鍵位列文字用 text3', async ($, on) => {
+  const { ui } = await demoUi($, on, 80, 40)
+  expect((await textNode(ui, '✷ acme-storefront')).props.color).toBe(BOARD_THEME.pillText)
+  for (const label of ['d 密集', 'l 圖例', 'v 操作']) expect((await textNode(ui, label)).props.color).toBe(BOARD_THEME.text3)
+  await ui.unmount()
+})
+
 test('沒有 buckets 的狀態（舊 payload）也能畫，三個區段都是空的', async ($, on) => {
   const { ui } = await demoUi($, on, 80, 40, {}, { buckets: undefined })
   expect(await ui.find({ key: 'task-label:外派' })).toBeDefined()

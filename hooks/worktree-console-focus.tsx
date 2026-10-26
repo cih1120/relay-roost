@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { BOARD_THEME, RAIL_THEME, applyBoardTheme } from './board-theme.ts'
+import { BOARD_THEME, PILL, RAIL_THEME, applyBoardTheme } from './board-theme.ts'
 import { statusIcon, eventIcon, todoIcon, type EventKind, type Status, type IconStatus, type StatusGlyph } from './status-icon.ts'
 import { displayWidth as width, graphemes } from '../skills/worktree-console/scripts/display-width.mjs'
 import { TODO_GLYPHS, STAR } from '../skills/worktree-console/scripts/fork-glyphs.mjs'
@@ -348,7 +348,6 @@ const legendPairs = () => [
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
 const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務']
-const PILL = '#7c4a5c'
 const BAR = 20
 type BarPart = [string, string]
 // Six-cell status word: the ideographic space pads a two-character word the way the demo does.
@@ -1557,7 +1556,7 @@ export const register: Register = on => {
       const pill = cut((model.name.split(/[｜|│]/)[0] ?? '').trim(), Math.max(1, cols - width(clock) - 6))
       const header = <Box key="task-header" flexDirection="row" height={1} width={cols} flexShrink={0}>
         <Text color={PILL}>▐</Text>
-        <Text color={BOARD_THEME.ornament} backgroundColor={PILL}>{`✷ ${pill}`}</Text>
+        <Text color={BOARD_THEME.pillText} backgroundColor={PILL}>{`✷ ${pill}`}</Text>
         <Text color={PILL}>▌</Text>
         <Text>{' '.repeat(Math.max(1, cols - 2 - width(`✷ ${pill}`) - width(clock)))}</Text>
         <Text color={BOARD_THEME.text3}>{clock}</Text>
@@ -1662,11 +1661,11 @@ export const register: Register = on => {
       }
       const keyRows = (second: unknown) => <Box key="task-keys" flexDirection="column" height={2} width={cols} flexShrink={0}>
         <Box key="task-keys-1" flexDirection="row" height={1} width={cols}>
-          <Button key="density" label="d 密集" plain dimColor onPress={() => toggle('dense')} />
+          {rowLabel('density', 'd 密集', BOARD_THEME.text3, false, () => toggle('dense'))}
           {quiet('sep1', ' · ')}
-          <Button key="legend" label="l 圖例" plain dimColor onPress={() => toggle('legend')} />
+          {rowLabel('legend', 'l 圖例', BOARD_THEME.text3, false, () => toggle('legend'))}
           {quiet('sep2', ' · ')}
-          <Button key="detail-mode" label="v 操作" plain dimColor onPress={() => toggleActions()} />
+          {rowLabel('detail-mode', 'v 操作', BOARD_THEME.text3, false, () => toggleActions())}
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>
