@@ -1,167 +1,104 @@
-> **Language note:** the skills, their prompts and everything the console prints are in Traditional Chinese (zh-TW). This README is in English; translation is planned.
+<p align="center">
+  <img src="./assets/cover/cover@2x.png" alt="relay-roost: One key answers every session." width="100%">
+</p>
 
-<h1 align="center">worktree-console</h1>
+<h1 align="center">relay-roost</h1>
+
+<p align="center"><b>One commander session for every Claude Code worker: it starts them, watches them, brings every question to you, and relays the work when a context fills up.</b></p>
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#usage">Usage</a> ·
-  <a href="#customizing-the-console-prompt">Customizing</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="./docs/configuration.md">Configuration</a> ·
   <a href="#development">Development</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
-  <a href="./LICENSE">MIT License</a>
+  <a href="#credits-and-license">Credits</a>
 </p>
 
-<p align="center"><b>Run a dozen Claude Code sessions from one: a console that starts them, watches them, and brings every question to you.</b></p>
+> **Language note:** the skills, their prompts and everything the console prints are in Traditional Chinese (zh-TW). This README is in English; a short 繁體中文 summary is [at the end](#繁體中文簡介).
 
-worktree-console is a Claude Code plugin. You open it in one tab of [Orca](https://github.com/stablyai/orca) or [herdr](https://github.com/herdrdev/herdr), and that session becomes the console for every worktree and Claude Code session across all your repos.
+relay-roost is a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) plugin. Open it in a tab of [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca) and that session becomes the **commander** of a task: it opens worktrees and worker sessions, follows them, puts their questions in front of you one at a time, and shows the whole task as a board of work lines and todos.
 
-- **Hand it a ticket, get a running session.** Give it a Linear ticket (or just a task). It reads the ticket, finds the parent ticket, proposes a repo and branch name, and after you confirm it creates the worktree and starts a Claude Code session there.
-- **Sessions report back by themselves.** A watcher follows every session. When one stops to ask something, finishes, or needs a permission, the console tells you which ticket it is and what it wants.
-- **Focus mode: one question at a time, answered with one key.** A band above your input box always shows the current question with its options. Answer `b` and the console sends what that session expects (`B`, `2`, or the right menu item). Other questions wait in a queue (`1`–`5` to jump, `8` to put one off, `0` for a side panel with every session as a card). A full report prints straight into the chat without spending tokens, only when you press `9` (or click the tag, or the card's 「查看問題」). Focus mode needs a Claude Code build with mods (plugin function hooks), plus the separate `focus-show` plugin from this marketplace.
-- **One board for everything.** `現在狀況` prints a table per repo: status, ticket, summary, stage (not started, planning, implementing, pushed) and the latest activity, so you can see where every session is.
-- **Direct, close and archive from one place.** Send instructions to any session by ticket, close a worktree when its branch is merged, or archive sessions you want out of sight.
-- **Automatic handoff.** When a session's context fills past a threshold, or its prompt cache is about to expire while you are away, it writes a handoff note and a fresh session takes over in a new tab. `/worktree-console:handoff` does it on demand.
-- **Context usage notices (off by default).** Turn it on and a session that crosses 30%, 50% or 70% of its real context window is told so, once per band, so a background or headless session can wrap up before the window fills. `node hooks/context-notice.mjs enable`, and `bands 20,40,60` to change the bands.
-- **A log of how you work.** Every console and session event is recorded under `~/.worktree-console/`, so you can look back at what was started, asked and answered.
-- **Make it yours.** On startup the console reads a prompt file you can replace with your own, to add console rules or to have every session interview you before it codes. See [Customizing the console prompt](#customizing-the-console-prompt).
+It is derived from [worktree-console](https://github.com/chriskang0917/worktree-console) by [Chris Kang](https://github.com/chriskang0917) and keeps its core design: a script-first console, a watcher that reports on its own, and a focus band you answer with one key. relay-roost adds the parts needed when **several tasks, each with its own commander, run on the same machine**.
+
+## Why
+
+worktree-console treats one console as the manager of every session on the machine. In practice, one task usually has one commander and a few workers, and several such tasks run side by side. relay-roost scopes everything to the task:
+
+- a commander sees and touches only its own task's sessions, never another commander's workers;
+- the task itself (items, reports, decisions, open questions) lives in a task folder with a canonical `task-state.json`, so progress survives sessions, handoffs and restarts;
+- long-running commanders stay warm and hand themselves off before their context runs out, without losing work that is still running in the background.
+
+## Features
+
+- **Commander console.** Give it a ticket or a task and it proposes a repo and branch, creates the worktree and starts a worker session there. Send instructions to any worker, close a worktree once its branch is merged, or archive sessions you want out of sight.
+- **Focus band, one key per answer.** A band above your input box always shows the current question with its options. Press `b` and the console sends what that session expects (`B`, `2`, or the right menu item). Other questions queue behind it; `9` prints the full report into the chat without spending tokens.
+- **Task board in the side panel.** `0` opens a panel with two tabs. **工作線** (work lines) lists every worker with a live status, unverified reports (★) and pending decisions. **待辦** (todos) draws the task's items as a tree, like a git graph, with a progress summary and a timeline of committed events.
+- **Readable at a glance.** Each state has its own glyph and colour: ✳ working, ◊ waiting for your answer, ⊛ waiting for permission, ! blocked, ⍚ awaiting acceptance, ➞ in progress, ◦ todo, ✓ done. Only the states that need you move, and never more than a few at once. `l` shows a legend of the glyphs currently on screen.
+- **Task state you can trust.** Items, attempts, reports and acceptance are transactions on `task-state.json`. Reading a report (ack) is not the same as accepting it; completion propagates from small items to their parents. `board.md` and the other Markdown views are generated snapshots.
+- **Watcher.** A watcher follows every session in scope. When one stops to ask something, finishes, or needs a permission, the commander tells you which task line it is and what it wants.
+- **Automatic handoff (relay).** When a session's context passes a threshold, or its prompt cache is about to expire while you are away, it writes a handoff note and a fresh session takes over in a new tab with the next version of the same name. It waits while the session still has background agents or dispatched jobs running, so nothing in flight is orphaned.
+- **Commander actions.** Pin keeps an idle commander warm, Ping nudges it once, and "leave a handoff" asks it to write `handoff-v<N>.md` for the next session, all from buttons on the panel.
+- **Ownership safeguards.** Every action that types into a session, opens or closes a pane, archives, or removes a worktree re-checks which task owns the target right before it runs. Sessions claimed by another task are shown but never touched.
+- **Themes.** Dracula (default), Gruvbox and Light palettes, shared by the panel, the focus band and the commander buttons.
+
+## Screenshots
+
+<p align="center">
+  <img src="./assets/cover/shots/todo.png" alt="The 待辦 tab: a todo tree with status glyphs, progress bars and a timeline" width="60%">
+</p>
 
 ## Install
 
 Requirements:
 
-- [Orca](https://github.com/stablyai/orca) or [herdr](https://github.com/herdrdev/herdr). The console only runs inside one of their tabs.
+- [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). The console runs inside one of their tabs.
 - [Node.js](https://nodejs.org/) 20 or later.
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Focus mode also needs a build with mods.
+- Claude Code. The focus band and side panel need a build with mods (plugin function hooks).
 - Optional: Linear access through Orca (`orca linear …`) for ticket kickoff.
 
 In Claude Code:
 
 ```text
-/plugin marketplace add chriskang0917/worktree-console
-/plugin install worktree-console@worktree-console
-/plugin install focus-show@worktree-console
+/plugin marketplace add cih1120/relay-roost
+/plugin install relay-roost@relay-roost
+/plugin install focus-show@relay-roost
 ```
 
-`focus-show` is only needed for focus mode.
+`focus-show` is the `/focus-show` command that prints the band's current report; it is only needed for focus mode.
 
-## Usage
+relay-roost and worktree-console provide the same skills and hooks, so enable one of them at a time.
 
-Open Claude Code in an Orca or herdr tab inside one of your repos, then:
+## Quick start
+
+Open Claude Code in a herdr or Orca tab inside one of your repos, then say:
 
 | Say | What happens |
 | --- | --- |
-| `/worktree-console:worktree-console` or `開中控台` | Starts the console: board, archived sessions, watcher |
-| `<ticket>`, e.g. `PROJ-123` | Aligns on the ticket, then starts a worktree and session after you confirm |
+| `開中控台` | Starts the console: board, archived sessions, watcher |
+| `建立<名稱>任務：<item>、<item>` | Creates a task folder with items and completion criteria, and binds this tab to it |
+| `<ticket>`, e.g. `PROJ-123` | Aligns on the ticket, then starts a worktree and worker after you confirm |
 | `現在狀況` | Prints the board |
-| `<ticket> 詳情` | Shows what that session has been doing |
-| `b`, or any reply | Answers the question currently on the focus band |
+| `看待辦` | Prints the todo tree and timeline |
+| `b`, or any reply | Answers the question on the focus band |
 | `關掉 <ticket>` | Checks the worktree is safe to remove, then closes it |
-| `清理 branch` or `prune` | Lists local branches and worktrees as CANDIDATE or KEEP (merged or squash-merged, with the reason); deletes only after you confirm |
-| `/worktree-console:handoff` | Hands the current session over to a fresh one |
+| `/relay-roost:handoff` | Hands the current session over to a fresh one |
 
-State lives in `~/.config/worktree-console/` (console registry, focus state, archive, settings and your own `prompt.md`), `~/.config/claude-handoff/` (handoff settings and notes) and `~/.worktree-console/` (the activity log). The Linear token, when used, is kept in the macOS keychain under `worktree-console-linear`.
+Task mode is opt-in; nothing changes for plain sessions until you create or bind a task. See [Configuration](./docs/configuration.md) for task locations, themes, the console prompt and handoff options.
 
-## Customizing the console prompt
+## How it relates to worktree-console
 
-Every time the console starts, it reads one prompt file in full and follows it. The built-in one is nearly empty. To use your own:
-
-1. Copy it to `~/.config/worktree-console/prompt.md` (under `$WORKTREE_CONSOLE_HOME` if you set it). Start from [`templates/prompt.md`](./templates/prompt.md) if you want the interview, or from `skills/worktree-console/references/prompt.md` if you don't.
-2. Edit it. When this file exists the console reads only it, never the built-in one, and plugin updates never touch it.
-3. Restart the console. `node <plugin>/skills/worktree-console/scripts/console.mjs prompt` prints which file is in use, whether it is yours, and whether it has an interview section.
-
-The file has up to two sections, by heading:
-
-- `## 中控台`: extra rules for the console itself, in plain language.
-- `## 需求訪談` (the interview): if this section exists, every ticket starts with an interview before any coding; without it, sessions start coding right away. You can still say "interview this one" or "skip the interview" for a single ticket while aligning.
-
-During an interview the new session reads your `## 需求訪談` section, asks you questions until the goal is settled, writes a goal file, and stops. The console relays each question to you, then hands the goal to a fresh session to build it. Whatever you write in the section, keep these, or the console loses track:
-
-- **Question format.** Ask one question at a time, in plain text (no menus), in this shape. The focus band reads the options from it, and an answer like `b` is sent back by letter.
-
-  ```text
-  **第 N 題：<question>？**
-
-  <optional background>
-
-  - **a.** <option>: <explanation>
-  - **b.** <option>: <explanation>
-
-  建議：<letter>, <reason>
-  ```
-
-  Options use lowercase `a`, `b`, `c`. Put nothing after the options except the `建議：` (recommendation) line.
-- **Goal file.** Write it to `.goals/<slug>.md` in the main checkout, using the slug the first message gives. The handoff turns its `**驗收準則**` (acceptance criteria) list into the checks the building session must show, skipping items marked 🔧 (no test yet) or ⚠️ (needs a human), and fills in the `**實作方案**` (approach) line.
-- **Finish line.** When the goal is settled, reply with only `定稿完成：<absolute path of the goal file>` and wait. The console takes it from there.
-
-`templates/prompt.md` is a complete working example: what to ask about, how to write testable acceptance criteria, and the goal file layout.
-
-## Fork notes
-
-### 三步開始待辦線圖
-
-1. 說「啟用待辦線圖」：agent 執行 `console.mjs task-mode enable --todo-graph`。
-2. 說「建立登入改善任務：整理錯誤訊息、修正重複送出」：agent 用 `task-new` 與 `task item add` 建立有完成條件的待辦，回傳實際位置。
-3. 說「看待辦」：`task-todos` 顯示文字階層、`0/2` 與已提交事件時間線。
-
-不需要 Herdr pane、commander registry 或手改 JSON。README 只放目的、範圍、spec；`task-state.json` 是正本，`board.md` 是生成離線快照。
-`task report submit --item <id> --evidence <path> --reviewer <role>` 可直接回報；`task report accept --id <report-id> --by <role>` 同交易完成小項與父項。讀過（ack）不等於驗收。
-Fork 設定放在 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-task-mode.json`，未設定預設關閉、不改原 session 操作；`task-new`／`task-bind` 明確啟用。缺少 fork 設定時只原文複製一次含 boolean `enabled` 的舊 `task-mode.json`，不修改共用檔，PR #6 格式略過；安裝／移除殘留見 [FORK.md](FORK.md#設定隔離與安裝移除)。
-任務位置優先序為 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 `tasksDir`、設定目錄內的 `fork-tasks/`；不沿用 PR #6 的預設任務目錄。
-每任務 `.console/config.json` 有 `todoGraph:false`／`boardPath:"board.md"` 預設；啟用線圖時，新任務繼承全域設定。關線圖不停止驗收傳播。
-`task-bind <資料夾>` 選取已有 `task-state.json` 的資料夾；Markdown-only 匯入屬後續階段，不會直接覆寫舊文件。
-共用核心檔案為 `task-core-{schema,commands,generated,home,cli}.mjs`、`task-store.mjs`、`task-completion.mjs` 和 `display-width.mjs`。
-`task-{schema,commands,generated,home}.mjs` 的 commander 綁定、runs／claims、待答／決策台帳與窄欄硬限制留在 fork；既有 session 範圍不由共用任務選取改變。
-
-`board`、`task-todos` 與 Focus 的「工作線」「待辦」分頁讀取同一份已補收結果的正本，顯示 revision、完成進度與 committed 時間線；不從生成 Markdown、報告檔名或修改時間猜測完成。Focus 待辦分頁的「時間線 · N」列出最近 20 筆已提交事件，完成分區預設收合。⍚ 待驗收與 ✶ 未核對分開：核對只清除 ✶，驗收才完成；舊 attempt 的報告保留歷史，不復活已完成項目。unknown／interrupted run 與下一步常駐首屏。
-不在 Orca 或 herdr 時，`board` 與 Focus 直接顯示 task-mode 選取的正本任務，不需要 commander 登記；沒有排隊題目時仍可用 `0` 開面板，預設就是「工作線」分頁。「狀態」不再攔截，照常送進對話。
-Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ✶ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
-### 外觀設定
-
-`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`motion` 只作用在 `refined`；`theme` 對 `fork` 只換配色（`dracula`、`gruvbox`、`light`，`neutral` 系列退回 `dracula`），專注帶與 commander 按鈕共用同一組色碼，所以一起換。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
-
-## Appearance
-
-In this fork the focus panel uses the `fork` appearance by default (see 外觀設定 above); `refined` and `classic` are chosen explicitly with `appearance`. The `refined` appearance has compact status icons and a matching focus band. Each status has its own colour (工作中 green, 待回答 yellow, 待授權 bright magenta, 已回覆 bright cyan, 異常 bright red, 閒置 grey). The stage is a quiet grey tag at the right of the card header from 46 columns up, and the first item of the bottom row below that; 未開工 is not shown. The focus band's name is no longer focusable or clickable; use `9: 顯示問題` to show the question. In both appearances a tab key (pressed again too) puts the selection and keyboard focus on that tab's first card, ↓ then moves one card from there, and `0` opens the panel on 待回覆 with the band's question selected; the other shortcuts and session data are unchanged.
-
-Add these keys to your existing `~/.config/worktree-console/config.json` (or `$WORKTREE_CONSOLE_HOME/config.json`); keep any other settings:
-
-```json
-{
-  "appearance": "refined",
-  "theme": "neutral",
-  "motion": true
-}
-```
-
-- **appearance:** `fork` (this fork's default), `refined` or `classic`. Choose `classic` for the original look of the panel and focus band; it ignores the theme, and uses the same tab and card focus behaviour as `refined`.
-- **theme:** `neutral` (default, uses terminal colors), `neutral-light`, `dracula`, `gruvbox`, or `light`. `neutral` leaves foreground text in your terminal's default color.
-- **motion:** `true` (default) alternates ◆/◇ every 900ms only for the primary question. The current item takes priority, otherwise the first queued question or authorization request does. Every visible authorization ◆ breathes in sync: 1.2 seconds in the blocked color, then 0.6 seconds dim; the label and focus-band rail keep the blocked color. Working sessions and errors stay still. `false` keeps all icons at their initial frame and disables the animation timer.
-
-Settings load when the session starts and each time the panel opens, so reopen the panel to apply edits. Only the console's own tab reads the file. Missing settings use the defaults; an unknown value falls back to its default with one toast per distinct invalid value in the session, and a file that is not valid JSON falls back to all defaults with one toast.
-
-The refined panel calls running sessions **工作中**, questions **待回答**, authorization requests **待授權**, and answered sessions **已回覆**. These are display labels only; the conversation board retains its original status wording. The host controls button typography and hotkey colors; clickable names and keys retain its native styling.
-
-### Themes
-
-Set `theme` in `config.json` to `neutral`, `neutral-light`, `dracula`, `gruvbox`, or `light`, then reopen the panel. `neutral` keeps terminal-native foreground colors and follows Claude Code's panel background. Named themes paint their own panel background: `dracula` — `#282a36`, `gruvbox` — `#282828`, `light` — `#fdf6e3`, `neutral-light` — `#f7f7f5`. Theme changes affect only colors, not session data, layout, or shortcuts. The `classic` appearance ignores the theme and does not paint a background.
-
-The outer panel background covers text, card spacing, and unused rows; inner text rows do not need separate backgrounds. Ink's border cells do not inherit that background. Claude Code's own frame, close row, and tab row remain in its theme colors. The focus band and the rest of the terminal retain their existing backgrounds; pair light palettes with a light Claude Code theme for those surfaces. Both light palettes keep dim text contrast at least 4.5:1 on their panel backgrounds. Every named theme's card borders keep at least 3:1 contrast on its panel background.
-
-Every palette keeps authorization labels in its blocked color while the ◆ glyph breathes between blocked and dim. Invalid theme names fall back to `neutral` with one toast per distinct invalid value in the session.
+relay-roost is an independent, separately installable project, not an official release of worktree-console. It tracks upstream as a git remote and keeps upstream's two looks (`refined`, `classic`) available through the `appearance` setting. Generic improvements are offered back upstream as small pull requests when they fit upstream's design; task scope, commander actions and the task ledger stay here. For questions about the original project, please go to [worktree-console](https://github.com/chriskang0917/worktree-console).
 
 ## Development
 
 ```sh
-git clone https://github.com/chriskang0917/worktree-console.git
-cd worktree-console
+git clone https://github.com/cih1120/relay-roost.git
+cd relay-roost
 npm test
 ```
 
-Run tests inside a herdr tab as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID npm test`. The focus band and `focus-show` tests run with `npm run test:focus` (captures this checkout's CLI task payloads, then `claude plugin test .`) and `claude plugin test mods/focus-show`.
-
-M3b 的 Focus 測試使用實際 CLI 案例擷取的純資料 fixtures（測試沙盒不允許 Node 模組）；修改模型契約時先執行 `node test/fixtures/capture-m3b-focus.mjs` 更新，再執行上述測試。
-
-真實終端畫面回歸測試另需 `tmux` 與支援 mods 的 `claude`。單獨執行：`node --test test/worktree-console-focus-terminal.test.mjs`；使用臨時 `HOME`／`CLAUDE_CONFIG_DIR`（設定預先寫好，不需登入）、臨時 `WORKTREE_CONSOLE_HOME`、假資料及獨立 tmux socket，不讀寫本機的 Claude Code 設定與現有中控台狀態。本機沒有 `tmux` 時這些測試會略過並寫明原因；CI（設了 `CI` 環境變數）上沒有 `tmux` 則直接失敗。CI 由 `.github/workflows/ci.yml` 執行：安裝固定版本的 `@anthropic-ai/claude-code` 與 `tmux`，跑 `npm test`、`claude plugin test .` 與 `claude plugin test mods/focus-show`。
+Inside a herdr tab, run tests as `env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID npm test`, otherwise tests that open tabs open them in your session. The focus band and `focus-show` tests run with `npm run test:focus` and `claude plugin test mods/focus-show`. Real-terminal regression tests also need `tmux`.
 
 To try a local checkout without replacing your installed copy:
 
@@ -173,8 +110,19 @@ Layout:
 
 - `skills/worktree-console/`: the console skill, its references and scripts
 - `skills/handoff/`: the handoff skill
-- `hooks/`: the focus band mod, the auto-handoff hook and the console log hook
+- `skills/task-writing/`: writing tasks, items, reports and acceptance through the task CLI
+- `hooks/`: the focus band and panel mod, the auto-handoff hook and the console log hook
 - `mods/focus-show/`: the `/focus-show` command, a separate plugin
 - `test/`: Node test runner tests and fixtures
 
-See [AGENTS.md](./AGENTS.md) for versioning rules.
+See [AGENTS.md](./AGENTS.md) for versioning and contribution rules, and [FORK.md](./FORK.md) for a detailed list of differences from upstream.
+
+## Credits and license
+
+The core design and ideas come from [Chris Kang](https://github.com/chriskang0917)'s [worktree-console](https://github.com/chriskang0917/worktree-console): one Claude Code session as a console for every worktree session, a watcher that reports on its own, one-key answers from a focus band, and scripts instead of tokens for the board, status collection and delivery. Thank you, Chris, for sharing it under the MIT License.
+
+relay-roost is released under the [MIT License](./LICENSE). The original copyright notice is kept as the license requires.
+
+## 繁體中文簡介
+
+relay-roost 是一個 Claude Code plugin，衍生自 Chris Kang 的 [worktree-console](https://github.com/chriskang0917/worktree-console)。在 herdr 或 Orca 的分頁裡開啟後，那個 session 就成為一個任務的「總指揮」：開 worktree 與 worker、跟進每個 session、把問題排成一題一題用一個鍵回答，並以「工作線」與「待辦」兩個分頁呈現整個任務。和原專案不同的是，每個總指揮只管自己的任務，同一台機器上可以同時有多個任務各自運作；context 快滿時會自動寫交接說明、由新 session 接力。

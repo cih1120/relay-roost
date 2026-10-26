@@ -1,0 +1,75 @@
+# Configuration
+
+Everything here is optional. Without any settings, relay-roost behaves as a plain console with the Dracula look, and task mode stays off.
+
+## Where state lives
+
+- `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/`: console registry, focus state, archive, `config.json`, `fork-task-mode.json` and your own `prompt.md`.
+- `~/.config/claude-handoff/`: handoff settings and notes.
+- `~/.worktree-console/`: the activity log of console and session events.
+- The Linear token, when used, is kept in the macOS keychain under `worktree-console-linear`.
+
+Disabling or uninstalling the plugin leaves configuration, tasks, the commander registry and running watchers in place. Clearing configuration never deletes a task.
+
+## Task mode
+
+Task mode is opt-in. `task-new` and `task-bind` enable it; `task-mode disable` turns it off again (and, inside herdr, unbinds the current pane). The setting lives in `fork-task-mode.json` in the config directory.
+
+Task folders are looked up in this order:
+
+1. `WORKTREE_CONSOLE_TASKS_DIR`
+2. `tasksDir` in `fork-task-mode.json`
+3. `fork-tasks/` inside the config directory
+
+Inside herdr, binding a task only changes the current pane's registration; other tabs keep their own. Commands that read a task without `--dir` use the pane's binding and refuse when there is none, instead of falling back to some global choice.
+
+A task folder holds `task-state.json` (the source of truth) plus generated views such as `board.md`. The task CLI writes it through transactions:
+
+```sh
+console.mjs task item add …                                   # add an item with completion criteria
+console.mjs task report submit --item <id> --evidence <path> --reviewer <role>
+console.mjs task report accept --id <report-id> --by <role>   # completes the item and its parents
+console.mjs task-todos [--expand] [--json]                    # print the todo tree and timeline
+```
+
+The `task-writing` skill covers the full workflow. Field-level details are in `skills/worktree-console/references/task-state-format.md`.
+
+## Appearance and themes
+
+Add keys to `config.json` in the config directory; keep any other settings:
+
+```json
+{
+  "appearance": "fork",
+  "theme": "dracula"
+}
+```
+
+- **appearance:** `fork` (relay-roost's look, the default), or upstream's `refined` and `classic`, drawn exactly as upstream draws them. A missing or unknown value uses `fork`; an unknown value is reported once. With a task bound, the 工作線 and 待辦 tabs always use relay-roost's look.
+- **theme:** for the `fork` look, `dracula`, `gruvbox` or `light`; `neutral` and `neutral-light` fall back to `dracula`. The panel, the focus band and the commander buttons share one set of colour tokens (`hooks/board-theme.ts`), so they change together. For `refined`, all five themes apply as upstream documents them; `classic` ignores the theme.
+- **motion:** applies to `refined` only. The `fork` look always animates, within its own limits: only the primary question, one new arrival and one handoff move at a time, and the timer stops when nothing visible is animating.
+
+Settings load when the session starts and each time the panel opens, so reopen the panel to apply edits. Only the console's own tab reads the file. A file that is not valid JSON falls back to the defaults with one notice.
+
+## Customizing the console prompt
+
+Every time the console starts it reads one prompt file in full and follows it. To use your own:
+
+1. Copy `skills/worktree-console/references/prompt.md` (near-empty) or `templates/prompt.md` (with a kickoff interview) to `prompt.md` in the config directory.
+2. Edit it. When this file exists the console reads only it, and plugin updates never touch it.
+3. Restart the console. `console.mjs prompt` prints which file is in use and whether it has an interview section.
+
+The file has up to two sections, by heading:
+
+- `## 中控台`: extra rules for the console itself, in plain language.
+- `## 需求訪談`: if present, every ticket starts with an interview that settles the goal and acceptance criteria before any coding, then a fresh session builds it.
+
+An interview must keep the question format, goal file location and finish line that `templates/prompt.md` shows, or the console loses track of it.
+
+## Handoff options
+
+The handoff skill and the auto-handoff hook work without configuration. Optional settings (`claudeArgs`, `afterNote`, `noteInstructions`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
+
+## Context usage notices
+
+Off by default. `node hooks/context-notice.mjs enable` tells a session once each time it crosses 30%, 50% or 70% of its context window; `bands 20,40,60` changes the bands.

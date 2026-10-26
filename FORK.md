@@ -1,6 +1,6 @@
-# 關於這個 fork
+# 與 worktree-console 的差異
 
-這是 [chriskang0917/worktree-console](https://github.com/chriskang0917/worktree-console) 的個人 fork。
+relay-roost 衍生自 [chriskang0917/worktree-console](https://github.com/chriskang0917/worktree-console)，以獨立 repo 發布；本檔記錄與上游的差異（文中「fork」即指 relay-roost）。
 
 ## 致謝
 
@@ -54,9 +54,9 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 
 ---
 
-# About this fork
+# Differences from worktree-console
 
-This is a personal fork of [chriskang0917/worktree-console](https://github.com/chriskang0917/worktree-console).
+relay-roost is derived from [chriskang0917/worktree-console](https://github.com/chriskang0917/worktree-console) and published as an independent repository. This file records how it differs from upstream ("fork" below means relay-roost).
 
 ## Acknowledgments
 

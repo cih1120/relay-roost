@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>relay-roost cover</title>
+<!-- Rendered by render.sh at 1280×640 (cover.png) and 2x (cover@2x.png). Shots in shots/ are already cropped; swap them for same-size crops. -->
+<style>
+  :root {
+    --bg: #1d2021; --s0: #282828; --s1: #32302f; --sel: #504945; --button: #665c54;
+    --text1: #ebdbb2; --text2: #d5c4a1; --text3: #bdae93;
+    --waiting: #d3869b; --blocked: #fe8019; --busy: #b8bb26; --star: #fabd2f; --error: #fb4934;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple Symbols", "Noto Sans Symbols 2", "Noto Sans CJK TC", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
+  .canvas { position: relative; width: 1280px; height: 640px; }
+  .pattern {
+    position: absolute; inset: 0; color: var(--s1); opacity: .9;
+    font: 22px/56px var(--mono); letter-spacing: 34px; white-space: pre; overflow: hidden;
+    -webkit-mask-image: radial-gradient(ellipse 340px 200px at 290px 160px, transparent 55%, #000 100%);
+    mask-image: radial-gradient(ellipse 340px 200px at 290px 160px, transparent 55%, #000 100%);
+  }
+  .title {
+    position: absolute; left: 64px; top: 72px; line-height: 1;
+    font: 700 68px/1 var(--mono); letter-spacing: -.02em; color: var(--text1);
+  }
+  .title .dash { color: var(--waiting); }
+  .tagline { position: absolute; left: 64px; top: 168px; width: 460px; font: 400 28px/1.3 var(--sans); color: var(--text2); }
+  .glyphs { position: absolute; left: 64px; top: 452px; display: flex; gap: 22px; font: 28px/1 var(--mono); }
+  .glyphs span { width: 1ch; text-align: center; }
+  .license { position: absolute; left: 64px; bottom: 72px; font: 400 15px/1 var(--sans); color: var(--text3); }
+  .frame {
+    position: absolute; border: 1px solid var(--sel); border-radius: 10px; overflow: hidden; background: var(--s0);
+  }
+  .bar {
+    height: 32px; background: var(--s1); border-bottom: 1px solid var(--sel); box-shadow: inset 0 1px rgba(235,219,178,.06);
+    display: flex; align-items: center; justify-content: center; position: relative;
+    font: 12px/1 var(--mono); color: var(--text3);
+  }
+  .dots { position: absolute; left: 12px; display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--button); }
+  .content { overflow: hidden; }
+  .content img { display: block; }
+  .a { left: 540px; top: 64px; width: 676px; height: 204px; box-shadow: 0 20px 40px rgba(0,0,0,.45); }
+  .a .content { width: 674px; height: 170px; }
+  .a img { width: 676px; }
+  .b { left: 836px; top: 252px; width: 380px; height: 324px; z-index: 1; box-shadow: 0 28px 56px rgba(0,0,0,.55), 0 0 0 1px var(--button); }
+  .b .content { width: 378px; height: 290px; }
+  .b img { width: 380px; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="pattern" id="pattern"></div>
+  <h1 class="title">relay<span class="dash">-</span>roost</h1>
+  <p class="tagline">One key answers every session.</p>
+  <div class="glyphs" aria-hidden="true">
+    <span style="color:var(--waiting)">◊</span><span style="color:var(--blocked)">!</span><span style="color:var(--star)">⍚</span><span style="color:var(--busy)">➞</span><span style="color:var(--text3)">◦</span><span style="color:var(--text3)">=</span><span style="color:var(--busy)">✓</span><span style="color:var(--error)">✗</span><span style="color:var(--star)">✶</span>
+  </div>
+  <p class="license">MIT · derived from worktree-console by Chris Kang</p>
+  <div class="frame a">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span>commander</div>
+    <div class="content"><img src="shots/workline.png" alt=""></div>
+  </div>
+  <div class="frame b">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span>tasks</div>
+    <div class="content"><img src="shots/todo.png" alt=""></div>
+  </div>
+</div>
+<script>
+  const glyphs = ['◊', '⋄', '✳', '◦', '✶']
+  const rows = []
+  for (let r = 0; r < 12; r++) {
+    let line = ''
+    for (let c = 0; c < 24; c++) line += glyphs[(r + c) % glyphs.length]
+    rows.push(line)
+  }
+  document.getElementById('pattern').textContent = rows.join('\n')
+</script>
+</body>
+</html>
