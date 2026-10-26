@@ -115,6 +115,19 @@ test("總指揮已手動登記的同一題不重登，選單的答案記到那�
   assert.equal(c.questions().length, 2);
 });
 
+test("兩個選單題裁切後一樣但全文不同，各自登記，答案各記各的", (t) => {
+  const c = commander(t);
+  const entry = (where) => ({ header: "部署", question: `要不要把這個版本部署到${where}？`, multiSelect: false, options: [{ label: "要", description: "" }, { label: "不要", description: "" }] });
+  const deploy = (id, q, answers) => ({ tool_name: "AskUserQuestion", tool_use_id: id, tool_input: { questions: [q] }, ...(answers ? { tool_response: { questions: [q], answers } } : {}) });
+  const [staging, prod] = [entry("測試站"), entry("正式站")];
+  assert.equal(menuQuestion(staging).text, menuQuestion(prod).text);
+  c.run("pre-tool-use", deploy("toolu_a", staging));
+  c.run("pre-tool-use", deploy("toolu_b", prod));
+  c.run("post-tool-use", deploy("toolu_b", prod, { [prod.question]: "不要" }));
+  c.run("post-tool-use", deploy("toolu_a", staging, { [staging.question]: "要" }));
+  assert.deepEqual(c.questions().map((q) => [q.id, q.answer]), [["auq-toolu_a-0", "要"], ["auq-toolu_b-0", "不要"]]);
+});
+
 test("開關關閉、不是登記過的中控台或沒綁任務時什麼都不寫", (t) => {
   for (const opts of [{ enabled: false }, { registered: false }, { bound: false }]) {
     const c = commander(t, opts);

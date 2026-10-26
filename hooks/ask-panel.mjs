@@ -17,6 +17,7 @@ const OPTION_MAX = 24;
 const REMIND_MAX = 5;
 // Commanders put a recommendation or a note after the question; the last paragraph alone missed those on real transcripts.
 const CLOSING_PARAS = 3;
+const MENU_SOURCE = "AskUserQuestion: ";
 const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|推薦)\s*[)）]\s*$/i;
 
 const configFile = () => path.join(handoffHome(), "config.json");
@@ -58,16 +59,18 @@ export function menuQuestion(q) {
     text: clip(header && last ? `${header}：${last}` : header || last, TEXT_MAX),
     options: options.map((o) => clip(plainLabel(o), OPTION_MAX)),
     recommend: recommended === undefined ? null : clip(plainLabel(recommended), OPTION_MAX),
-    source: `AskUserQuestion: ${oneLine(q?.question)}`,
+    source: `${MENU_SOURCE}${oneLine(q?.question)}`,
   };
 }
 
 // An open question the commander already filed for the same menu entry.
+// A menu question carries its full wording, so two of them are the same only when that wording is; their clipped texts can collide.
 export function sameOpen(questions, q, filed = menuQuestion(q)) {
   const full = normal(q?.question);
   const short = normal(filed.text);
   return questions.find((x) => {
     if (x.status !== "open") return false;
+    if (String(x.sourceRef ?? "").startsWith(MENU_SOURCE)) return normal(x.sourceRef) === normal(filed.source);
     const t = normal(x.text);
     return t === short || (t.length >= 6 && full.includes(t)) || (short.length >= 6 && t.includes(short)) || (!!full && normal(x.sourceRef).includes(full));
   }) ?? null;
