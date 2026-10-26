@@ -56,7 +56,7 @@ const SESSIONS = [
 const STATS = '等待回應 3 | 等待授權 1 | 回覆完畢 1 | 執行中 1 | 封存 1 | 閒置 1'
 const keyOf = (tag: string) => `${tag}@1`
 
-type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; vanishesOnPick?: string; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[]; gate?: Promise<void> }
+type World = { focus: any; served?: any; sequence: string[]; submits?: string[]; showFails?: boolean; vanishesOnPick?: string; lost?: number; dropped?: string[]; calls: string[][]; toasts: string[]; shown: string[]; writes: Record<string, string>; opened: any[]; hints: (string | undefined)[]; focused: string[]; gate?: Promise<void>; failFocus?: boolean }
 type AppearanceConfig = { appearance?: string; theme?: string; motion?: boolean | string }
 const appearanceConfig = new WeakMap<World, AppearanceConfig | string>()
 
@@ -80,6 +80,7 @@ function fakeConsole(on: On, world: World) {
     world.calls.push([...args])
     world.sequence.push(`process:${args.join(' ')}`)
     if (args[0] === 'focus' && world.gate) await world.gate
+    if (args[0] === 'focus' && world.failFocus) throw new Error('console.mjs focus timed out')
     const f = world.focus
     if (args[0] === 'focus-pick' && f.active) {
       const keys = [f.current, ...f.queue.map((q: any) => q.key)]
@@ -3905,4 +3906,43 @@ test('idle polls every 60 s', async ($, on) => {
   expect(focusSpawns(idle)).toBe(i0 + 1)
   await clock.advance(60_000)
   expect(focusSpawns(idle)).toBe(i0 + 2)
+})
+
+const STALE = /~ 資料 \d+ 分前/
+const panelHasCard = async (ui: Mounted) => !!(await ui.find({ key: `header:${keyOf('perm')}` }))
+
+test('未綁任務：focus 輪詢失敗 1、2 次保留面板並提示資料過時，第 3 次才清空', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect(await panelHasCard(ui)).toBe(true)
+  expect((await ui.find({ key: 'panel-controls' }))!.text).not.toMatch(STALE)
+  w.failFocus = true
+  for (const _ of [1, 2]) {
+    await clock.advance(POLL_MS)
+    expect(await panelHasCard(ui)).toBe(true)
+    expect((await ui.find({ key: 'panel-controls' }))!.text).toMatch(STALE)
+  }
+  await clock.advance(POLL_MS)
+  expect(await panelHasCard(ui)).toBe(false)
+  expect(await ui.find({ text: '中控台沒有在專注模式' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('未綁任務：成功的輪詢讓失敗計數歸零，提示消失', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  w.failFocus = true
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect((await ui.find({ key: 'panel-controls' }))!.text).toMatch(STALE)
+  w.failFocus = false
+  await clock.advance(POLL_MS)
+  expect((await ui.find({ key: 'panel-controls' }))!.text).not.toMatch(STALE)
+  w.failFocus = true
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(await panelHasCard(ui)).toBe(true)
+  await ui.unmount()
 })

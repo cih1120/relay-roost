@@ -660,6 +660,8 @@ async function show($: EngineInterface, tag: string) {
 }
 
 async function apply($: EngineInterface, next: Focus) {
+  failedPolls = 0
+  lastGoodAt = Date.now()
   // Only the console reads config.json, so another tab never toasts about it.
   // session.start clears preferencesLoaded, so a load or reload re-reads config.json at the first apply even though the panel never went inactive.
   if (next.active && (!focus.active || !preferencesLoaded)) await loadPreferences($)
@@ -719,6 +721,10 @@ async function apply($: EngineInterface, next: Focus) {
 
 // Each `console.mjs focus` costs real CPU, so a slow machine must not stack polls: the timer skips a tick while one runs.
 let polling = 0
+// A standalone panel survives a failed run (a busy machine, a slow disk) and clears only on the third failure in a row.
+const STANDALONE_FAILURES = 3
+let failedPolls = 0
+let lastGoodAt = 0
 
 async function poll($: EngineInterface) {
   let next: Focus = { active: false }
@@ -728,6 +734,10 @@ async function poll($: EngineInterface) {
   } catch {
     // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
     if (focus.taskBoard) return
+    if (focus.active && ++failedPolls < STANDALONE_FAILURES) {
+      $.ui.invalidate('ui.render')
+      return
+    }
   } finally {
     polling -= 1
   }
@@ -1340,7 +1350,8 @@ export const register: Register = on => {
         if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
       }} />,
     ]
-    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}</Box>
+    const staleHint = failedPolls > 0 ? `~ 資料 ${Math.max(0, Math.floor((Date.now() - lastGoodAt) / 60000))} 分前` : ''
+    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleHint && <Text color={BOARD_THEME.blocked}>{staleHint}</Text>}</Box>
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
         ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
