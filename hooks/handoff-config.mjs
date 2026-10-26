@@ -9,60 +9,44 @@ import { backgroundConfig } from "./handoff-background.mjs";
 const AFTER_NOTE_MS = 15_000;
 const MAX_OUTPUT = 64 * 1024;
 
-// The effort words Claude Code accepts; anything else is not an effort.
-export const EFFORT_WORDS = ["low", "medium", "high", "xhigh", "max"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
 
-// The default effort for the successor: the env override wins when it is not empty.
-export function effortConfig(c, env = process.env) {
-  const fromEnv = text(env.AUTO_HANDOFF_EFFORT_FROM_NOTE);
-  return { effortFromNote: fromEnv !== undefined ? fromEnv : c.effortFromNote, effortSource: fromEnv !== undefined ? "env" : "config" };
-}
-
 // Raw pass-through of the new keys; validation happens where they are used so a bad value is logged, not thrown.
 export function extraConfig(c) {
-  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), ...effortConfig(c), ...backgroundConfig(c) };
+  return { claudeArgs: c.claudeArgs, afterNote: text(c.afterNote), noteInstructions: text(c.noteInstructions), effortFromNote: c.effortFromNote, ...backgroundConfig(c) };
 }
 
-// The configured default effort: {enabled, value} when it is usable, {enabled:false, ignored} with a reason when it is not.
-export function effortSetting(cfg) {
-  const raw = cfg.effortFromNote;
-  if (raw === undefined) return { enabled: false };
-  const name = cfg.effortSource === "env" ? "AUTO_HANDOFF_EFFORT_FROM_NOTE" : "config.effortFromNote";
-  if (typeof raw !== "string") return { enabled: false, ignored: `${name}：不是文字，已忽略` };
-  const value = raw.trim().toLowerCase();
-  if (!value) return { enabled: false, ignored: `${name}：設定值是空的，已忽略` };
-  if (!EFFORT_WORDS.includes(value)) return { enabled: false, ignored: `${name}：「${raw.trim()}」不是 low／medium／high／xhigh／max 之一，已忽略` };
-  return { enabled: true, value };
+// effortFromNote names the default effort; AUTO_HANDOFF_EFFORT_FROM_NOTE wins when it is not blank. {} when neither is set.
+function effortDefault(cfg, env) {
+  const fromEnv = text(env.AUTO_HANDOFF_EFFORT_FROM_NOTE);
+  const [name, raw] = fromEnv !== undefined ? ["AUTO_HANDOFF_EFFORT_FROM_NOTE", fromEnv] : ["config.effortFromNote", cfg.effortFromNote];
+  if (raw === undefined) return {};
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return EFFORTS.includes(value) ? { value } : { ignored: `${name}: 不是 ${EFFORTS.join("／")} 之一，已忽略` };
 }
 
-// The effort named in the handoff note: the first "Effort: <word>" line wins.
-// An unreadable file, no such line or an unknown word falls back to the configured default.
-export function noteEffort(notePath, fallback) {
-  let body;
+// The first `Effort: <word>` line of the final note; an unreadable note, no line or an unknown word falls back.
+function noteEffort(note, fallback) {
+  let body = "";
   try {
-    body = fs.readFileSync(notePath, "utf8");
-  } catch {
-    return { value: fallback, source: "default" };
-  }
-  const found = /^Effort:\s*(\S+)/im.exec(body)?.[1]?.trim().toLowerCase();
-  return found && EFFORT_WORDS.includes(found) ? { value: found, source: "note" } : { value: fallback, source: "default" };
+    body = fs.readFileSync(note, "utf8");
+  } catch {}
+  const found = /^Effort:\s*(\S+)/m.exec(body)?.[1].toLowerCase();
+  return EFFORTS.includes(found) ? { value: found, source: "note" } : { value: fallback, source: "default" };
 }
 
-// The successor's extra arguments with this effort: any --effort they carry is replaced by this one.
-export function applyEffort(args, value) {
-  const out = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--effort") {
-      i++;
-      continue;
-    }
-    if (typeof arg === "string" && arg.startsWith("--effort=")) continue;
-    out.push(arg);
-  }
-  return [...out, "--effort", value];
+// effortFromNote applied to a successor's args: every --effort in them gives way to the note's (or the default) effort.
+// A bound commander keeps its pinned effort, so it is left alone. `event` is what the handoff event records, or null.
+export function withNoteEffort(args, cfg, { note, bound, env = process.env }) {
+  if (bound) return { args, event: null };
+  const { value, ignored } = effortDefault(cfg, env);
+  if (ignored) return { args, event: { effortIgnored: ignored } };
+  if (!value) return { args, event: null };
+  const effort = noteEffort(note, value);
+  const rest = args.filter((a, i) => a !== "--effort" && args[i - 1] !== "--effort" && !a.startsWith("--effort="));
+  return { args: [...rest, "--effort", effort.value], event: { effort } };
 }
 
 // Shell-style split: whitespace separates, '…' is literal, "…" allows \" and \\, a bare backslash escapes one character.

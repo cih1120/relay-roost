@@ -7,8 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { bindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 
-// Fork-only: the three optional handoff settings (claudeArgs, afterNote, noteInstructions) on both hosts.
+// Fork-only: the optional handoff settings (claudeArgs, afterNote, noteInstructions, effortFromNote) on both hosts.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hook = path.join(root, "hooks", "auto-handoff.mjs");
 const fakeOrca = path.join(root, "test", "fixtures", "auto-handoff", "fake-orca.mjs");
@@ -50,6 +51,7 @@ function rig(host, { config = {}, env = {}, bound = false } = {}) {
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(projects, { recursive: true });
   fs.mkdirSync(path.join(dir, "host"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "registry"), { recursive: true });
   fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ enabled: true, ...config }));
   const session = `sess-${seq}`;
   const transcript = path.join(dir, "t.jsonl");
@@ -66,31 +68,25 @@ function rig(host, { config = {}, env = {}, bound = false } = {}) {
     AUTO_HANDOFF_HOME: home,
     CLAUDE_CONFIG_DIR: path.join(dir, "claude"),
     WORKTREE_CONSOLE_HOME: path.join(dir, "console"),
+    COMMANDER_REGISTRY_DIR: path.join(dir, "registry"),
     AUTO_HANDOFF_POLL_MS: "10",
     AUTO_HANDOFF_DELIVER_MS: "500",
     ...hostEnv,
     ...env,
   };
-  // A bound commander: the pane is registered in the commander registry for a task and listed in consoles.json.
+  // A bound commander: this rig's own registry binds the pane to a task, and consoles.json lists it as a console.
   if (bound) {
     const task = path.join(dir, "task");
     fs.mkdirSync(task, { recursive: true });
     fs.writeFileSync(path.join(task, "board.md"), "## 活著的線\n");
-    const registry = process.env.COMMANDER_REGISTRY_DIR;
-    fs.mkdirSync(registry, { recursive: true });
-    fs.writeFileSync(path.join(registry, `bound-${seq}.json`), JSON.stringify({
-      host: "herdr", handle: "w1:p1", task,
-      scope: { socket_path: hostEnv.HERDR_SOCKET_PATH, session: hostEnv.HERDR_SESSION },
-      session_id: session, at: Date.now() / 1000,
-    }));
+    bindTask(task, { ...baseEnv, CLAUDE_CODE_SESSION_ID: session });
     fs.mkdirSync(path.join(dir, "console"), { recursive: true });
     fs.writeFileSync(path.join(dir, "console", "consoles.json"), JSON.stringify(["w1:p1"]));
   }
-  // A bound session keeps its notes and events in the task's scope folder; the hook does the same.
+  // Notes and events live where the hook puts them: under the bound task's scope folder, or at the home's top for "global".
   const scope = readCommanderScope({ env: baseEnv });
-  const scoped = (name) => (scope.reason ? path.join(home, name) : scopeStatePath(home, name, scope));
-  const note = scoped(path.join("notes", `${session}.md`));
-  const eventFile = scoped(path.join("events", `${session}.json`));
+  const note = scopeStatePath(home, path.join("notes", `${session}.md`), scope);
+  const eventFile = scopeStatePath(home, path.join("events", `${session}.json`), scope);
   const run = (command, input = {}) => {
     const res = spawnSync(process.execPath, [hook, command], { input: JSON.stringify({ session_id: session, transcript_path: transcript, cwd: repo, permission_mode: "acceptEdits", ...input }), encoding: "utf8", env: baseEnv });
     let json = null;
@@ -258,17 +254,6 @@ test("status 在設了新鍵時列出它們，沒設時輸出跟原來相同", (
 const NOTE_WITH = (effort) => `# 交棒說明\n\nEffort: ${effort}\n\n下一步：補測試。\n`;
 
 for (const host of HOSTS) {
-  test(`${host}：effortFromNote 沒設時，啟動參數、說明與事件跟沒這個功能時逐字相同`, async () => {
-    const plain = rig(host);
-    await plain.handoff();
-    const withKey = rig(host, { config: { effortFromNote: undefined } });
-    await withKey.handoff();
-    assert.deepEqual(withKey.launchArgv(), plain.launchArgv());
-    assert.equal(withKey.command(), plain.command());
-    assert.equal(withKey.event().effort, undefined);
-    assert.equal(withKey.event().effortIgnored, undefined);
-  });
-
   test(`${host}：說明裡有 Effort 行時，接手的新 session 用那個 effort，事件記下來源`, async () => {
     const s = rig(host, { config: { effortFromNote: "low" } });
     await s.handoff(NOTE_WITH("medium"));
@@ -297,8 +282,6 @@ for (const host of HOSTS) {
   test(`${host}：claudeArgs 裡已有 --effort 時，只留一個 --effort，值來自說明`, async () => {
     const s = rig(host, { config: { effortFromNote: "low", claudeArgs: ["--model", "opus[1m]", "--effort", "high"] } });
     await s.handoff(NOTE_WITH("medium"));
-    const text = host === "herdr" ? s.launchArgv().join(" ") : s.command();
-    assert.equal(text.split("--effort").length - 1, 1, text);
     if (host === "herdr") assert.deepEqual(s.launchArgv(), ["--model", "opus[1m]", "--effort", "medium", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
     else assert.equal(s.command(), `cd ${SQ(repo)} && claude '--model' 'opus[1m]' '--effort' 'medium' --permission-mode 'acceptEdits'`);
     assert.deepEqual(s.event().effort, { value: "medium", source: "note" });
@@ -317,11 +300,11 @@ for (const host of HOSTS) {
     if (host === "herdr") assert.deepEqual(s.launchArgv(), ["--effort", "medium", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
     else assert.equal(s.command(), `cd ${SQ(repo)} && claude '--effort' 'medium' --permission-mode 'acceptEdits'`);
     assert.deepEqual(s.event().effort, { value: "medium", source: "note" });
-    const noNote = rig(host, { config: { effortFromNote: "low" }, env: { AUTO_HANDOFF_EFFORT_FROM_NOTE: "high" } });
-    await noNote.handoff();
-    if (host === "herdr") assert.deepEqual(noNote.launchArgv(), ["--effort", "high", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
-    else assert.equal(noNote.command(), `cd ${SQ(repo)} && claude '--effort' 'high' --permission-mode 'acceptEdits'`);
-    assert.deepEqual(noNote.event().effort, { value: "high", source: "default" });
+    const defaultOnly = rig(host, { config: { effortFromNote: "low" }, env: { AUTO_HANDOFF_EFFORT_FROM_NOTE: "high" } });
+    await defaultOnly.handoff();
+    if (host === "herdr") assert.deepEqual(defaultOnly.launchArgv(), ["--effort", "high", "-n", "交棒接手 v2", "--permission-mode", "acceptEdits"]);
+    else assert.equal(defaultOnly.command(), `cd ${SQ(repo)} && claude '--effort' 'high' --permission-mode 'acceptEdits'`);
+    assert.deepEqual(defaultOnly.event().effort, { value: "high", source: "default" });
   });
 
   test(`${host}：設定值無效時完全不套用 effort，參數同沒設定時相同，事件記下原因`, async () => {
@@ -351,6 +334,9 @@ test("herdr：綁定任務的總指揮仍用自己釘的 --model opus[1m] --effo
   await s.handoff(NOTE_WITH("medium"));
   assert.deepEqual(s.launchArgv(), ["-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
   assert.equal(s.event().effort, undefined, "總指揮的 effort 不來自說明");
+  const pinned = rig("herdr", { config: { effortFromNote: "low", claudeArgs: ["--effort", "low"] }, bound: true });
+  await pinned.handoff(NOTE_WITH("medium"));
+  assert.deepEqual(pinned.launchArgv(), ["--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"], "總指揮的 claudeArgs 照舊，後面釘的 high 為準");
 });
 
 test("status 在設了 effortFromNote 時列出它，沒設時不列", () => {

@@ -12,7 +12,7 @@ import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/sc
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
 import { describeBackground, waitForBackground } from "./handoff-background.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
-import { applyEffort, describeExtras, effortSetting, extraConfig, noteAsk, noteEffort, resolveClaudeArgs, runAfterNote, shellArgs } from "./handoff-config.mjs";
+import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -108,20 +108,12 @@ export function readConfig() {
   return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO, ...extraConfig(c) };
 }
 
-// The successor's extra arguments. With effortFromNote set, a non-commander successor takes the effort named in the
-// handoff note (or the configured default); a bound commander keeps its own pinned model and effort and ignores the note.
 const successorArgs = (session, { note, bound = false } = {}) => {
   const cfg = readConfig();
-  const args = resolveClaudeArgs(cfg, process.env, (ignored) => updateEvent(session, { claudeArgsIgnored: ignored }));
-  const setting = effortSetting(cfg);
-  if (!setting.enabled) {
-    if (setting.ignored) updateEvent(session, { effortIgnored: setting.ignored });
-    return args;
-  }
-  if (bound) return args;
-  const effort = noteEffort(note, setting.value);
-  updateEvent(session, { effort: { value: effort.value, source: effort.source } });
-  return applyEffort(args, effort.value);
+  const claudeArgs = resolveClaudeArgs(cfg, process.env, (ignored) => updateEvent(session, { claudeArgsIgnored: ignored }));
+  const { args, event } = withNoteEffort(claudeArgs, cfg, { note, bound });
+  if (event) updateEvent(session, event);
+  return args;
 };
 
 export function truthy(v) {
