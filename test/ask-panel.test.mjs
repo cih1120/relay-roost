@@ -166,8 +166,6 @@ const QUESTIONS = [
   "兩個做法：\n\n要選哪個？\n\n① 先修 hook\n② 先改面板",
   "我建議 A。\n\n請你決定要不要今天部署。",
   "已經整理好了。\n\n- 第一點\n- 第二點\n\n這樣可以嗎？（建議可以）",
-  "要不要把「面板直接回答」排在後面一起做？接得上。\n\n另外，卡片提到的事我記下了：\n- 狀況：停在權限確認。\n- 原因：暫存目錄不在工作目錄。",
-  "這條是結帳轉來的。措辭你看看 OK 嗎？OK 就說「commit」。\n\n「驗過了」那兩項也還在等你。",
 ];
 const NOT_QUESTIONS = [
   "plan 寫好了：[plan.md](obsidian://open?path=%2FUsers%2Fowner%2Fplan.md)",
@@ -178,12 +176,15 @@ const NOT_QUESTIONS = [
   "worker 還在跑，等它回報結果？",
   "為什麼會漏？因為 Stop hook 沒有掛上。",
   "要先修哪個？\n\n我先去跑測試。\n\n跑完會回報。\n\n報告寫在 lines/x。",
+  "為什麼會漏掉問題？\n\n因為原本沒有掛上 Stop hook。\n\n修正已完成，測試結果寫在報告。",
+  "要不要把「面板直接回答」排在後面一起做？接得上。\n\n另外，卡片提到的事我記下了：\n- 狀況：停在權限確認。\n- 原因：暫存目錄不在工作目錄。",
+  "這條是結帳轉來的。措辭你看看 OK 嗎？OK 就說「commit」。\n\n「驗過了」那兩項也還在等你。",
   "**要你決定一件事**（面板「待回答」也有這題）：要不要併進 integ？",
   "跑了這段：\n\n```\nwhy?\n```\n\n全部通過。",
   "檢查 `foo?bar` 的參數後已修好。",
 ];
 
-test("聊天問句：結尾幾段的問句才算，連結、要繼續嗎、等待句、自問自答、註明面板已有與更早的段落不算", () => {
+test("聊天問句：只看最後一段（後面接的選項清單算同一段），連結、要繼續嗎、等待句、自問自答、註明面板已有與更早的段落不算", () => {
   for (const s of QUESTIONS) assert.notEqual(chatQuestions(s).length, 0, s);
   for (const s of NOT_QUESTIONS) assert.deepEqual(chatQuestions(s), [], s);
 });

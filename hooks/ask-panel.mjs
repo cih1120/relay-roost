@@ -15,8 +15,6 @@ const SELF = fileURLToPath(import.meta.url);
 const TEXT_MAX = 28;
 const OPTION_MAX = 24;
 const REMIND_MAX = 5;
-// Commanders put a recommendation or a note after the question; the last paragraph alone missed those on real transcripts.
-const CLOSING_PARAS = 3;
 const MENU_SOURCE = "AskUserQuestion: ";
 const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|推薦)\s*[)）]\s*$/i;
 
@@ -175,17 +173,17 @@ const ANSWERED = /^(?:因為|是因為|原因是|答案是|就是|because)/i;
 // The commander says the question is already in the panel (「面板上也有」「面板上已登記」).
 const IN_PANEL = /面板[^。！？\n]{0,8}?(?:也有|都有|已登記|登記了|已經登記)/;
 
-// The closing paragraphs of a reply, stripped of links, URLs and inline code; option lists do not use up the count.
-export function closingParagraphs(text, count = CLOSING_PARAS) {
+// The last paragraph of a reply, stripped of links, URLs and inline code; a trailing option list belongs to the question above it.
+export function closingParagraphs(text) {
   const paras = proseLines(text).map((l) => l.replace(LINK, "$1").replace(URL, "").replace(CODE, "")).join("\n")
     .split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const lines = (p) => p.split("\n").filter((l) => l.trim());
   let i = paras.length;
-  for (let left = count; i > 0 && left > 0; ) if (!lines(paras[--i]).every((l) => OPTION_LINE.test(l))) left--;
+  while (i > 0 && lines(paras[--i]).every((l) => OPTION_LINE.test(l)));
   return paras.slice(i);
 }
 
-// The question sentences of a reply's closing paragraphs that Morgan is meant to answer.
+// The question sentences of a reply's last paragraph that Morgan is meant to answer.
 export function chatQuestions(text) {
   const found = [];
   for (const line of closingParagraphs(text).filter((p) => !IN_PANEL.test(p)).flatMap((p) => p.split("\n"))) {
