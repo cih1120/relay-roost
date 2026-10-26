@@ -38,7 +38,7 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 
 - `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork` 是本 fork 的外觀，也是預設；`refined` 與 `classic` 是上游的兩種外觀，照上游原樣繪製。
 - 沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`；不認得的值提示一次。只設 `theme`、`motion` 或其他欄位不改變外觀（`theme` 只換 `fork` 的配色）。
-- `motion` 只作用在 `refined`，`fork` 的動態照常播放。`theme` 決定 `fork` 的配色：`dracula`、`gruvbox`、`light` 各有 `hooks/board-theme.ts` 的一組色碼（與 demo 魔改版逐 token 相同），`neutral` 與 `neutral-light` 退回 `dracula`（demo 魔改版沒有中性色）。專注帶與 commander 按鈕和面板共用同一組 token，所以也跟著 `theme` 換色。
+- `motion: false` 同時停止 `fork` 與 `refined` 的動畫。`theme` 決定 `fork` 的配色：`dracula`、`gruvbox`、`light` 各有 `hooks/board-theme.ts` 的一組色碼（與 demo 魔改版逐 token 相同），`neutral` 與 `neutral-light` 退回 `dracula`（demo 魔改版沒有中性色）。專注帶與 commander 按鈕和面板共用同一組 token，所以也跟著 `theme` 換色。
 - 綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀，不受 `appearance` 影響。
 - `fork` 這個值是暫名，定義只在 `hooks/console-theme.ts` 的 `FORK_APPEARANCE`。
 

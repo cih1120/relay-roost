@@ -265,6 +265,8 @@ function leaveLegend(reveal = true) {
 let preferencesLoaded = false
 let appearance: Appearance = DEFAULT_APPEARANCE
 const refined = () => appearance.appearance === 'refined'
+// `focus.motion` is a per-payload override; config.json's `motion` is the user's setting. Either one false stops the fork animations.
+const forkMotion = () => focus.motion !== false && appearance.motion
 const forkView = () => !!focus.taskBoard || appearance.appearance === FORK_APPEARANCE
 const warned = new Set<string>()
 let timelineOpen = false
@@ -382,13 +384,13 @@ function merge(cells: BarPart[]): BarPart[] {
 const iconFor = (status: IconStatus, key: string, still?: StatusGlyph) => {
   const base = still ?? statusIcon(status, 0, { animated: false })
   const arrival = events.get(key)
-  if (focus.motion !== false && arrival?.kind === 'arrival' && key === eventKey && arrival.tick <= 12) return eventIcon('arrival', arrival.tick, base)
-  return still ?? statusIcon(status, animationTick, { primary: key === primaryKey(), animated: focus.motion !== false })
+  if (forkMotion() && arrival?.kind === 'arrival' && key === eventKey && arrival.tick <= 12) return eventIcon('arrival', arrival.tick, base)
+  return still ?? statusIcon(status, animationTick, { primary: key === primaryKey(), animated: forkMotion() })
 }
 const eventFor = (key: string) => {
   const event = events.get(key)
   if (!event || event.kind === 'arrival') return null
-  return eventIcon(event.kind, focus.motion !== false && key === eventKey ? event.tick : 4)
+  return eventIcon(event.kind, forkMotion() && key === eventKey ? event.tick : 4)
 }
 let commanderSending = false
 let commanderFailure: string | null = null
@@ -403,7 +405,7 @@ function commanderLine(c: Commander): string {
     if (c.handoff?.state === 'confirmed') return `✓ handoff 已確認：${c.handoff.path}`
     if (c.handoff?.state === 'failed') return '! handoff 未寫出'
     if (c.handoff?.state === 'uncertain') return `? handoff 結果不明：${c.handoff.path}`
-    if (c.handoff?.state === 'writing') return `${eventIcon('writing', focus.motion !== false ? animationTick : 0).glyph} handoff 撰寫中`
+    if (c.handoff?.state === 'writing') return `${eventIcon('writing', forkMotion() ? animationTick : 0).glyph} handoff 撰寫中`
   }
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
   if (c.lastAction?.kind === 'ping') return `› 已送出 Ping ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
@@ -456,7 +458,7 @@ function syncAnimation($: EngineInterface, consume = false) {
     animationTick = 0
   }
   primaryVisible = !!primary && visible.includes(primary)
-  const working = focus.active && (forkView() ? focus.motion !== false && (writing || eventVisible || permissionVisible || primaryVisible || runningVisible) : refined() && appearance.motion && visible.some(key => ['等待授權', '等待回應'].includes(byKey(key)?.status ?? '')))
+  const working = focus.active && (forkView() ? forkMotion() && (writing || eventVisible || permissionVisible || primaryVisible || runningVisible) : refined() && appearance.motion && visible.some(key => ['等待授權', '等待回應'].includes(byKey(key)?.status ?? '')))
   if (!working) {
     animation?.cancel()
     animation = null
@@ -1541,7 +1543,7 @@ export const register: Register = on => {
         const icon = iconFor(info.word as IconStatus, card.key, { glyph: info.glyph, color: info.tone, labelColor: info.tone })
         const wide = cols >= 60
         const hasBar = card.state === 'running' || (!!card.progress && card.progress.total > 0)
-        const parts = !hasBar ? [] : card.state === 'running' ? slideParts(focus.motion === false ? 0 : animationTick) : barParts(card.progress!.done, card.progress!.total, info.bar, card.state)
+        const parts = !hasBar ? [] : card.state === 'running' ? slideParts(!forkMotion() ? 0 : animationTick) : barParts(card.progress!.done, card.progress!.total, info.bar, card.state)
         const countText = card.progress && card.progress.total > 0 && card.state !== 'running' ? `${card.progress.done}/${card.progress.total} 項` : ''
         const time = ageText(card.at, now)
         const timeSlot = Math.max(5, width(time))

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 魔改版（`fork`）外觀現在遵守 `config.json` 的 `motion: false`：所有動畫（待授權呼吸、待回答交替、新到閃爍、進度滑動、handoff 撰寫中）一併停止；README 與 FORK.md 的說明及外觀範例同步（範例改為預設的 `fork`）。
 - 本 session 還有外派（dispatch.sh）在跑時，自動交棒（手動、context、快取三種觸發；Orca 與 herdr）與訪談轉執行都不啟動接手 session：不認領、不開新分頁、不關舊分頁，印出逐筆外派清單，外派結束後同一個觸發再停一次即照常交棒。查詢結果無法確認也擋下；不因 `waitForBackground` 的延後次數或時間放行。watcher 的快取交棒遇到外派先暫緩並每輪重查，外派結束才送出一次。需設定 `dispatchRuntime`（或環境變數 `AUTO_HANDOFF_DISPATCH_RUNTIME`），或預設路徑 `~/Documents/GitHub/acme-storefront/scripts/lib/dispatch_runtime.py` 存在；都沒有時行為與以前完全相同。
 - 正本任務的初次與復原交棒改在來源保護程序真正關 pane 前查外派；仍存活或無法確認時保留來源及交接旗標。訪談轉執行先核對宿主目前 session 與歷史身分，不一致即拒絕；宿主不回報身分（Orca）時改用歷史記錄，歷史也沒有才拒絕。外派完成通知造成停止時間改變時，watcher 保留同 session 的暫緩交棒，清空後只送一次；使用者回覆或 session 更換才清除。既有不明啟動保留旗標並提示核對；可證明尚未呼叫建立的失敗才移除旗標並明說未啟動。
 - Orca 已呼叫宿主建立但未取得 handle 時，明確回報啟動結果不明並保留交接旗標；只有建立前即被拒絕才移除旗標。補驗宿主 session 身分缺失時不查外派、不建旗標，以及含單引號路徑的復原指令可直接執行。

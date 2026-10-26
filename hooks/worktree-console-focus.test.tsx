@@ -1493,6 +1493,26 @@ test('只有工作或異常可見不開動畫，motion false 停止首要授權'
   await ui.unmount()
 })
 
+test('魔改版：config.json 的 motion false 停止全部動畫，授權也不呼吸', async ($, on) => {
+  const w = world(focusOf('授權', [], { sessions: [card('授權', { status: '等待授權' })] }))
+  const config: AppearanceConfig = { motion: false }
+  appearanceConfig.set(w, config)
+  let invalidations = 0
+  on('ui.invalidate', async (_$, e, next) => { invalidations++; return next(e) })
+  const clock = await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  await clock.advance(1000)
+  const stopped = invalidations
+  await clock.advance(1800)
+  expect(invalidations).toBe(stopped)
+  await clock.advance(POLL_MS)
+  const afterPoll = invalidations
+  await clock.advance(1800)
+  expect(invalidations).toBe(afterPoll)
+  expect((await ui.find({ key: `header:${keyOf('授權')}` }))!.text).toContain('⊛')
+  await ui.unmount()
+})
+
 test('首要授權圖標呼吸而詞不變，帶與卡同拍且每週期只重繪兩次', async ($, on) => {
   const permission = card('授權', { status: '等待授權' })
   const otherPermission = card('其他授權', { status: '等待授權' })
