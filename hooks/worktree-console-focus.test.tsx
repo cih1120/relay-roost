@@ -8,7 +8,7 @@ import { THEMES } from './console-theme.ts'
 import { statusCell, columns } from './status-view.ts'
 import { scenarios, cases, unknown, doneStars } from '../test/fixtures/generated/task-m3b-focus.mjs'
 
-const PLUGIN = 'worktree-console'
+const PLUGIN = 'relay-roost'
 const PANE = 'worktree-console-pending'
 const HOME = '/tmp/wtc-home'
 const legendOn = { dense: false, legendOpen: true, used: true }
@@ -2455,7 +2455,7 @@ test('refined：未設定的 theme 與 motion 使用預設值；無效 appearanc
   await openPane($)
   await openPane($)
   expect(w.toasts).toEqual([
-    'config.json 的 appearance 不認得：錯誤外觀，改用 fork',
+    'config.json 的 appearance 不認得：錯誤外觀，改用 roost',
     'config.json 的 motion 不認得：否，改用 true',
   ])
   expect((await ui.find({ key: 'card:perm@1' }))?.props.backgroundColor).toBe(BOARD_THEME.SEL)

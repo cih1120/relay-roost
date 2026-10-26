@@ -39,12 +39,12 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   const plugin = path.join(home, "plugin");
   fs.mkdirSync(path.join(plugin, ".claude-plugin"), { recursive: true });
   fs.mkdirSync(path.join(plugin, "hooks"));
-  fs.writeFileSync(path.join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "worktree-console", version: "1.0.0" }));
+  fs.writeFileSync(path.join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "relay-roost", version: "1.0.0" }));
   fs.writeFileSync(path.join(plugin, "hooks/hooks.json"), JSON.stringify({ modules: ["./worktree-console-focus.tsx"] }));
   for (const name of ["worktree-console-focus.tsx", "console-theme.ts", "status-view.ts", "board-theme.ts", "status-icon.ts"])
     fs.copyFileSync(name === "worktree-console-focus.tsx" && source ? source : path.join(root, "hooks", name), path.join(plugin, "hooks", name));
   fs.mkdirSync(path.join(plugin, "skills/worktree-console/scripts"), { recursive: true });
-  for (const name of ["display-width.mjs", "fork-glyphs.mjs"])
+  for (const name of ["display-width.mjs", "fork-glyphs.mjs", "state-dirs.mjs"])
     fs.copyFileSync(path.join(root, "skills/worktree-console/scripts", name), path.join(plugin, "skills/worktree-console/scripts", name));
   const input = path.join(home, "input");
   fs.mkdirSync(path.join(input, ".claude-plugin"), { recursive: true });
