@@ -50,7 +50,7 @@ The `task-writing` skill covers the full workflow. Field-level details are in `s
 }
 ```
 
-New tasks write `pending-owner.md`. A task that already has `pending-hannah.md` and no `pending-owner.md` keeps using that file; both names are recognised as waiting on you.
+New tasks write `pending-owner.md`. A task that already has the legacy `pending-hannah.md` (the name used before `ownerName` existed) and no `pending-owner.md` keeps using that file; both names are recognised as waiting on you.
 
 ## Appearance and themes
 

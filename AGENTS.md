@@ -34,8 +34,8 @@ are English.
 ## Theme and status icon (fork)
 
 - 魔改版外觀（`appearance: roost`，舊值 `fork` 仍可用）與任務分頁的 hex 色碼集中於 `board-theme.ts`，focus band、commander 按鈕與卡片共用 tokens；config 的 `theme` 決定這組 tokens（dracula、gruvbox、light，`neutral` 系列退回 dracula），所以三者一起換色。標頭徽章底色固定 `PILL`，字色是各配色的 `pillText`。專注帶按鈕的熱鍵字（9／8／0）由宿主 Button 的 `hotkey` 自畫、無法換色，Light 下對比偏低，是已知限制。上游 `refined`／`classic` 外觀的色碼照上游放在 `console-theme.ts` 與 `worktree-console-focus.tsx` 開頭的 `STATUS_BG`、`STAGE_BG`、`TAG_FG`、`CORNER_FG`、`EMPTY_BORDER`，不搬進 `board-theme.ts`。
-- `status-icon.ts` 動畫只給需要使用者處理的狀態（round14-motion-spec.md）：工作中靜止 ✳；待回答只有 `primaryKey()` 選出的首要題 ◊／⋄ 每 900ms 交替，其餘待回答固定 ◊；所有可見待授權 ⊛ 都明暗呼吸（共用 tick，blocked 1.2s／text3 0.6s，2026-10-08 Morgan）；異常與卡住永遠靜止（紅色＋!）。新到閃一次（300ms，◊ 與 ⋄、其他符號與 · 交替，共 6 格）後停。帶與任務列共用 session／line key，同一目標帶優先動畫，不因隱藏帶而另選第一列。
-- 魔改版符號（預覽 fork 版，2026-10-08 Morgan 照推薦）：待辦 ◊ 待回答、! 受阻、⍚ 待驗收、➞ 進行、◦ 待辦、= 停泊、✓ 完成、✗ 取消、✶ 未核對，集中在 `skills/worktree-console/scripts/fork-glyphs.mjs`，文字待辦、文字看板與 Focus 共用；共用核心 `renderTaskGraph` 預設仍是上游那組，fork console 傳入魔改版符號。全部新符號都是 East Asian Width N（單格），不加入 display-width 的歧義清單。
+- `status-icon.ts` 動畫只給需要使用者處理的狀態（round14-motion-spec.md）：工作中靜止 ✳；待回答只有 `primaryKey()` 選出的首要題 ◊／⋄ 每 900ms 交替，其餘待回答固定 ◊；所有可見待授權 ⊛ 都明暗呼吸（共用 tick，blocked 1.2s／text3 0.6s，2026-10-08 維護者）；異常與卡住永遠靜止（紅色＋!）。新到閃一次（300ms，◊ 與 ⋄、其他符號與 · 交替，共 6 格）後停。帶與任務列共用 session／line key，同一目標帶優先動畫，不因隱藏帶而另選第一列。
+- 魔改版符號（預覽 fork 版，2026-10-08 維護者照推薦）：待辦 ◊ 待回答、! 受阻、⍚ 待驗收、➞ 進行、◦ 待辦、= 停泊、✓ 完成、✗ 取消、✶ 未核對，集中在 `skills/worktree-console/scripts/fork-glyphs.mjs`，文字待辦、文字看板與 Focus 共用；共用核心 `renderTaskGraph` 預設仍是上游那組，fork console 傳入魔改版符號。全部新符號都是 East Asian Width N（單格），不加入 display-width 的歧義清單。
 - 動畫共用單一 150ms 時鐘，只更新影格與重繪、不輪詢資料。同時最多首要題、一則新到、事件／已確認 writing 的 handoff 各一處；事件依實體任務、穩定 session／line 身分與時間去重；首次載入不算新到，沒名額停格、不排隊補播。沒有可見動畫或停用專注時取消並歸零。
 - Focus 帶維持 S0 底板與 S1 圓角卡片，問題單列截斷；低高度依序移除佇列、底板 padding、框線。≥80 欄即使佇列隱藏仍保留數字熱鍵；窄版只保留 0／8／9。
 

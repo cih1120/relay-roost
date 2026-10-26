@@ -39,7 +39,7 @@ function viewSettings(root, state, errors) {
     return name;
   };
   const title = (key, fallback) => (typeof config[key] === "string" && config[key].trim() ? line(config[key]) : fallback);
-  // A task that already has pending-hannah.md keeps writing it rather than growing a second file.
+  // A task that already has the legacy pending file keeps writing it rather than growing a second file.
   const legacyOnly = fs.existsSync(path.join(root, LEGACY_PENDING_FILE)) && !fs.existsSync(path.join(root, PENDING_FILE));
   return { pendingPath: pick("pendingPath", legacyOnly ? LEGACY_PENDING_FILE : PENDING_FILE), decisionsPath: pick("decisionsPath", "decisions.md"), pendingTitle: title("pendingTitle", `待 ${ownerName()} 回答`), decisionsTitle: title("decisionsTitle", "決策") };
 }
