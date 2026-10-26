@@ -423,19 +423,19 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
   });
 }
 
-test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁與選取留著", { timeout: 60_000 }, async () => {
+test("真實終端：一次輪詢失敗不清掉綁定任務的面板，分頁與選取留著", { timeout: 120_000 }, async () => {
   const terminal = await terminalFixture({ taskBoard: taskFixture(), columns: 151 });
   try {
     await terminal.open();
     await taskStep(terminal, "g", "todo", "group0");
     await taskStep(terminal, "Down", "todo", "group1");
-    // The console command printed nothing usable (e.g. it lost the task's transaction lock to a writer): one poll interval is 5s.
+    // The console command printed nothing usable (e.g. it lost the task's transaction lock to a writer).
     fs.writeFileSync(path.join(fs.realpathSync(terminal.home), "focus.json"), "");
-    await new Promise(resolve => setTimeout(resolve, 7_000));
+    await terminal.afterPolls();
     const failed = taskSelection(terminal);
     assert.ok(!failed.screen.includes("中控台沒有在專注模式"), failed.screen);
     terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture() });
-    await new Promise(resolve => setTimeout(resolve, 6_000));
+    await terminal.afterPolls();
     await taskStep(terminal, null, "todo", "group1");
     await taskStep(terminal, "Down", "todo", "group2");
   } finally { await terminal.close(); }
@@ -453,7 +453,7 @@ for (const [tab, key] of [["task", null], ["todo", "g"]]) {
       // Walk down until the window has scrolled, so the selection sits on the bottom visible row.
       for (let i = 1; i <= 25; i++) await taskStep(terminal, "Down", tab, `group${i}`);
       terminal.serve({ ...focusFixture([1, 1, 0, 0]), taskBoard: taskFixture([100, 101, 102, ...ids]) });
-      await new Promise(resolve => setTimeout(resolve, 6_000));
+      await terminal.afterPolls();
       const state = taskSelection(terminal);
       assert.equal(state.selected, "group25", `選取應仍是 group25 且看得見：${state.screen}`);
       assert.ok(state.inverse.every(label => label.includes("group25")), JSON.stringify(state));

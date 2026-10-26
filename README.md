@@ -117,7 +117,7 @@ Fork 設定放在 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/fork-tas
 Herdr 下 `task-bind` 與 `task-new` 只替換本 pane 的登記；未帶 `--dir` 的 `task`／`task-todos` 只看本 pane 綁定：未綁定明確拒絕，綁的是舊 Markdown 任務時 `task-todos` 讀舊待辦、typed commands 拒絕，一律不借用全域選取。完成分區標題的 ✶ 是區內未核對報告數，board 與 Focus 同一規則。讀取時生成的 board.md／pending-hannah.md／decisions.md 內容未變就不重寫，標頭時間取正本 updatedAt。session 工作狀態與 item 完成狀態分開，已完成但仍 busy 的 session 保留 ✓，不降低待辦進度。
 ### 外觀設定
 
-`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`motion` 只作用在 `refined`；`theme` 對 `fork` 只換配色（`dracula`、`gruvbox`、`light`，`neutral` 系列退回 `dracula`），專注帶與 commander 按鈕共用同一組色碼，所以一起換。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
+`config.json` 的 `appearance` 決定 session 分頁與專注帶的外觀：`fork`（本 fork 的外觀，預設）、`refined`、`classic`（上游的兩種外觀，照上游原樣繪製）。沒有 config.json、沒有 `appearance`、或值不認得時用 `fork`，不認得的值提示一次；只設 `theme`、`motion` 或其他欄位不改變外觀。`motion: false` 同時停止 `fork` 與 `refined` 的動畫（`classic` 沒有動畫）；`theme` 對 `fork` 只換配色（`dracula`、`gruvbox`、`light`，`neutral` 系列退回 `dracula`），專注帶與 commander 按鈕共用同一組色碼，所以一起換。綁定任務時的「工作線」「待辦」分頁一律是 fork 外觀。下方〈Appearance〉說明上游的兩種外觀。
 
 ## Appearance
 
@@ -127,7 +127,7 @@ Add these keys to your existing `~/.config/worktree-console/config.json` (or `$W
 
 ```json
 {
-  "appearance": "refined",
+  "appearance": "fork",
   "theme": "neutral",
   "motion": true
 }
@@ -135,7 +135,7 @@ Add these keys to your existing `~/.config/worktree-console/config.json` (or `$W
 
 - **appearance:** `fork` (this fork's default), `refined` or `classic`. Choose `classic` for the original look of the panel and focus band; it ignores the theme, and uses the same tab and card focus behaviour as `refined`.
 - **theme:** `neutral` (default, uses terminal colors), `neutral-light`, `dracula`, `gruvbox`, or `light`. `neutral` leaves foreground text in your terminal's default color.
-- **motion:** `true` (default) alternates ◆/◇ every 900ms only for the primary question. The current item takes priority, otherwise the first queued question or authorization request does. Every visible authorization ◆ breathes in sync: 1.2 seconds in the blocked color, then 0.6 seconds dim; the label and focus-band rail keep the blocked color. Working sessions and errors stay still. `false` keeps all icons at their initial frame and disables the animation timer.
+- **motion:** applies to the `fork` and `refined` appearances. `true` (default) alternates ◆/◇ every 900ms only for the primary question. The current item takes priority, otherwise the first queued question or authorization request does. Every visible authorization ◆ breathes in sync: 1.2 seconds in the blocked color, then 0.6 seconds dim; the label and focus-band rail keep the blocked color. Working sessions and errors stay still. `false` keeps all icons at their initial frame and disables the animation timer.
 
 Settings load when the session starts and each time the panel opens, so reopen the panel to apply edits. Only the console's own tab reads the file. Missing settings use the defaults; an unknown value falls back to its default with one toast per distinct invalid value in the session, and a file that is not valid JSON falls back to all defaults with one toast.
 

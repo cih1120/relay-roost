@@ -53,12 +53,19 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   fs.writeFileSync(path.join(input, "hooks/hooks.json"), JSON.stringify({ modules: ["./fixture.tsx"] }));
   // Every poll reads what the console answers from this file, so a test can change it while the panel is open.
   const answer = path.join(fs.realpathSync(home), "focus.json");
+  // The stub counts the console runs it answered, so a test can wait for a poll instead of sleeping.
+  const pollCount = path.join(fs.realpathSync(home), "poll-count");
   const serve = focus => fs.writeFileSync(answer, JSON.stringify(focus));
   serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}), ...(commander ? { commander } : {}), ...(motion === false ? { motion: false } : {}) });
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
   on('fs.read', async (_$, e, next) => e.path === ${JSON.stringify(answer)} ? next(e) : ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
-  on('process.run', async $ => ({ value: { exitCode: 0, stdout: await $.fs.read(${JSON.stringify(answer)}), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  let runs = 0
+  on('process.run', async $ => {
+    runs += 1
+    await $.fs.write(${JSON.stringify(pollCount)}, String(runs))
+    return { value: { exitCode: 0, stdout: await $.fs.read(${JSON.stringify(answer)}), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
 }
 `);
   const tmux = (...args) => {
@@ -101,6 +108,12 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   };
   return {
     home, tmux, capture, waitFor, serve,
+    polls: () => (fs.existsSync(pollCount) ? Number(fs.readFileSync(pollCount, "utf8")) : 0),
+    // Polls never overlap, so once two more runs have started the first of them has been applied.
+    async afterPolls(count = 2) {
+      const target = this.polls() + count;
+      await waitFor(() => this.polls() >= target, `等待 ${count} 次輪詢`, POLL_MS * (count + 1) + 5_000);
+    },
     async open() {
       await waitFor(frame => frame.includes("0: 面板"), "等待假資料專注列");
       // The band's digits arm only once the engine has laid out its window, some 500ms after it first paints; a `0`
