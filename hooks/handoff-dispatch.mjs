@@ -1,13 +1,12 @@
 // Fork-only: while this session still has dispatches (dispatch.sh jobs) running, no handoff may start a successor.
-// The process knowledge lives in acme-storefront's dispatch_runtime.py; this module only asks it and words the refusal.
-// Without a configured or default tool every function says "nothing to check", so users without it see no change.
+// The process knowledge lives in an external dispatch_runtime.py; this module only asks it and words the refusal.
+// Without a configured tool every function says "nothing to check", so users without it see no change.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const QUERY_TIMEOUT_MS = 5000;
-const DEFAULT_TOOL = ["Documents", "GitHub", "acme-storefront", "scripts", "lib", "dispatch_runtime.py"];
 
 const expandHome = (p) => (p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p);
 
@@ -22,16 +21,14 @@ function configuredTool(env) {
 }
 
 // AUTO_HANDOFF_DISPATCH_RUNTIME wins over config.dispatchRuntime; an empty env value switches the feature off.
-// A configured path is trusted as given (a broken one then reads as "cannot tell"); the default needs to exist.
+// A configured path is trusted as given (a broken one then reads as "cannot tell").
 export function runtimeTool(env = process.env) {
   if (env.AUTO_HANDOFF_DISPATCH_RUNTIME !== undefined) {
     const value = env.AUTO_HANDOFF_DISPATCH_RUNTIME.trim();
     return value ? expandHome(value) : null;
   }
   const configured = configuredTool(env);
-  if (configured) return expandHome(configured);
-  const fallback = path.join(os.homedir(), ...DEFAULT_TOOL);
-  return fs.existsSync(fallback) ? fallback : null;
+  return configured ? expandHome(configured) : null;
 }
 
 export const dispatchGuardOn = (env = process.env) => runtimeTool(env) !== null;

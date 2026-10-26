@@ -10,7 +10,7 @@ import { CACHE_HANDOFF_TEXT } from "../hooks/auto-handoff.mjs";
 import { blockNotice, dispatchBlock, enterHandoff, flagKeptNotice, runtimeTool } from "../hooks/handoff-dispatch.mjs";
 
 // Fork-only: the automatic handoff (manual, context and cache triggers; herdr and Orca) refuses while this session's dispatches run.
-// A fake dispatch_runtime.py stands in for acme-storefront's: its `.mode` file picks what the next query answers.
+// A fake dispatch_runtime.py stands in for the real tool: its `.mode` file picks what the next query answers.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hook = path.join(root, "hooks", "auto-handoff.mjs");
 const fakeOrca = path.join(root, "test", "fixtures", "auto-handoff", "fake-orca.mjs");
@@ -350,25 +350,25 @@ const withEnv = (env, fn) => {
   }
 };
 
-test("runtimeTool：環境變數蓋過設定檔；空字串關掉；設定檔次之；預設路徑存在才用", () => {
+test("runtimeTool：環境變數蓋過設定檔；空字串關掉；設定檔次之；沒設定就關閉", () => {
   const dir = fs.mkdtempSync(path.join(tmp, "rt-"));
   const home = path.join(dir, "home");
   const handoffHome = path.join(dir, "h");
   fs.mkdirSync(handoffHome);
   withEnv({ HOME: home, AUTO_HANDOFF_HOME: handoffHome, AUTO_HANDOFF_DISPATCH_RUNTIME: undefined }, () => {
-    assert.equal(runtimeTool(), null, "nothing configured, default absent");
+    assert.equal(runtimeTool(), null, "nothing configured");
     assert.equal(dispatchBlock("s1"), null);
     assert.deepEqual(enterHandoff("s1"), { ok: true, flag: null });
-    const def = path.join(home, "Documents", "GitHub", "acme-storefront", "scripts", "lib", "dispatch_runtime.py");
-    fs.mkdirSync(path.dirname(def), { recursive: true });
-    fs.writeFileSync(def, "");
-    assert.equal(runtimeTool(), def, "default used once it exists");
+    const old = path.join(home, "Documents", "GitHub", "acme-storefront", "scripts", "lib", "dispatch_runtime.py");
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.writeFileSync(old, "");
+    assert.equal(runtimeTool(), null, "the former default path is not looked up");
     fs.writeFileSync(path.join(handoffHome, "config.json"), JSON.stringify({ dispatchRuntime: "~/cfg.py" }));
     assert.equal(runtimeTool(), path.join(home, "cfg.py"));
     process.env.AUTO_HANDOFF_DISPATCH_RUNTIME = "/env/tool.py";
     assert.equal(runtimeTool(), "/env/tool.py");
     process.env.AUTO_HANDOFF_DISPATCH_RUNTIME = "";
-    assert.equal(runtimeTool(), null, "empty env value = off, even with a config key and a default");
+    assert.equal(runtimeTool(), null, "empty env value = off, even with a config key");
   });
 });
 

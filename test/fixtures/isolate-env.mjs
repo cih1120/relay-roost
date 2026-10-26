@@ -9,7 +9,7 @@ const scopeFixtures = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-scope-env-"));
 process.env.COMMANDER_REGISTRY_DIR = path.join(scopeFixtures, "registry");
 process.env.COMMANDER_RECEIPTS_DIR = path.join(scopeFixtures, "receipts");
 process.env.WORKTREE_CONSOLE_HOME = path.join(scopeFixtures, "console");
-// An empty home keeps the hooks from finding the real acme-storefront dispatch tool (or any other file under the real ~).
+// An empty home keeps the hooks from reading the real handoff config (or any other file under the real ~).
 process.env.HOME = path.join(scopeFixtures, "home");
 fs.mkdirSync(process.env.HOME, { recursive: true });
 process.on("exit", () => fs.rmSync(scopeFixtures, { recursive: true, force: true }));
