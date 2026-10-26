@@ -2869,7 +2869,7 @@ for (const [cols, min] of [[46, 12], [80, 11]] as const) {
 
 test('視窗太矮：低於最小高度時保留分頁列與本視窗按鈕，分頁仍可切換', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 11)
-  expect(await rowText(ui, 'short-notice')).toBe('視窗太矮（11 列，最少 12）')
+  expect(await rowText(ui, 'short-notice')).toBe('視窗太矮：再多 1 列才顯示清單')
   expect(await rowText(ui, 'tabs')).toBe(' │ ⋄ 工作線 ⋄ │     待辦 4')
   expect(await ui.find({ key: 'commander:pin' })).toBeDefined()
   expect(await ui.find({ key: 'commander:ping' })).toBeDefined()
@@ -3980,5 +3980,38 @@ test('任務面板：第一列往上一步先到看得見的分頁，t／g 熱�
   expect(await ui.find({ text: 't 工作線 · Enter 展開／收合' })).toBeDefined()
   await hotkey(ui, 't')
   expect(await ui.find({ text: 't 工作線 · g 待辦' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('視窗太矮：有本視窗按鈕卻沒有任務資料夾時，session 清單放不下一張卡就只畫分頁、提示與按鈕', async ($, on) => {
+  const w = world(focusOf('perm', [], { commander: commander(), sessions: [card('perm')] }))
+  await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(80, 5), surface: 'terminal' })
+  expect(await rowText(ui, 'short-notice')).toBe('視窗太矮：再多 1 列才顯示清單')
+  const keys = (await ui.findAll({ type: 'Button' })).map(node => node.key!)
+  expect(keys.filter(key => /^(name|num|show):/.test(key))).toEqual([])
+  expect(keys).toContain('commander:pin')
+  expect(keys).toContain('tab:pending')
+  await ui.unmount()
+  const roomy = await $.ui.mount({ ...pane(80, 13), surface: 'terminal' })
+  expect(await roomy.find({ key: 'short-notice' })).toBeUndefined()
+  expect(await roomy.find({ key: `name:${keyOf('perm')}` })).toBeDefined()
+  await roomy.unmount()
+})
+
+test('視窗太矮：沒有本視窗按鈕的 session 清單 13 列仍看得到卡，沒有提示', async ($, on) => {
+  const w = world(focusOf('perm', [], { sessions: [card('perm')] }))
+  await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(80, 13), surface: 'terminal' })
+  expect(await ui.find({ key: 'short-notice' })).toBeUndefined()
+  expect(await ui.find({ key: `name:${keyOf('perm')}` })).toBeDefined()
+  await ui.unmount()
+})
+
+test('視窗太矮：提示放不下整句時用短句', async ($, on) => {
+  const w = world(focusOf('perm', [], { commander: commander(), sessions: [card('perm')] }))
+  await start($, on, w)
+  const ui = await $.ui.mount({ ...pane(24, 5), surface: 'terminal' })
+  expect(await rowText(ui, 'short-notice')).toBe('太矮，少 2 列')
   await ui.unmount()
 })

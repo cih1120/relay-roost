@@ -309,6 +309,11 @@ async function loadPreferences($: EngineInterface) {
   dense = 'dense' in saved && saved.dense === true
   legendOpen = 'used' in saved && saved.used === true && 'legendOpen' in saved && saved.legendOpen === true
 }
+// Says how many rows are missing; the short form is for a pane too narrow for the full sentence.
+const tallerNotice = (missing: number, cols: number) => {
+  const full = `視窗太矮：再多 ${missing} 列才顯示清單`
+  return cut(width(full) <= cols ? full : `太矮，少 ${missing} 列`, cols)
+}
 const TASK_STATUS = { waiting: '等待回應', permission: '等待授權', blocked: '卡住', anomaly: 'session 異常，需手動排程', busy: '工作中', idle: '閒置', offline: '未連', unknown: '不明', review: '待驗收', done: '任務完成' } as const
 const taskStatus = (state: TaskState) => TASK_STATUS[state]
 const panelBuckets = (): Buckets => ({ attention: [], lines: [], sessions: [], runs: [], ...focus.taskBoard?.buckets })
@@ -1214,9 +1219,12 @@ export const register: Register = on => {
     let end = rows.length
     const sessionTab = tab !== 'task' && tab !== 'todo'
     paneKeys = []
+    // The 本視窗 strip can leave a session list less than one compact card; then only the tabs and the strip are drawn.
+    const compactCard = rows.length ? (dense || !rows[0]!.question ? 1 : 2) : 0
+    const tooShort = dock && sessionTab && !!focus.commander && baseAvail < compactCard
     // Reserve visible legend families before determining the tail window; never shrink after drawing.
     // The task tabs keep their own window over `top`, so this one leaves it alone there.
-    for (let reserved = 0; sessionTab && reserved <= baseAvail; reserved++) {
+    for (let reserved = 0; sessionTab && !tooShort && reserved <= baseAvail; reserved++) {
       top = requestedTop
       if (frame) {
         frame.avail = baseAvail - reserved
@@ -1255,7 +1263,8 @@ export const register: Register = on => {
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
     ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
-    if (sessionTab) pinMovedSelection()
+    if (tooShort) ring = [...TABS.map(x => `tab:${x.id}`), ...commanderKeys]
+    else if (sessionTab) pinMovedSelection()
     const tabLabels = TABS.map(x => `${x.label} ${rowsOf(x.id).length}`)
     const tabs = (
       <Box key="tabs" flexDirection="row" columnGap={2} marginBottom={1} flexShrink={0}>
@@ -1504,7 +1513,7 @@ export const register: Register = on => {
         visibleTasks = []
         syncAnimation($, true)
         return <Box flexDirection="column" height={bodyRows} overflow="hidden">
-          <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`視窗太矮（${bodyRows} 列，最少 ${minRows}）`, cols)}</Text></Box>
+          <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{tallerNotice(minRows - bodyRows, cols)}</Text></Box>
           {taskTabs({ arrow: '↓', n: 0, show: false })}
           {commanderStrip()}
           {taskTabKeys}
@@ -2051,6 +2060,13 @@ export const register: Register = on => {
             <Button key={`name:${r.key}`} label="" plain onPress={() => pickCard($, r)} />,
           ]
         })}
+      </Box>
+    )
+    if (tooShort) return (
+      <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={bodyRows} overflow="hidden">
+        {tabs}
+        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{tallerNotice(compactCard - baseAvail, cols)}</Text></Box>
+        {commanderStrip()}
       </Box>
     )
     const at = (drawing += 1)
