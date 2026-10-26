@@ -17,7 +17,7 @@ const OPTION_MAX = 24;
 const REMIND_MAX = 5;
 // Commanders put a recommendation or a note after the question; the last paragraph alone missed those on real transcripts.
 const CLOSING_PARAS = 3;
-const RECOMMENDED = /\s*\(Recommended\)\s*$/;
+const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|推薦)\s*[)）]\s*$/i;
 
 const configFile = () => path.join(handoffHome(), "config.json");
 const enabled = () => readJson(configFile(), {}).askPanel?.enabled === true;
@@ -32,6 +32,7 @@ export function askTarget(sessionId, env = process.env) {
   return Array.isArray(state?.questions) ? { root, questions: state.questions } : null;
 }
 
+// The ellipsis takes a cell of its own, so the clipped text never exceeds the schema limit.
 export function clip(text, max) {
   if (displayWidth(text) <= max) return text;
   let out = "";
@@ -64,14 +65,15 @@ export function menuQuestion(q) {
 // An open question the commander already filed for the same menu entry.
 export function sameOpen(questions, q, filed = menuQuestion(q)) {
   const full = normal(q?.question);
+  const short = normal(filed.text);
   return questions.find((x) => {
     if (x.status !== "open") return false;
     const t = normal(x.text);
-    return t === normal(filed.text) || (t.length >= 6 && full.includes(t)) || (!!full && normal(x.sourceRef).includes(full));
+    return t === short || (t.length >= 6 && full.includes(t)) || (short.length >= 6 && t.includes(short)) || (!!full && normal(x.sourceRef).includes(full));
   }) ?? null;
 }
 
-function task(root, args) {
+function runTask(root, args) {
   const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", ...args, "--dir", root], { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" });
   if (run.status !== 0) process.stderr.write(`ask-panel: task ${args.slice(0, 2).join(" ")} 失敗：${(run.stdout || run.stderr || "").trim().split("\n").at(-1)}\n`);
   return run.status === 0;
@@ -81,7 +83,7 @@ function ask(root, id, filed) {
   const args = ["question", "ask", "--id", id, "--text", filed.text, "--source", filed.source];
   for (const o of filed.options) args.push("--option", o);
   if (filed.recommend !== null) args.push("--recommend", filed.recommend);
-  return task(root, args);
+  return runTask(root, args);
 }
 
 const menuId = (toolUseId, i) => `auq-${toolUseId}-${i}`;
@@ -100,17 +102,17 @@ function preToolUse(input) {
 function postToolUse(input) {
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
-  const answers = input.tool_response?.answers ?? input.tool_input?.answers;
+  const answers = input.tool_response?.answers;
   if (!answers || typeof answers !== "object") return;
   menuEntries(input).forEach((q, i) => {
     const raw = answers[q?.question];
     if (raw === undefined || raw === null || !String(raw).trim()) return;
-    const answer = String(raw).replace(RECOMMENDED, "");
+    const answer = (Array.isArray(raw) ? raw : [raw]).map((a) => String(a).replace(RECOMMENDED, "")).join("、");
     const id = menuId(input.tool_use_id, i);
     const own = target.questions.find((x) => x.id === id);
     const open = own?.status === "open" ? own : own ? null : sameOpen(target.questions, q);
-    if (open) task(target.root, ["question", "answer", "--id", open.id, "--answer", answer]);
-    else if (!own && ask(target.root, id, menuQuestion(q))) task(target.root, ["question", "answer", "--id", id, "--answer", answer]);
+    if (open) runTask(target.root, ["question", "answer", "--id", open.id, "--answer", answer]);
+    else if (!own && ask(target.root, id, menuQuestion(q))) runTask(target.root, ["question", "answer", "--id", id, "--answer", answer]);
   });
 }
 
@@ -163,18 +165,27 @@ export function closingParagraphs(text, count = CLOSING_PARAS) {
   return paras.slice(i);
 }
 
-export function chatQuestion(text) {
+// The question sentences of a reply's closing paragraphs that Morgan is meant to answer.
+export function chatQuestions(text) {
+  const found = [];
   for (const line of closingParagraphs(text).filter((p) => !IN_PANEL.test(p)).flatMap((p) => p.split("\n"))) {
     const parts = line.split(/(?<=[。！？!?])\s*/).map((s) => s.trim()).filter(Boolean);
     for (const [i, s] of parts.entries()) {
-      if (PICK.test(s)) return true;
-      if (!ASKS.test(s) || CONTINUE.test(s) || (WAITING.test(s) && !TO_OWNER.test(s))) continue;
-      if (parts[i + 1] && ANSWERED.test(parts[i + 1])) continue;
-      return true;
+      if (CONTINUE.test(s) || (WAITING.test(s) && !TO_OWNER.test(s))) continue;
+      if (!PICK.test(s) && (!ASKS.test(s) || (parts[i + 1] && ANSWERED.test(parts[i + 1])))) continue;
+      found.push(s);
     }
   }
-  return false;
+  return found;
 }
+
+export const chatQuestion = (text) => chatQuestions(text).length > 0;
+
+// A question restated in a later turn is already in the panel; only the short text can be compared.
+const alreadyOpen = (questions, asked) => questions.some((x) => {
+  const t = normal(x.text);
+  return x.status === "open" && t.length >= 6 && asked.some((s) => normal(s).includes(t));
+});
 
 const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n") : "");
 const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && textOf(e.message?.content).trim() !== ""
@@ -199,7 +210,7 @@ function lastAssistantText(entries) {
 }
 
 export function stopReason(root) {
-  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 Morgan，但任務待回答沒有登記這題，面板看不到。如果真的要她回答：用她看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果那不是要她回答的問題，直接結束這一輪。`;
+  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 Morgan，但任務待回答沒有登記這題，面板看不到。如果真的要她回答：用她看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果這題其實已經在待回答裡，或那不是要她回答的問題，直接結束這一輪，不要再登記。`;
 }
 
 function stop(input) {
@@ -209,7 +220,8 @@ function stop(input) {
   const entries = input.transcript_path ? readEntries(input.transcript_path, true) : [];
   if (filedThisTurn(entries)) return;
   const text = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim() ? input.last_assistant_message : lastAssistantText(entries);
-  if (!chatQuestion(text)) return;
+  const asked = chatQuestions(text);
+  if (asked.length === 0 || alreadyOpen(target.questions, asked)) return;
   process.stdout.write(JSON.stringify({ decision: "block", reason: stopReason(target.root) }));
 }
 

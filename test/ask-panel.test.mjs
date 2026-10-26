@@ -38,6 +38,19 @@ function commander(t, { enabled = true, registered = true, bound = true, notes =
   return { ...task, env, run, questions: () => task.state().questions };
 }
 
+test("enable／disable 只改 askPanel，保留設定檔其他鍵；status 不寫檔", (t) => {
+  const c = commander(t, { enabled: false });
+  const config = path.join(c.env.AUTO_HANDOFF_HOME, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ enabled: true, notice: { enabled: true } }));
+  const cmd = (name) => spawnSync(process.execPath, [hook, name], { env: c.env, encoding: "utf8" });
+  assert.match(cmd("enable").stdout, /開啟/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(config, "utf8")), { enabled: true, notice: { enabled: true }, askPanel: { enabled: true } });
+  assert.match(cmd("disable").stdout, /關閉/);
+  const before = fs.readFileSync(config, "utf8");
+  assert.match(cmd("status").stdout, /關閉/);
+  assert.equal(fs.readFileSync(config, "utf8"), before);
+});
+
 const MENU = [
   { header: "部署", question: "mod-polish 已經過 review。要現在把它合進 integ 並部署嗎？", multiSelect: false,
     options: [{ label: "現在合併並部署 (Recommended)", description: "" }, { label: "先不要", description: "" }] },
@@ -45,7 +58,7 @@ const MENU = [
 ];
 const menu = (answers) => ({ tool_name: "AskUserQuestion", tool_use_id: "toolu_1", tool_input: { questions: MENU }, ...(answers ? { tool_response: { questions: MENU, answers } } : {}) });
 
-test("pre files every menu entry: header + last sentence within 28 cells, plain options, the recommended one, the full wording as source", (t) => {
+test("選單開出前每題都登記：標題＋最後一句不超過 28 格、選項去掉建議標記、建議選項、全文當來源", (t) => {
   const c = commander(t);
   c.run("pre-tool-use", menu());
   const [a, b] = c.questions();
@@ -59,34 +72,40 @@ test("pre files every menu entry: header + last sentence within 28 cells, plain 
   assert.equal(b.recommendation, undefined);
 });
 
-test("a commander bound to its notes folder files into the state folder the README names", (t) => {
+test("綁在筆記資料夾的總指揮登記到 README 指向的正本", (t) => {
   const c = commander(t, { notes: true });
   c.run("pre-tool-use", menu());
   assert.deepEqual(c.questions().map((q) => q.id), ["auq-toolu_1-0", "auq-toolu_1-1"]);
 });
 
-test("menuQuestion clips a long header + sentence and long option labels with an ellipsis", () => {
-  const q = menuQuestion({ header: "很長的標題", question: "前情提要。".repeat(3) + "這是一個非常非常非常長的最後一句問題要問嗎？", options: [{ label: "一個超過二十四格寬度的非常長選項標籤 (Recommended)" }] });
+test("太長的題目與選項以「…」裁到上限，（建議）也算建議標記", () => {
+  const q = menuQuestion({ header: "很長的標題", question: "前情提要。".repeat(3) + "這是一個非常非常非常長的最後一句問題要問嗎？", options: [{ label: "一個超過二十四格寬度的非常長選項標籤（建議）" }] });
   assert.ok(displayWidth(q.text) <= 28 && q.text.endsWith("…"), q.text);
   assert.ok(q.text.startsWith("很長的標題：這是"), q.text);
   assert.ok(displayWidth(q.options[0]) <= 24 && q.options[0].endsWith("…"));
   assert.equal(q.recommend, q.options[0]);
 });
 
-test("post records the picked label without (Recommended) and free text verbatim", (t) => {
+test("選完記下所選選項（去掉建議標記），自由輸入照存", (t) => {
   const c = commander(t);
   c.run("pre-tool-use", menu());
   c.run("post-tool-use", menu({ [MENU[0].question]: "現在合併並部署 (Recommended)", [MENU[1].question]: "先留著，下週再說" }));
   assert.deepEqual(c.questions().map((q) => [q.status, q.answer]), [["answered", "現在合併並部署"], ["answered", "先留著，下週再說"]]);
 });
 
-test("a menu answered without a prior filing is filed as answered", (t) => {
+test("多選的答案以「、」串起，每個都去掉建議標記", (t) => {
+  const c = commander(t);
+  c.run("post-tool-use", menu({ [MENU[0].question]: ["現在合併並部署 (Recommended)", "先不要"] }));
+  assert.equal(c.questions()[0].answer, "現在合併並部署、先不要");
+});
+
+test("開出前沒登記到的選單題，選完補登記成已答", (t) => {
   const c = commander(t);
   c.run("post-tool-use", menu({ [MENU[0].question]: "先不要" }));
   assert.deepEqual(c.questions().map((q) => [q.id, q.status, q.answer]), [["auq-toolu_1-0", "answered", "先不要"]]);
 });
 
-test("a question the commander already filed is not filed twice, and the menu answer closes it", (t) => {
+test("總指揮已手動登記的同一題不重登，選單的答案記到那一題", (t) => {
   const c = commander(t);
   assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", "--id", "q-manual"]).status, 0);
   c.run("pre-tool-use", menu());
@@ -96,7 +115,7 @@ test("a question the commander already filed is not filed twice, and the menu an
   assert.equal(c.questions().length, 2);
 });
 
-test("nothing is filed when the switch is off, the pane is not a registered console, or it has no task", (t) => {
+test("開關關閉、不是登記過的中控台或沒綁任務時什麼都不寫", (t) => {
   for (const opts of [{ enabled: false }, { registered: false }, { bound: false }]) {
     const c = commander(t, opts);
     c.run("pre-tool-use", menu());
@@ -106,7 +125,7 @@ test("nothing is filed when the switch is off, the pane is not a registered cons
   }
 });
 
-test("each prompt lists the open questions and the exact answer command; automated messages and an empty list stay quiet", (t) => {
+test("每則訊息列出未答題與確切的回答指令；自動訊息與沒有未答題時不提醒", (t) => {
   const c = commander(t);
   assert.equal(c.run("user-prompt", { prompt: "好" }).out, null);
   c.run("pre-tool-use", menu());
@@ -131,6 +150,7 @@ const NOT_QUESTIONS = [
   "plan 寫好了：[plan.md](obsidian://open?path=%2FUsers%2Fowner%2Fplan.md)",
   "報告在 obsidian://open?path=%2FUsers%2Fowner%2Freport.md 。",
   "權限被擋下來了：git push 需要你確認。要繼續嗎？",
+  "權限被擋下來了。請你決定要不要繼續？",
   "要不要繼續？",
   "worker 還在跑，等它回報結果？",
   "為什麼會漏？因為 Stop hook 沒有掛上。",
@@ -140,13 +160,14 @@ const NOT_QUESTIONS = [
   "檢查 `foo?bar` 的參數後已修好。",
 ];
 
-test("chatQuestion: questions in the closing paragraphs count; links, 要繼續嗎, waiting lines, answered asides, questions already in the panel and earlier paragraphs do not", () => {
+test("聊天問句：結尾幾段的問句才算，連結、要繼續嗎、等待句、自問自答、註明面板已有與更早的段落不算", () => {
   for (const s of QUESTIONS) assert.equal(chatQuestion(s), true, s);
   for (const s of NOT_QUESTIONS) assert.equal(chatQuestion(s), false, s);
 });
 
+let seq = 0;
 function transcript(c, entries) {
-  const file = path.join(c.home, `t${Math.random().toString(36).slice(2)}.jsonl`);
+  const file = path.join(c.home, `t${++seq}.jsonl`);
   fs.writeFileSync(file, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
   return file;
 }
@@ -154,7 +175,7 @@ const prompt = (text) => ({ type: "user", message: { role: "user", content: text
 const said = (text) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
 const tool = (name, input) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "x", name, input }] } });
 
-test("stop blocks once on an unfiled closing question and names the exact ask command", (t) => {
+test("結尾問句沒登記時 Stop 擋一次並附確切的登記指令", (t) => {
   const c = commander(t);
   const file = transcript(c, [prompt("看一下"), said("要先修登入還是結帳？")]);
   const { out } = c.run("stop", { transcript_path: file, last_assistant_message: "要先修登入還是結帳？" });
@@ -163,7 +184,7 @@ test("stop blocks once on an unfiled closing question and names the exact ask co
   assert.equal(c.run("stop", { transcript_path: file, last_assistant_message: "要先修登入還是結帳？", stop_hook_active: true }).out, null);
 });
 
-test("stop lets the turn end when this turn already filed or opened a menu, or the reply is not a question", (t) => {
+test("本回合已登記或已開選單、或不是問句時 Stop 放行", (t) => {
   const c = commander(t);
   const filed = transcript(c, [prompt("看一下"), tool("Bash", { command: "node console.mjs task question ask --text 先修哪個" }), said("要先修登入還是結帳？")]);
   assert.equal(c.run("stop", { transcript_path: filed }).out, null);
@@ -173,4 +194,11 @@ test("stop lets the turn end when this turn already filed or opened a menu, or t
   assert.equal(c.run("stop", { transcript_path: earlier }).out.decision, "block");
   const plain = transcript(c, [prompt("看一下"), said("要繼續嗎？")]);
   assert.equal(c.run("stop", { transcript_path: plain }).out, null);
+});
+
+test("前幾輪已登記、這輪重提的問題 Stop 放行", (t) => {
+  const c = commander(t);
+  assert.equal(cli(c, ["question", "ask", "--text", "要不要併進整合分支", "--id", "q1"]).status, 0);
+  const again = transcript(c, [prompt("嗯"), said("還有一題：mod-polish 要不要併進整合分支？")]);
+  assert.equal(c.run("stop", { transcript_path: again }).out, null);
 });
