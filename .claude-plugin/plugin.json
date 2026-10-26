@@ -1,6 +1,6 @@
 {
   "name": "relay-roost",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "One Claude Code session as the commander of a task in herdr or Orca: starts and watches worker sessions, brings every question to a focus band, shows work lines and todos, and hands sessions off before their context fills. Derived from worktree-console. Skills: worktree-console, handoff, task-writing.",
   "author": {
     "name": "cih1120"

@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
+- 以 relay-roost 獨立發布（衍生自 worktree-console，MIT 與原作者版權照舊）：plugin 與 marketplace 名稱改為 `relay-roost`，安裝用 `/plugin marketplace add cih1120/relay-roost`；指令前綴改為 `/relay-roost:`，手動交棒仍認得 `/worktree-console:handoff`。
+- 資料目錄改為 `~/.config/relay-roost/`、活動紀錄改為 `~/.relay-roost/`；依序可用 `RELAY_ROOST_HOME`／`WORKTREE_CONSOLE_HOME` 與 `RELAY_ROOST_LOG_DIR`／`WORKTREE_CONSOLE_LOG_DIR` 覆寫。不會自動改讀舊目錄；只有舊目錄在時，`console.mjs prompt` 印一行提示（設變數或 `ln -s`）。
+- 自己的外觀值改名為 `roost`，舊值 `fork` 仍可用。
+- 新設定 `ownerName`（`config.json`，預設「使用者」）：待回答視圖標題、「等你」判定與留下 handoff 的提示都用這個稱呼；新任務的待回答視圖改名 `pending-owner.md`，既有的 `pending-hannah.md` 照常讀寫。
+- 交棒前查外派的工具不再有預設路徑，需設定 `dispatchRuntime`（或 `AUTO_HANDOFF_DISPATCH_RUNTIME`）才啟用。
 - 魔改版外觀：標頭的 repo 徽章文字改用各配色的文字色（Light 用亮底色），Light 不再字色與底色相同而看不見；面板底部「d 密集 · l 圖例 · v 操作」改用配色的灰色，隨 theme 換色。
 - 自動交棒新增選填設定 `effortFromNote`（或環境變數 `AUTO_HANDOFF_EFFORT_FROM_NOTE`）：接手的新 session 依交棒說明裡的 `Effort:` 行決定 effort，沒寫時用設定的預設值；綁定任務的總指揮仍固定用 high。不設定時行為不變。
 - 面板太矮時的提示改為「視窗太矮：再多 N 列才顯示清單」（放不下時「太矮，少 N 列」）；有本視窗按鈕但讀不到任務資料夾時，session 清單放不下一張卡也顯示同一提示，只留分頁與按鈕，不再讓方向鍵移動看不見的選取。
@@ -15,6 +20,8 @@
 - Focus 輪詢共用同次終端快照；階段資料在設定目錄快取最多 30 秒，HEAD 或工作樹自身的 index 時間變更立即失效。未追蹤、未暫存檔案及遠端追蹤 ref 的變化（例如 push）最晚於快取到期後更新。
 - 同步唯讀 git 與 herdr 呼叫加入 10 秒逾時；worktree 建立／移除與 branch 刪除統一使用 120 秒，避免套用讀取期限。投遞前仍重新核實 session 與操作權限。
 - 階段快取要求 rev-list 與 status 成功；缺少 upstream、origin/HEAD 或本機 base 的正常探測結果仍可快取。任何 git 逾時或訊號中止都不保存，下次輪詢重新計算。
+
+以下是改名前 worktree-console 的版本紀錄。
 
 ## 1.2.0
 
