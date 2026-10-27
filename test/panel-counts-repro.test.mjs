@@ -24,7 +24,7 @@ function startedTask(t, mode = "independent") {
   console("task-mode", "enable", "--todo-graph");
   console("task-bind", task.root);
   command("line", "add", "--id", "line-1", "--label", "重現工作線");
-  command("item", "add", "--id", "leaf", "--title", "重現項目", "--criterion", "人工驗收");
+  command("item", "add", "--id", "leaf", "--title", "重現項目", "--criterion", "人工驗收", "--next", "執行重現");
   command("item", "update", "--id", "leaf", "--line", "line-1");
   command("run", "start", "--item", "leaf", "--id", "run-1", "--executor", "codex:w1", "--mode", mode);
   const model = () => taskBoardModel({ folder: readTaskFolder(task.root) });
@@ -98,7 +98,7 @@ for (const { title, hostIds, sessions, self, workers, secondRunner } of [
   test(title, t => {
     const task = startedTask(t);
     if (secondRunner) {
-      task.command("item", "add", "--id", "leaf-2", "--title", "第二個項目", "--criterion", "人工驗收");
+      task.command("item", "add", "--id", "leaf-2", "--title", "第二個項目", "--criterion", "人工驗收", "--next", "執行重現");
       task.command("run", "start", "--item", "leaf-2", "--id", "run-2", "--executor", "codex:w2", "--mode", "independent");
     }
     const folder = readTaskFolder(task.root);
@@ -131,14 +131,14 @@ test("執行中的 session-bound run 不額外計入 worker", t => {
 });
 
 for (const ack of [false, true]) {
-  test(`reject 保留原本${ack ? "已" : "未"}核對狀態`, t => {
+  test(`reject 即核對（之前${ack ? "已" : "未"}核對）`, t => {
     const task = startedTask(t);
     const id = task.submit();
     if (ack) task.command("report", "ack", "--id", id);
     task.command("report", "reject", "--id", id, "--by", "Morgan", "--reason", "缺少邊界結果");
     assert.equal(task.state().reports[0].acceptance.status, "rejected");
-    assert.equal(task.state().reports[0].ack, ack);
+    assert.equal(task.state().reports[0].ack, true);
     assert.equal(task.state().items[0].status, "blocked");
-    assert.equal(task.model().unacked, ack ? 0 : 1);
+    assert.equal(task.model().unacked, 0);
   });
 }
