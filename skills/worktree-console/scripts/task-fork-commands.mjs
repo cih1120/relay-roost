@@ -1,3 +1,4 @@
+import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { fail, commitTask } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
@@ -11,9 +12,10 @@ export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask
 export const FORK_FLAG_OPTIONS = Object.freeze({
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
-  summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+  summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
+  confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
 });
-const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
 export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"]))
   || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined);
@@ -111,6 +113,10 @@ export function forkFlagEnvelope(operation, v, state) {
       return { data: { ...(v.id ? { id: v.id } : {}), itemId: v.item, outcome: v.outcome ?? "success", ...one("summary"), evidence: v.evidence ? [v.evidence] : [],
         ...(v.attempt ? { attemptId: v.attempt } : {}), ...(v["spec-revision"] ? { specRevision: Number(v["spec-revision"]) } : {}), ...review(v) } };
     case "report ack": return v.settled ? { data: { settled: true, ...(v.id ? { id: v.id } : {}) } } : null;
+    case "claim reconcile":
+      if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由>)");
+      return { data: v.confirm ? { id: v.id, action: "confirm", ...(v.evidence !== undefined ? { evidence: path.resolve(v.evidence) } : {}) }
+        : { id: v.id, action: "void", ...one("reason"), ...(v.authorization !== undefined ? { authorizationId: v.authorization } : {}) } };
     case "run abort": return { data: { id: v.id, reason: v.reason } };
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };

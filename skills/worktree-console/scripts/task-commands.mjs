@@ -5,7 +5,7 @@ import { DIGEST_COMMANDS } from "./task-digest.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
-import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
+import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcileClaim } from "./task-claims.mjs";
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
@@ -135,6 +135,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       if (summary !== undefined) state.reports.find((report) => report.id === result.id).summary = summary;
       return result;
     }
+    case "claim reconcile": return reconcileClaim(state, data, now, actor);
     case "report accept":
     case "report reject": {
       const report = find(state, "reports", data?.id);

@@ -92,6 +92,15 @@ export function validateTaskState(state) {
     number(claim.generation, `${path}.generation`);
     if (claim.successor !== null) identity(claim.successor, `${path}.successor`);
     if (claim.adoptedFrom !== undefined) identity(claim.adoptedFrom, `${path}.adoptedFrom`);
+    if (claim.supersedes !== undefined) string(claim.supersedes, `${path}.supersedes`);
+    if (claim.phase === "void") {
+      time(claim.voidedAt, `${path}.voidedAt`); identity(claim.voidedBy, `${path}.voidedBy`);
+      displayText(claim.reason, `${path}.reason`); reference(claim.authorizationId, `${path}.authorizationId`, "authorizations");
+    }
+    if (claim.reconciled !== undefined && record(claim.reconciled, `${path}.reconciled`)) {
+      time(claim.reconciled.at, `${path}.reconciled.at`); identity(claim.reconciled.by, `${path}.reconciled.by`);
+      string(claim.reconciled.evidence, `${path}.reconciled.evidence`); time(claim.reconciled.promptAt, `${path}.reconciled.promptAt`);
+    }
     if (claim.handoffRequest !== null && record(claim.handoffRequest, `${path}.handoffRequest`)) {
       string(claim.handoffRequest.id, `${path}.handoffRequest.id`);
       if (claim.handoffRequest.reason !== undefined) displayText(claim.handoffRequest.reason, `${path}.handoffRequest.reason`, 28);
