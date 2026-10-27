@@ -627,7 +627,7 @@ test("R3 waitingOn 保存後可明確清除，儲存 schema 仍拒絕 null", (t)
 
 test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷史報告", (t) => {
   const { root, cmd } = setup(t);
-  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   for (const id of ["a", "b", "c"]) cmd("report submit", { id: `r-${id}`, itemId: id, outcome: "success", evidence: [], review: review() });
   cmd("report reject", { id: "r-a", by: "Morgan", reason: "缺少邊界結果" });
   assert.equal(readTask(root).reports[0].ack, true);
@@ -645,7 +645,7 @@ test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷�
 
 test("R5 驗收者正規化：commander＝總指揮、owner＝Morgan，未知角色拒絕且不改狀態", (t) => {
   const { root, cmd } = setup(t);
-  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   const before = readTask(root);
   assert.throws(() => cmd("report submit", { itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "其他人" } }), { code: "UNKNOWN_REVIEWER" });
   assert.deepEqual(readTask(root), before);
@@ -667,7 +667,7 @@ test("R5 驗收者正規化：commander＝總指揮、owner＝Morgan，未知角
 
 test("R5 被取代的待驗收報告轉為歷史：同項目新報告、項目取消", (t) => {
   const { root, cmd } = setup(t);
-  ["a", "b"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  ["a", "b"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   cmd("report submit", { id: "r-a1", itemId: "a", outcome: "success", evidence: [], review: review() });
   cmd("report submit", { id: "r-a2", itemId: "a", outcome: "success", evidence: [], review: review() });
   let state = readTask(root);

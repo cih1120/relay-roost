@@ -11,7 +11,7 @@ export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask
 export const FORK_FLAG_OPTIONS = Object.freeze({
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
-  summary: { type: "string" }, settled: { type: "boolean" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+  summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
@@ -64,12 +64,39 @@ export function reviewOf(review) {
 }
 const review = (v) => (v.reviewer ? { review: { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" } } : {});
 
+const sameTitle = (a, b) => typeof a === "string" && typeof b === "string" && a.normalize("NFC").trim() === b.normalize("NFC").trim();
+/** A resent add (after a width refusal or a lost reply) must not leave a second open copy. */
+export function checkDuplicateTitle(state, row) {
+  const twin = state.items.find((item) => (item.parentId ?? null) === (row.parentId ?? null) && !["done", "cancelled"].includes(item.status) && sameTitle(item.title, row.title));
+  if (twin) fail("DUPLICATE_TITLE", `同一層已有未完成的同名項目「${twin.title}」（${twin.id}）；要沿用就用這個 id，確定要再加一項請加 --allow-duplicate`);
+}
+const needNext = (v, command) => {
+  if (v.next === undefined) fail("NEXT_REQUIRED", `小項須附下一步：task ${command} --title ${v.title ?? "<名稱>"} --criterion <完成條件> --next <動詞＋對象，≤26 格>`);
+};
+const itemData = (v, state) => ({
+  kind: v.criterion ? "leaf" : "group", title: v.title, nextAction: v.next ?? "依完成條件執行", sourceRef: v.source ?? "README.md",
+  order: v.order === undefined ? Math.max(-1, ...state.items.filter((item) => item.parentId === v.parent).map((item) => item.order)) + 1 : Number(v.order),
+  ...(v.parent ? { parentId: v.parent } : {}),
+  ...(v.criterion ? { completionPolicy: [{ criterion: v.criterion, target: v.target ?? v.criterion, evidenceType: v["evidence-type"] ?? "report", verifier: v.verifier ?? "human" }] } : {}),
+  ...(v["allow-duplicate"] ? { allowDuplicate: true } : {}),
+});
+
 /** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
 export function forkFlagEnvelope(operation, v, state) {
   const one = (name) => (v[name] === undefined ? {} : { [name]: v[name] });
   switch (operation) {
+    case "item add":
+      if (v.criterion) needNext(v, "item add");
+      return { data: { ...(v.id ? { id: v.id } : {}), ...itemData(v, state) } };
     case "run start": {
       const data = { itemId: v.item, executor: identity(v.executor, CLI_ACTOR), mode: v.mode ?? "independent" };
+      if (v["new-item"]) {
+        if (v.item !== undefined) fail("INVALID_COMMAND", "--new-item 與 --item 不可同時使用");
+        if (!v.criterion) fail("INVALID_COMMAND", "--new-item 須附 --title 與 --criterion");
+        needNext(v, "run start --new-item");
+        delete data.itemId;
+        data.newItem = itemData(v, state);
+      }
       if (v.id) data.id = v.id;
       if (v.label !== undefined) data.label = v.label;
       if (v.next !== undefined) data.next = v.next;

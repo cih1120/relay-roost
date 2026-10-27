@@ -115,7 +115,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 
 | 指令 | data |
 |---|---|
-| `item add` | `kind,title,order,nextAction,sourceRef`；leaf 必須有 completionPolicy；可選 waitingOn、id、attemptId、specRevision（預設 1）、parentId、lineId、blockedBy、日期欄位。初始 queued。 |
+| `item add` | `kind,title,order,nextAction,sourceRef`；leaf 必須有 completionPolicy；可選 waitingOn、id、attemptId、specRevision（預設 1）、parentId、lineId、blockedBy、日期欄位。初始 queued。fork：同一 parent 已有未完成同名項時回 `DUPLICATE_TITLE`（訊息附既有 id），`allowDuplicate:true`（CLI `--allow-duplicate`）才強制新增；CLI 建 leaf 未帶 `--next` 回 `NEXT_REQUIRED`。 |
 | `item update` | `id,changes`；只允許 title、nextAction、waitingOn、sourceRef、lineId（`null` 取消綁定且不再繼承父項的線；需完整 fork 狀態）、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
 | `item move` | `id,order,parentId?`；parentId:null 移至根層；撞同層 order 或非法階層拒絕，不自動重排。 |
 | `item start` | `id,next?,undo?`；leaf 的 queued 改 doing 但不建 run（核心指令）；`next` 是新的 nextAction；開始前的狀態與下一步存在 item.selfStarted。`undo:true` 在 selfStarted 仍屬目前 attempt、狀態仍是 doing 且沒有進行中 run 時還原。拒絕 group、非 queued、有進行中 run；之後 `run start` 接手並清掉 selfStarted，`run abort` 回到 doing。 |
@@ -123,7 +123,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `item cancel` | `id,reason`；group 尚有未完成有效子項時拒絕，須明確先取消子項。 |
 | `question answer` | `id,answer,operations?`；operations 為 `{command,data}[]`，只接受上述 item 指令與 decision record，原子提交。 |
 | `decision record` | `text,sourceRef,id?,supersedes?,affectedItemIds?,at?`；decidedAt 預設由交易產生，`at` 可補記過去時間（含時區的有效 ISO，不可未來）；不產生授權。 |
-| `run start` | `itemId,executor:{host,id},mode,id?,owner?,hostIds?,launch?,label?,next?`；`next` 是 leaf 變 doing 後的 nextAction（預設「等待 run 交付結果」）；先落 `runs/<id>/request.json`。無 launch 時只記錄意圖；有 launch 時 CLI 接著啟動宿主。 |
+| `run start` | `itemId|newItem,executor:{host,id},mode,id?,owner?,hostIds?,launch?,label?,next?`；`newItem` 是 item add 的資料（CLI `--new-item`），同一交易新增 leaf 再啟動，被拒時不留下項目；`next` 是 leaf 變 doing 後的 nextAction（預設「等待 run 交付結果」）；先落 `runs/<id>/request.json`。無 launch 時只記錄意圖；有 launch 時 CLI 接著啟動宿主。 |
 | `run submit` | `id,outcome,summary?,evidence:string[],reportId?,review?`；outcome 只收 `success|partial|failed`（其他值 `INVALID_OUTCOME`、不改狀態），觀察寫在 summary（≤22 格，`report submit` 同）；只有原 executor 可提交；先落完整結果 manifest，再提交 report 與完成狀態；同 run 只提交一次，owner 換代不阻擋結果。 |
 | `run abort` | `id,reason`；僅 running／unknown／interrupted 的 run；run 變 aborted，項目若仍 doing 在該 attempt 就回到 run 前的狀態與下一步。 |
 | `rename` | `title`（≤30 格）；reduced 狀態也可用。 |

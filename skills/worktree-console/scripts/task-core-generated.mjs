@@ -31,7 +31,7 @@ export function renderTaskGraph(state, { timeline = true, graph = true, glyphs =
     item.children.forEach((child, index) => row(child, graph ? (index === item.children.length - 1 ? "╰─ " : "├─ ") : "  "));
   }
   view.tree.forEach((item) => row(item, ""));
-  if (!view.tree.length) lines.push("尚無待辦：console.mjs task item add --title <名稱> --criterion <完成條件>");
+  if (!view.tree.length) lines.push("尚無待辦：console.mjs task item add --title <名稱> --criterion <完成條件> --next <下一步>");
   if (timeline) { lines.push("", "時間線（已提交事件）"); for (const event of view.timeline) lines.push(`${event.occurredAt} r${event.revision} ${event.command ?? "更新"}${event.result?.id ? `（${event.result.id}）` : ""}`); }
   return lines.join("\n");
 }

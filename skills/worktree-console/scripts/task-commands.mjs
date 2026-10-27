@@ -10,7 +10,7 @@ import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -70,12 +70,22 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       keys(decision, ["id", "text", "sourceRef", "supersedes", "affectedItemIds"]);
       return add(state, "decisions", { ...decision, id: data.id ?? randomUUID(), decidedAt: recordedAt(at, now), supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
     }
+    case "item add": {
+      const { allowDuplicate, ...row } = data ?? {};
+      if (allowDuplicate !== undefined && typeof allowDuplicate !== "boolean") fail("INVALID_COMMAND", "allowDuplicate 必須是布林值");
+      if (!allowDuplicate) checkDuplicateTitle(state, row);
+      return applyTaskOperation(root, state, command, row, now);
+    }
     case "run start": {
-      keys(data, ["id", "itemId", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);
-      const item = find(state, "items", data.itemId);
+      keys(data, ["id", "itemId", "newItem", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);
+      if (data.newItem !== undefined && data.itemId !== undefined) fail("INVALID_COMMAND", "newItem 與 itemId 不可同時使用");
+      // Adding the leaf here keeps add and start one transaction: a refused start leaves no item behind.
+      const newItemId = data.newItem === undefined ? undefined : typedOperation(root, state, "item add", data.newItem, now, actor, fault).id;
+      const item = find(state, "items", newItemId ?? data.itemId);
       if (item.kind !== "leaf" || ["done", "cancelled", "review"].includes(item.status)) fail("RUN_STATE", "只有未完成小項可啟動 run");
       if (state.runs.some((run) => run.itemId === item.id && run.attemptId === item.attemptId && activeRun(run))) fail("RUN_ACTIVE", "目前 attempt 已有未收回 run");
-      const { next: startNext, ...runData } = data;
+      const { next: startNext, newItem, ...runData } = data;
+      if (newItemId) runData.itemId = newItemId;
       const run = { ...runData, previousStatus: item.status, previousNextAction: item.nextAction, owner: data.owner ?? actor, hostIds: data.hostIds ?? (process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, session: actor.id, socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION ?? "" } : {}), id: data.id ?? randomUUID(), attemptId: item.attemptId, specRevision: item.specRevision, startedAt: now, endedAt: null, resultRef: null, status: "running" };
       if (run.launch) {
         keys(run.launch, ["argv", "cwd", "report"]);
@@ -92,7 +102,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       delete item.selfStarted;
       checked(state, validateTaskState);
       atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
-      return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision };
+      return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision, ...(newItemId ? { itemId: newItemId } : {}) };
     }
     case "run submit": {
       keys(data, ["id", "reportId", "outcome", "summary", "evidence", "review"]);

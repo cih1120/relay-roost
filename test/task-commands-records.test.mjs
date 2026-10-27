@@ -268,3 +268,65 @@ test("--summary over 22 cells is refused without a revision", (t) => {
   assert.equal(result.json.code, "INVALID_STATE");
   assert.equal(task.state().revision, before);
 });
+
+test("item add refuses an open same-titled sibling with DUPLICATE_TITLE naming its id; --allow-duplicate forces it", (t) => {
+  const task = makeTask(t);
+  const file = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(file);
+  const resend = cli(task, ["item", "add", "--title", " 工作 leaf-a", "--criterion", "完成", "--next", "執行工作"]);
+  assert.equal(resend.status, 1);
+  assert.equal(resend.json.code, "DUPLICATE_TITLE");
+  assert.match(resend.json.message, /leaf-a.*--allow-duplicate/);
+  assert.deepEqual(fs.readFileSync(file), before);
+  const forced = cli(task, ["item", "add", "--title", "工作 leaf-a", "--criterion", "完成", "--next", "執行工作", "--allow-duplicate"]);
+  assert.equal(forced.status, 0, forced.stdout + forced.stderr);
+  assert.equal(task.state().items.filter((item) => item.title === "工作 leaf-a").length, 2);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作", "--parent", "g1"]).status, 0, "another parent");
+  assert.equal(cli(task, ["item", "cancel", "--id", "leaf-b", "--reason", "不做"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作"]).status, 0, "the old one is cancelled");
+});
+
+test("a leaf item add without --next is refused with the full form", (t) => {
+  const task = makeTask(t);
+  const before = task.state().revision;
+  const result = cli(task, ["item", "add", "--title", "寫測試", "--criterion", "測試通過"]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "NEXT_REQUIRED");
+  assert.match(result.json.message, /task item add --title 寫測試 --criterion <完成條件> --next </);
+  assert.equal(task.state().revision, before);
+  assert.equal(cli(task, ["item", "add", "--title", "大項"]).status, 0, "a group needs no --next");
+});
+
+test("run start --new-item adds the leaf and starts its run in one revision", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1"]).status, 0);
+  const before = task.state().revision;
+  const started = cli(task, ["run", "start", "--new-item", "--title", "修登入", "--criterion", "登入測試通過", "--parent", "g1", "--next", "等 w1 回報", "--executor", "codex:w1", "--id", "run-1"]);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const state = task.state();
+  assert.equal(state.revision, before + 1);
+  const item = state.items.find((entry) => entry.title === "修登入");
+  assert.deepEqual([item.parentId, item.status, item.nextAction, item.completionPolicy[0].criterion], ["g1", "doing", "等 w1 回報", "登入測試通過"]);
+  assert.deepEqual([state.runs[0].id, state.runs[0].itemId, state.runs[0].status], ["run-1", item.id, "running"]);
+  assert.equal(started.json.result.itemId, item.id);
+});
+
+test("run start --new-item that fails leaves no item; it refuses --item, a missing --next and a duplicate title", (t) => {
+  const task = makeTask(t);
+  const file = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(file);
+  const cases = [
+    [["--title", "修登入", "--criterion", "c", "--next", "n", "--mode", "沒有這種模式"], "INVALID_STATE"],
+    [["--title", "修登入", "--criterion", "c", "--next", "n", "--item", "leaf-a"], "INVALID_COMMAND"],
+    [["--title", "修登入", "--criterion", "c"], "NEXT_REQUIRED"],
+    [["--title", "修登入", "--next", "n"], "INVALID_COMMAND"],
+    [["--title", "工作 leaf-a", "--criterion", "c", "--next", "n"], "DUPLICATE_TITLE"],
+  ];
+  for (const [args, code] of cases) {
+    const result = cli(task, ["run", "start", "--new-item", ...args]);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.json.code, code, args.join(" ") + result.stdout);
+    assert.deepEqual(fs.readFileSync(file), before, args.join(" "));
+  }
+});
