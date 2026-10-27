@@ -2,6 +2,7 @@ import { displayWidth, graphemes } from "./display-width.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { activeRun } from "./task-runs.mjs";
 import { fail } from "./task-store.mjs";
+import { currentReport, superseded } from "./task-completion.mjs";
 
 const MAX_LINES = 45;
 const COLUMNS = 100;
@@ -51,7 +52,7 @@ function buildSections(state, now) {
   const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
   const open = items.filter((item) => item.kind === "leaf" && !["done", "cancelled"].includes(item.status));
   const sections = [];
-  const put = (key, title, rows) => { if (rows.length) sections.push({ key, title, rows }); };
+  const put = (key, title, rows, note) => { if (rows.length || note) sections.push({ key, title, rows, ...(note ? { note } : {}) }); };
 
   const lines = list(state.lines).map((line) => {
     const leaves = items.filter((item) => item.kind === "leaf" && item.status !== "cancelled" && effectiveLineId(state, item) === line.id);
@@ -66,8 +67,15 @@ function buildSections(state, now) {
 
   put("runs", "runs not finished", list(state.runs).filter(activeRun).map((run) => row(short(run.id), `${titleOf(run.itemId)} · ${run.status} ${age(run.startedAt, now)}${run.nextAction ? ` → ${run.nextAction}` : ""}`)));
 
-  const reports = list(state.reports).filter((report) => report.history ? !report.ack : report.acceptance?.status !== "accepted" || !report.ack);
-  put("reports", "reports not accepted or not acked", reports.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.history ? "history · " : ""}${report.acceptance?.status ?? "pending"}, ${report.ack ? "acked" : "not acked"}`)));
+  // Only the current attempt's pending reports are rows; every other unacknowledged one is a single count.
+  const pending = list(state.reports).filter((report) => {
+    const item = items.find((entry) => entry.id === report.itemId);
+    return item && !report.history && !superseded(state, report) && currentReport(item, report) && report.acceptance?.status === "pending"
+      && (!report.ack || item.review?.reportId === report.id);
+  });
+  const history = list(state.reports).filter((report) => !report.ack && !pending.includes(report)).length;
+  put("reports", "reports pending", pending.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.outcome}${report.summary ? ` ${report.summary}` : ""}, ${report.ack ? "acked" : "not acked"}`)),
+    history ? `+${history} history → report ack --settled` : undefined);
 
   put("questions", "open questions", list(state.questions).filter((question) => question.status === "open").map((question) => row(short(question.id), question.text)));
 
@@ -86,12 +94,12 @@ function buildSections(state, now) {
 export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
   const { sections, openLeaves } = buildSections(state, now);
   const head = [`open leaves: ${openLeaves}`, clip(`${state.title} · rev ${state.revision}`, COLUMNS)];
+  const heading = (entry) => `## ${entry.title} (${entry.rows.length})${entry.note ? ` ${entry.note}` : ""}`;
   if (section !== undefined) {
     if (!DIGEST_SECTIONS.includes(section)) fail("INVALID_COMMAND", `--section 必須是 ${DIGEST_SECTIONS.join("、")} 其中之一`);
     const picked = sections.find((entry) => entry.key === section);
-    return [...head, ...(picked ? [`## ${picked.title} (${picked.rows.length})`, ...picked.rows] : [`## ${section}: none`])].join("\n");
+    return [...head, ...(picked ? [heading(picked), ...picked.rows] : [`## ${section}: none`])].join("\n");
   }
-  const heading = (entry) => `## ${entry.title} (${entry.rows.length})`;
   const hint = (entry, count) => `  … +${entry.rows.length - count} more (--section ${entry.key})`;
   const footer = (key) => {
     const label = "  full list:";

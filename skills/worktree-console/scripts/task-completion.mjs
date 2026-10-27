@@ -60,6 +60,17 @@ export function evaluateCompletion(root, item, report, now, review) {
     delete item.review;
   }
 }
+// A pending report stops being the one to act on once its item is closed or a later current report replaced it.
+export function superseded(state, report) {
+  if (report.history || report.acceptance?.status !== "pending") return false;
+  const item = state.items.find((entry) => entry.id === report.itemId);
+  if (!item || ["done", "cancelled"].includes(item.status)) return true;
+  const index = state.reports.indexOf(report);
+  return state.reports.some((other, i) => i > index && other.itemId === report.itemId && !other.history);
+}
+export function settleReports(state) {
+  for (const report of state.reports) if (superseded(state, report)) report.history = true;
+}
 export function propagateCompletion(state) {
   for (const group of state.items.filter((item) => item.kind === "group" && item.status !== "cancelled")) {
     const children = state.items.filter((item) => item.parentId === group.id && item.status !== "cancelled");

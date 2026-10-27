@@ -11,6 +11,8 @@ import { executeTaskCommand } from "../skills/worktree-console/scripts/task-comm
 import { readTask, withTaskLock } from "../skills/worktree-console/scripts/task-store.mjs";
 import { validateTaskState } from "../skills/worktree-console/scripts/task-schema.mjs";
 import { writeTaskMode } from "../skills/worktree-console/scripts/task-core-home.mjs";
+import { renderDigest } from "../skills/worktree-console/scripts/task-digest.mjs";
+import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
 
 const worker = fileURLToPath(new URL("./fixtures/task-m1-worker.mjs", import.meta.url));
 const consoleScript = fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url));
@@ -621,4 +623,90 @@ test("R3 waitingOn 保存後可明確清除，儲存 schema 仍拒絕 null", (t)
   const validation = validateTaskState(state);
   assert.equal(validation.ok, false);
   assert.ok(validation.errors.some((error) => error.path === "$.items[0].waitingOn"));
+});
+
+test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷史報告", (t) => {
+  const { root, cmd } = setup(t);
+  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  for (const id of ["a", "b", "c"]) cmd("report submit", { id: `r-${id}`, itemId: id, outcome: "success", evidence: [], review: review() });
+  cmd("report reject", { id: "r-a", by: "Morgan", reason: "缺少邊界結果" });
+  assert.equal(readTask(root).reports[0].ack, true);
+  cmd("report accept", { id: "r-b", by: "Morgan" });
+  assert.equal(readTask(root).reports[1].ack, true);
+  const file = path.join(root, "task-state.json");
+  const legacy = readTask(root);
+  for (const report of legacy.reports) report.ack = false;
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  const settled = cmd("report ack", { settled: true });
+  assert.deepEqual(settled.result.acked, ["r-a", "r-b"]);
+  assert.deepEqual(readTask(root).reports.map((report) => report.ack), [true, true, false]);
+  assert.throws(() => cmd("report ack", { id: "r-c", settled: true }), { code: "INVALID_COMMAND" });
+});
+
+test("R5 驗收者正規化：commander＝總指揮、owner＝Morgan，未知角色拒絕且不改狀態", (t) => {
+  const { root, cmd } = setup(t);
+  ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  const before = readTask(root);
+  assert.throws(() => cmd("report submit", { itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "其他人" } }), { code: "UNKNOWN_REVIEWER" });
+  assert.deepEqual(readTask(root), before);
+  cmd("report submit", { id: "r-a", itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "總指揮" } });
+  cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: { ...review(), reviewer: "owner" } });
+  let state = readTask(root);
+  assert.deepEqual(state.items.slice(0, 2).map((item) => item.review.reviewer), ["總指揮", "Morgan"]);
+  cmd("report accept", { id: "r-a", by: "commander" });
+  cmd("report reject", { id: "r-b", by: "Morgan", reason: "缺少邊界結果" });
+  state = readTask(root);
+  assert.deepEqual(state.reports.map((report) => [report.acceptance.status, report.acceptance.by]), [["accepted", "總指揮"], ["rejected", "Morgan"]]);
+  cmd("report submit", { id: "r-c", itemId: "c", outcome: "success", evidence: [], review: review() });
+  const legacy = readTask(root);
+  legacy.items[2].review.reviewer = "commander";
+  fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify(legacy));
+  cmd("report accept", { id: "r-c", by: "總指揮" });
+  assert.equal(readTask(root).items[2].status, "done");
+});
+
+test("R5 被取代的待驗收報告轉為歷史：同項目新報告、項目取消", (t) => {
+  const { root, cmd } = setup(t);
+  ["a", "b"].forEach((id, order) => cmd("item add", leaf(id, { order })));
+  cmd("report submit", { id: "r-a1", itemId: "a", outcome: "success", evidence: [], review: review() });
+  cmd("report submit", { id: "r-a2", itemId: "a", outcome: "success", evidence: [], review: review() });
+  let state = readTask(root);
+  assert.deepEqual(state.reports.map((report) => report.history ?? false), [true, false]);
+  assert.equal(state.items[0].review.reportId, "r-a2");
+  cmd("report accept", { id: "r-a2", by: "Morgan" });
+  cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: review() });
+  cmd("item cancel", { id: "b", reason: "不做了" });
+  state = readTask(root);
+  assert.equal(state.reports[2].history, true);
+  assert.equal(state.items[1].status, "cancelled");
+});
+
+test("R5 89 份未核對樣本：digest 與面板只算 5 份目前待驗收，其餘一行 +N history", (t) => {
+  const { root, cmd } = setup(t);
+  const file = path.join(root, "task-state.json");
+  const state0 = readTask(root);
+  const at = new Date().toISOString();
+  // The shape the real task had: 67 accepted and 17 rejected reports never acknowledged, 5 really waiting.
+  const statuses = [...Array(67).fill("accepted"), ...Array(17).fill("rejected"), ...Array(5).fill("pending")];
+  statuses.forEach((status, order) => {
+    const id = `leaf-${String(order).padStart(2, "0")}`;
+    const item = { ...leaf(id, { order }), status: { accepted: "done", rejected: "blocked", pending: "review" }[status], attemptId: `a-${id}`, specRevision: 1, blockedBy: [] };
+    if (status === "accepted") delete item.nextAction;
+    if (status === "pending") Object.assign(item, { review: { ...review(), requestedAt: at, reportId: `r-${id}` }, revisitAt: review().revisitAt });
+    state0.items.push(item);
+    state0.reports.push({ id: `r-${id}`, itemId: id, attemptId: `a-${id}`, specRevision: 1, outcome: "success", evidence: [], ack: false,
+      acceptance: status === "pending" ? { status } : { status, by: "Morgan", at, ...(status === "rejected" ? { reason: "缺少邊界結果" } : {}) } });
+  });
+  assert.deepEqual(validateTaskState(state0), { ok: true, errors: [] });
+  fs.writeFileSync(file, JSON.stringify(state0));
+  const reportsSection = (state) => renderDigest(state, { dir: root, section: "reports" });
+  let state = readTask(root);
+  assert.equal(state.reports.filter((report) => !report.ack).length, 89);
+  assert.match(reportsSection(state), /^## reports pending \(5\) \+84 history → report ack --settled$/m);
+  assert.equal(reportsSection(state).split("\n").filter((line) => /^  r-leaf/.test(line)).length, 5);
+  assert.equal(taskStateView(state).reports.filter((report) => report.unread).length, 5);
+  assert.equal(cmd("report ack", { settled: true }).result.acked.length, 84);
+  state = readTask(root);
+  assert.match(reportsSection(state), /^## reports pending \(5\)$/m);
+  assert.equal(taskStateView(state).reports.filter((report) => report.unread).length, 5);
 });

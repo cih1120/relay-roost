@@ -60,7 +60,7 @@ test("digest on a full state shows every section on one screen and the first lin
   assert.equal(lines[0], `open leaves: ${openLeaves(task)}`);
   assert.equal(openLeaves(task), 37);
   assert.ok(lines.length <= 45, `${lines.length} lines\n${out}`);
-  for (const section of ["## lines", "## doing", "## review", "## blocked", "## waiting", "## queued", "## parked", "## runs not finished", "## reports not accepted", "## open questions", "## active authorisations", "## dueAt / revisitAt"]) {
+  for (const section of ["## lines", "## doing", "## review", "## blocked", "## waiting", "## queued", "## parked", "## runs not finished", "## reports pending", "## open questions", "## active authorisations", "## dueAt / revisitAt"]) {
     assert.ok(lines.some((line) => line.startsWith(section)), section);
   }
   for (const line of lines) assert.ok(displayWidth(line) <= 100, line);
@@ -244,7 +244,7 @@ test("digest 只有檢視檔寫入失敗時仍印摘要，錯誤走 stderr、結
   assert.match(error.message, /事件鏡像/);
 });
 
-test("digest 重開後列出從未驗收的歷史報告，已驗收（驗收即核對）或只核對的歷史報告隱藏", (t) => {
+test("digest 重開後的歷史報告只算進 +N history，已驗收（驗收即核對）或只核對的歷史報告不算", (t) => {
   const task = makeTask(t, { leaves: ["leaf-a", "leaf-b", "leaf-c"] });
   for (const id of ["leaf-a", "leaf-b", "leaf-c"]) {
     assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "Morgan"]).status, 0);
@@ -258,7 +258,8 @@ test("digest 重開後列出從未驗收的歷史報告，已驗收（驗收即�
   assert.equal(reports.find((entry) => entry.itemId === "leaf-b").ack, true);
   const result = digest(task, ["--section", "reports"]);
   assert.equal(result.status, 0, result.out);
-  assert.match(result.out, /leaf-a.*history.*not acked/);
+  assert.match(result.out, /^## reports pending \(0\) \+1 history → report ack --settled$/m);
+  assert.doesNotMatch(result.out, /leaf-a/);
   assert.doesNotMatch(result.out, /leaf-b/);
   assert.doesNotMatch(result.out, /leaf-c/);
 });

@@ -11,11 +11,12 @@ export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask
 export const FORK_FLAG_OPTIONS = Object.freeze({
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
-  summary: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+  summary: { type: "string" }, settled: { type: "boolean" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
-export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"]));
+export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"]))
+  || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined);
 export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
 
 const text = (value, name) => { if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`); return value; };
@@ -52,6 +53,15 @@ export const OUTCOMES = Object.freeze(["success", "partial", "failed"]);
 export function checkOutcome(outcome) {
   if (!OUTCOMES.includes(outcome)) fail("INVALID_OUTCOME", `--outcome 只接受 ${OUTCOMES.join("|")}；觀察到的結果寫在 --summary <≤22 格>`);
 }
+const REVIEWERS = { commander: "總指揮", "總指揮": "總指揮", owner: "Morgan" };
+/** The canonical reviewer for a known role name, null for anything else. */
+export const reviewerRole = (value) => (typeof value === "string" ? REVIEWERS[value.trim().toLowerCase()] ?? null : null);
+export function reviewOf(review) {
+  if (review === undefined) return review;
+  const reviewer = reviewerRole(review?.reviewer);
+  if (!reviewer) fail("UNKNOWN_REVIEWER", "--reviewer 只接受 commander（總指揮）或 Morgan");
+  return { ...review, reviewer };
+}
 const review = (v) => (v.reviewer ? { review: { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" } } : {});
 
 /** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
@@ -73,6 +83,7 @@ export function forkFlagEnvelope(operation, v, state) {
     case "report submit":
       return { data: { ...(v.id ? { id: v.id } : {}), itemId: v.item, outcome: v.outcome ?? "success", ...one("summary"), evidence: v.evidence ? [v.evidence] : [],
         ...(v.attempt ? { attemptId: v.attempt } : {}), ...(v["spec-revision"] ? { specRevision: Number(v["spec-revision"]) } : {}), ...review(v) } };
+    case "report ack": return v.settled ? { data: { settled: true, ...(v.id ? { id: v.id } : {}) } } : null;
     case "run abort": return { data: { id: v.id, reason: v.reason } };
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };

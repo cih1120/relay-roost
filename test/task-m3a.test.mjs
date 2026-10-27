@@ -134,7 +134,7 @@ for (const explicit of [false, true]) test(`M3a fork 查看待辦保留執行異
   assert.equal(readTask(root).reports[0].id, "pending-report");
 });
 
-test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收並計入完成報告", t => {
+test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收，只把目前待驗收的報告算未核對", t => {
   const { dir } = isolated(t);
   const state = JSON.parse(fs.readFileSync(new URL("./fixtures/task-state/valid.json", import.meta.url), "utf8"));
   const parent = { ...state.items[0], status: "doing" };
@@ -143,9 +143,12 @@ test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收並計入完�
   }))];
   state.items[3].review = { reviewer: "驗收者", requestedAt: "2026-10-08T00:00:00Z", revisitAt: "2026-10-09T00:00:00Z", nextAction: "核對結果" };
   state.events = [];
-  state.reports = [{ ...state.reports[0], itemId: "leaf-6", attemptId: state.items[7].attemptId }];
+  state.items[3].review.reportId = "report";
+  // An accepted report left unacknowledged is legacy noise, not a ★.
+  state.reports = [{ ...state.reports[0], itemId: "leaf-2", attemptId: state.items[3].attemptId, acceptance: { status: "pending" } },
+    { ...state.reports[0], id: "accepted", itemId: "leaf-6", attemptId: state.items[7].attemptId }];
   state.questions = []; state.decisions = []; state.authorizations = []; state.runs = [];
-  delete state.reports[0].runId;
+  for (const report of state.reports) delete report.runId;
   fs.writeFileSync(path.join(dir, "task-state.json"), JSON.stringify(state));
   const tree = readTaskTodos(dir);
   assert.equal(tree[0].children[5].status, "parked");
@@ -154,7 +157,8 @@ test("M3a fork 待辦摘要只計葉項，保留停泊與待驗收並計入完�
   assert.match(summary, /^◊ 1 待回答 · ! 1 受阻 · ⍚ 1 待驗收 · ➞ 1 進行 · ◦ 1 待辦 · = 1 停泊 +✶ 1 未核對$/);
   assert.equal(displayWidth(summary), 120);
   assert.match(output, /├─ = 工作 parked/);
-  assert.match(output, /╰─ ✓ 工作 done ✶1/);
+  assert.match(output, /⍚ 工作 review ✶1/);
+  assert.match(output, /╰─ ✓ 工作 done$/m);
   assert.match(renderTodos(tree, { columns: 46 }).split("\n")[0], /^◊ 1 待回答 · ! 1 受阻 · ⍚ 1 待驗收 · ➞ 1/);
   assert.match(renderTodos(tree, { columns: 36 }).split("\n")[0], /^◊ 1 · ! 1 · ⍚ 1 · ➞ 1 · ◦ 1 · = 1/);
 });

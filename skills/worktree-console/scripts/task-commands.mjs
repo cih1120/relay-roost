@@ -3,14 +3,14 @@ import { randomUUID, createHash } from "node:crypto";
 import { coreTaskMain } from "./task-core-cli.mjs";
 import { DIGEST_COMMANDS } from "./task-digest.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
-import { evaluateCompletion, propagateCompletion, currentReport } from "./task-completion.mjs";
+import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff } from "./task-claims.mjs";
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -84,6 +84,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
         if (item.completionPolicy.some((criterion) => criterion.verifier !== "sha256") && !run.launch.report.review) fail("REVIEW_REQUIRED", "runner 交付須指定驗收者與下一步");
         run.launchLabel = `r-${createHash("sha256").update(JSON.stringify([state.taskId, run.id])).digest("hex").slice(0, 10)}`;
         run.hostIds.ownerPane = run.hostIds.pane;
+        if (run.launch.report.review !== undefined) run.launch = { ...run.launch, report: { ...run.launch.report, review: reviewOf(run.launch.report.review) } };
       }
       checkQueueOwner(state, run.owner);
       add(state, "runs", run);
@@ -96,6 +97,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
     case "run submit": {
       keys(data, ["id", "reportId", "outcome", "summary", "evidence", "review"]);
       checkOutcome(data.outcome);
+      const review = reviewOf(data.review);
       const run = find(state, "runs", data.id);
       if (!activeRun(run)) fail("RUN_FINISHED", "run 已提交結果");
       if (!sameIdentity(run.executor, actor)) fail("EXECUTOR_MISMATCH", "只有原 run 執行者可提交結果");
@@ -110,7 +112,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       delete run.nextAction;
       delete run.pendingNotice;
       run.resultRef = `runs/${run.id}/result.json`;
-      evaluateCompletion(root, item, report, submittedAt, data.review);
+      evaluateCompletion(root, item, report, submittedAt, review);
       checked(state, validateTaskState);
       if (!durable) atomicWrite(taskPath(root, run.resultRef, true), JSON.stringify({ run, report, submittedAt, submission, requestHash: requestHash(command, submission) }, null, 2) + "\n", fault);
       return { id: report.id, history: report.history, status: item.status };
@@ -118,9 +120,28 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
     case "report submit": {
       const { summary, ...core } = data;
       checkOutcome(core.outcome);
+      if (core.review !== undefined) core.review = reviewOf(core.review);
       const result = applyTaskOperation(root, state, command, core, now);
       if (summary !== undefined) state.reports.find((report) => report.id === result.id).summary = summary;
       return result;
+    }
+    case "report accept":
+    case "report reject": {
+      const report = find(state, "reports", data?.id);
+      const review = state.items.find((item) => item.id === report.itemId)?.review;
+      if (reviewerRole(review?.reviewer)) review.reviewer = reviewerRole(review.reviewer);
+      const result = applyTaskOperation(root, state, command, { ...data, by: reviewerRole(data.by) ?? data.by }, now);
+      report.ack = true;
+      return result;
+    }
+    case "report ack": {
+      if (data?.settled === undefined) return applyTaskOperation(root, state, command, data, now);
+      keys(data, ["settled"]);
+      if (data.settled !== true) fail("INVALID_COMMAND", "settled 必須是 true");
+      const acked = state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
+        || !currentReport(find(state, "items", report.itemId), report)));
+      for (const report of acked) report.ack = true;
+      return { acked: acked.map((report) => report.id) };
     }
     default:
       if (FORK_COMMANDS.includes(command)) return forkOperation(root, state, command, data, now);
@@ -145,6 +166,7 @@ function transaction(root, command, envelope, options) {
     if (command !== "run submit") checkQueueOwner(state, envelope.actor);
     const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope);
     propagateCompletion(state);
+    settleReports(state);
     return result;
   } };
 }

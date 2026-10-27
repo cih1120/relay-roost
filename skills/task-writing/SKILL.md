@@ -40,6 +40,7 @@ Flags only, no JSON envelope; each prints one JSON line. Full table: [task-state
 - `task question ask --text <≤28> --option <≤24> --option … --recommend <…> --item <leaf> --source <ref>`; `task question answer --id <q> --answer <…>`.
 - `task decision record --text <≤60> --source <ref> [--supersedes <id>] [--at <past ISO>]`; the decisions view shows only decisions in force.
 - `task authorization record --text <…> --source <ref> [--at <past ISO>] [--expires <ISO>]`; `task authorization use|revoke --id <a>`.
+- Fork reviewers are `commander` (stored as 總指揮) or `Morgan`; accept and reject also acknowledge the report. `task report ack --settled` acknowledges every accepted, rejected or historical report at once; digest and ★ count only current pending reports.
 - Exit code 2 means "committed, a view failed": do not retry the command (a retry adds a duplicate record). `run abort` does not stop an already-launched runner and does not check who aborts. `run submit` needs `--executor` unless the run was started with the default executor.
 - Generated views never overwrite a file without the `<!-- GENERATED /` first line; rename them with `pendingPath`, `pendingTitle`, `decisionsPath` in `.console/config.json`.
 
