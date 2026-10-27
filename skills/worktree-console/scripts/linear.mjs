@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reads Linear straight from its API, with the key kept in the macOS keychain: the key never reaches argv, stdout or stderr.
+// Reads Linear (and sets issue state / estimate only) straight from its API, with the key kept in the macOS keychain: the key never reaches argv, stdout or stderr.
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +28,21 @@ const TODO = `query Todo {
     assignedIssues(first: 250, filter: { state: { type: { eq: "unstarted" } } }) {
       nodes { identifier title cycle { number name } labels { nodes { name } } state { name type } }
     }
+  }
+}`;
+
+const WRITE_TARGET = `query WriteTarget($id: String!) {
+  issue(id: $id) {
+    id identifier estimate
+    state { name }
+    team { states { nodes { id name } } }
+  }
+}`;
+
+const UPDATE = `mutation Update($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) {
+    success
+    issue { identifier estimate state { name } }
   }
 }`;
 
@@ -88,6 +103,37 @@ export async function todo() {
     .map((i) => ({ ...i, labels: nodes(i.labels) }));
 }
 
+async function updateIssue(key) {
+  const target = (await graphql(WRITE_TARGET, { id: key.toUpperCase() }))?.issue;
+  if (!target) throw new LinearError("linear_issue_not_found", `Linear 找不到 ${key}`);
+  return target;
+}
+
+async function applyUpdate(target, input) {
+  const data = await graphql(UPDATE, { id: target.id, input });
+  if (!data?.issueUpdate?.success) throw new LinearError("linear_error", `Linear 沒有接受 ${target.identifier} 的更新`);
+  return data.issueUpdate.issue;
+}
+
+export async function setState(key, name) {
+  const target = await updateIssue(key);
+  const states = nodes(target.team?.states);
+  const wanted = String(name).trim().toLowerCase();
+  const hits = states.filter((s) => s.name.toLowerCase() === wanted);
+  if (hits.length === 0) throw new LinearError("linear_state_not_found", `${target.identifier} 的 team 沒有「${name}」這個狀態，可用的有：${states.map((s) => s.name).join("、")}`);
+  if (hits.length > 1) throw new LinearError("linear_state_ambiguous", `「${name}」對到多個狀態：${hits.map((s) => s.name).join("、")}`);
+  const updated = await applyUpdate(target, { stateId: hits[0].id });
+  return { identifier: target.identifier, from: target.state?.name ?? "—", to: updated?.state?.name ?? hits[0].name };
+}
+
+export async function setEstimate(key, value) {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < 0) throw new LinearError("linear_estimate_invalid", `估點要是數字（0 以上），收到「${value}」`);
+  const target = await updateIssue(key);
+  const updated = await applyUpdate(target, { estimate: n });
+  return { identifier: target.identifier, from: target.estimate ?? "—", to: updated?.estimate ?? n };
+}
+
 function issueLines(i) {
   return [
     `${i.identifier} ${i.title}`,
@@ -108,7 +154,7 @@ function todoLines(list) {
   return ["| 票號 | 標題 | 狀態 |", "| --- | --- | --- |", ...list.map((i) => `| ${i.identifier} | ${i.title.replace(/\|/g, "\\|")} | ${i.state?.name ?? "—"} |`)];
 }
 
-const USAGE = "用法：linear.mjs issue <票號> [--json]｜linear.mjs todo [--json]";
+const USAGE = "用法：linear.mjs issue <票號> [--json]｜linear.mjs todo [--json]｜linear.mjs state <票號> <狀態名> [--json]｜linear.mjs estimate <票號> <數字> [--json]";
 
 async function main(argv) {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { json: { type: "boolean", default: false } } });
@@ -122,6 +168,14 @@ async function main(argv) {
     if (command === "todo") {
       const list = await todo();
       return values.json ? console.log(JSON.stringify({ ok: true, issues: list })) : out(todoLines(list));
+    }
+    if (command === "state" && id && positionals.length > 2) {
+      const r = await setState(id, positionals.slice(2).join(" "));
+      return values.json ? console.log(JSON.stringify({ ok: true, ...r })) : out([`[${r.identifier}] 狀態：${r.from} → ${r.to}`]);
+    }
+    if (command === "estimate" && id && positionals.length === 3) {
+      const r = await setEstimate(id, positionals[2]);
+      return values.json ? console.log(JSON.stringify({ ok: true, ...r })) : out([`[${r.identifier}] 估點：${r.from} → ${r.to}`]);
     }
     console.log(USAGE);
     process.exitCode = 2;

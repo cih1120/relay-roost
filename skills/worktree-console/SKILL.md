@@ -156,7 +156,7 @@ node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後�
 ## 界線
 
 - 中控台不寫實作 code、不 commit、不 push、不開 PR／MR；階段只追到「已推送」。過程紀錄的 commit 由 watcher 在 `~/.relay-roost` 自己做，中控台不碰。
-- Linear 只讀。herdr 模式的 Linear API key 只放在 macOS 鑰匙圈，由使用者自己在終端機設定；key 不進對話、指令參數或任何輸出。
+- Linear 只讀，唯一例外是 `linear.mjs state`／`estimate`（只改票的狀態與估點；留言與開票仍須使用者本人）。herdr 模式的 Linear API key 只放在 macOS 鑰匙圈，由使用者自己在終端機設定；key 不進對話、指令參數或任何輸出。
 - 同一任務範圍只留一個監看中的中控台；其他任務的中控台與 watcher 保持獨立。
 - 不走 Orca orchestration 的一次性任務模式（Run／Dispatch／worker_done）。
 - 除了開工時的 `--comment interview` 標記，不把階段寫進 worktree comment（子 session 的 orca-cli skill 會覆寫它）。

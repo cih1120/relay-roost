@@ -801,6 +801,54 @@ test("linear.mjs：key 只放在 API 請求的標頭，issue 帶母票與子票�
   }
 });
 
+test("linear.mjs state／estimate：解析狀態名、寫入、輸出不含 key", async () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "lin-"));
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const { query, variables } = JSON.parse(body);
+      seen.push({ auth: req.headers.authorization, query, variables });
+      const data = query.includes("mutation")
+        ? { issueUpdate: { success: true, issue: { identifier: "PROJ-7", estimate: variables.input.estimate ?? 2, state: { name: "In Progress" } } } }
+        : { issue: { id: "uuid-7", identifier: "PROJ-7", estimate: 2, state: { name: "Todo" }, team: { states: { nodes: [{ id: "s1", name: "Todo" }, { id: "s2", name: "In Progress" }, { id: "s3", name: "Done" }] } } } };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const env = { ...linearEnv(dir), LINEAR_API_URL: `http://127.0.0.1:${server.address().port}/graphql` };
+  try {
+    const ok = await runLinear(["state", "proj-7", "in progress"], env);
+    assert.equal(ok.code, 0, ok.out + ok.err);
+    assert.equal(ok.out, "[PROJ-7] 狀態：Todo → In Progress");
+    const mutation = seen.find((s) => s.query.includes("mutation"));
+    assert.deepEqual(mutation.variables, { id: "uuid-7", input: { stateId: "s2" } });
+
+    const missing = await runLinear(["state", "PROJ-7", "Blocked"], env);
+    assert.equal(missing.code, 1);
+    assert.match(missing.out, /可用的有：Todo、In Progress、Done/);
+    assert.equal(seen.filter((s) => s.query.includes("mutation")).length, 1, "找不到狀態時不寫入");
+
+    const est = await runLinear(["estimate", "PROJ-7", "3", "--json"], env);
+    assert.equal(est.code, 0, est.out + est.err);
+    assert.deepEqual(JSON.parse(est.out), { ok: true, identifier: "PROJ-7", from: 2, to: 3 });
+    assert.deepEqual(seen.at(-1).variables.input, { estimate: 3 });
+
+    const before = seen.length;
+    const bad = await runLinear(["estimate", "PROJ-7", "abc"], env);
+    assert.equal(bad.code, 1);
+    assert.match(bad.out, /估點要是數字/);
+    assert.equal(seen.length, before, "非數字不打 API");
+
+    assert.ok(seen.every((s) => s.auth === SECRET));
+    assert.ok(![ok, missing, est, bad].some((r) => (r.out + r.err).includes(SECRET)));
+  } finally {
+    server.close();
+  }
+});
+
 test("focus 每次只讀一份 snapshot，暖快取減少 git 啟動", (t) => {
   const w = world([{ cwd: wt("proj-205-idle"), status: "idle", session: "perf" }]);
   fs.mkdirSync(w.home, { recursive: true });
