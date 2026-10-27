@@ -63,7 +63,8 @@ const DEFAULT_RATIO = 0.4;
 const NOTE_STOPS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const NATIVE_1M = /claude-(opus-4-[78]|opus-5|sonnet-5|fable-5|mythos)/i;
-const MANUAL_COMMAND = /<command-name>\/(?:relay-roost:|worktree-console:)?handoff<\/command-name>/;
+const PLUGIN_HANDOFF_SKILLS = new Set(["relay-roost:handoff", "worktree-console:handoff"]);
+const MANUAL_COMMAND = /<command-name>\/(?:relay-roost|worktree-console):handoff<\/command-name>/;
 const GOAL_SET = /Goal set/;
 const GOAL_EVIDENCE = "收工前須在本 session 重新執行並貼出 `/goal` 全部證據";
 const UNSUPPORTED = "自動交棒只支援 Orca 與 herdr：這個終端機兩者都不是（沒有 HERDR_ENV=1，也沒有 ORCA_TERMINAL_HANDLE），沒辦法自動開新 session。";
@@ -197,7 +198,7 @@ function textOf(content) {
   return content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n");
 }
 
-// The last `/handoff` the user typed (or this plugin's handoff skill the model loaded; a bare or other-plugin `handoff` skill is not a relay request), by entry uuid.
+// The last `/relay-roost:handoff` (or legacy `/worktree-console:handoff`) the user typed (a bare `/handoff` may be another doc-only skill; or this plugin's handoff skill the model loaded; a bare or other-plugin `handoff` skill is not a relay request), by entry uuid.
 export function manualTrigger(entries) {
   let hit = null;
   for (const e of entries) {
@@ -205,7 +206,7 @@ export function manualTrigger(entries) {
     if (e.type === "user" && MANUAL_COMMAND.test(textOf(content))) hit = e.uuid ?? `line-${entries.indexOf(e)}`;
     if (e.type === "assistant" && Array.isArray(content)) {
       for (const p of content) {
-        if (p.type === "tool_use" && p.name === "Skill" && p.input?.skill === "worktree-console:handoff") hit = e.uuid ?? `line-${entries.indexOf(e)}`;
+        if (p.type === "tool_use" && p.name === "Skill" && PLUGIN_HANDOFF_SKILLS.has(p.input?.skill)) hit = e.uuid ?? `line-${entries.indexOf(e)}`;
       }
     }
   }

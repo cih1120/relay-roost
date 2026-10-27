@@ -392,7 +392,7 @@ function consoleHandoff(f, w, { consoles, mode }) {
   fs.writeFileSync(consolesFile, JSON.stringify(consoles));
   const transcript = path.join(f.root, "console-handoff.jsonl");
   fs.writeFileSync(transcript, [
-    { type: "user", uuid: "m1", entrypoint: "cli", message: { role: "user", content: "<command-name>/handoff</command-name>" } },
+    { type: "user", uuid: "m1", entrypoint: "cli", message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } },
     { type: "assistant", uuid: "m2", message: { role: "assistant", content: [{ type: "text", text: "好。" }] } },
   ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
   const input = { session_id: "self", cwd: w.app, transcript_path: transcript, ...(mode ? { permission_mode: mode } : {}) };

@@ -618,7 +618,7 @@ test("auto-handoff 名稱沿用最後自訂標題或分頁標籤，升版且改�
     const transcript = path.join(w.dir, "old.jsonl");
     fs.writeFileSync(transcript, [
       ...c.titles.map((customTitle) => ({ type: "custom-title", customTitle, sessionId: "old" })),
-      { ...user("<command-name>/handoff</command-name>"), uuid: "manual" },
+      { ...user("<command-name>/worktree-console:handoff</command-name>"), uuid: "manual" },
       said("交棒"),
     ].map(JSON.stringify).join("\n") + "\n");
     const env = { ...w.base, AUTO_HANDOFF_HOME: home, HERDR_TAB_ID: c.wrongTab ? "w1:t9" : "w1:t1",

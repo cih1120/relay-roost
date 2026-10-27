@@ -180,8 +180,8 @@ test("對話紀錄讀不到或解析不了時不延後（回傳 null）", () => 
   assert.equal(backgroundRunning(ok), 1);
 });
 
-test("手動 /handoff 不受影響：背景工作在跑也照樣要求寫說明", () => {
-  const manual = user("<command-name>/handoff</command-name>");
+test("手動 /worktree-console:handoff 不受影響：背景工作在跑也照樣要求寫說明", () => {
+  const manual = user("<command-name>/worktree-console:handoff</command-name>");
   const s = rig([user("做事"), launch("Agent", "toolu_a"), manual, reply(1000)], { config: ON });
   const res = s.run();
   assert.ok(res.json?.reason.includes("交棒說明"), res.out);

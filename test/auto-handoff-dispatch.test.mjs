@@ -79,7 +79,7 @@ const reply = (used, text = "好了。") => ({
 const background = (id) => ({ type: "assistant", uuid: `a${++uuid}`, entrypoint: "cli", message: { role: "assistant", model: "claude-opus-5-5", content: [{ type: "tool_use", id, name: "Agent", input: { prompt: "p", run_in_background: true } }], usage: { input_tokens: 3, cache_creation_input_tokens: 1000, cache_read_input_tokens: 400_000, output_tokens: 5 } } });
 
 const TRIGGERS = {
-  manual: { entries: () => [user("做事"), reply(20_000), user("<command-name>/handoff</command-name>"), reply(21_000)], config: {} },
+  manual: { entries: () => [user("做事"), reply(20_000), user("<command-name>/worktree-console:handoff</command-name>"), reply(21_000)], config: {} },
   threshold: { entries: () => [user("做事"), reply(500_000)], config: { enabled: true } },
   cache: { entries: () => [user("做事"), reply(160_000, "要哪個？"), user(CACHE_HANDOFF_TEXT), reply(160_500, "好。")], config: {} },
 };

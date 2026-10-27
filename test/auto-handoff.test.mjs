@@ -180,7 +180,7 @@ test("不參與交棒的環境變數：AUTO_HANDOFF_OFF=1 時用量過門檻也�
   assert.deepEqual(s.calls(), []);
 });
 
-test("手動觸發：輸入 /relay-roost:handoff、/worktree-console:handoff 或 /handoff 時用量沒過門檻、沒開啟也直接進入交棒流程；同一次指令不重複觸發", async () => {
+test("手動觸發：輸入 /relay-roost:handoff 或 /worktree-console:handoff 時用量沒過門檻、沒開啟也直接進入交棒流程；同一次指令不重複觸發", async () => {
   const cmd = user("<command-message>worktree-console:handoff</command-message>\n<command-name>/worktree-console:handoff</command-name>");
   const s = scenario([user("做事"), reply(HAIKU, 10_000), cmd, reply(HAIKU, 11_000, "收到。")]);
   const res = s.run("stop").json;
@@ -191,7 +191,7 @@ test("手動觸發：輸入 /relay-roost:handoff、/worktree-console:handoff 或
   assert.ok(await closed(s));
   assert.equal(s.run("stop").out, "", "交棒後同一次指令不再觸發");
   const again = scenario([user("<command-name>/handoff</command-name>"), reply(HAIKU, 5_000)], { orca: false });
-  assert.equal(again.run("stop").json.decision, "block", "/handoff 簡寫也算");
+  assert.equal(again.run("stop").out, "", "單打 /handoff 是個人 skill 的只寫文件，不算交棒");
   const renamed = scenario([user("<command-name>/relay-roost:handoff</command-name>"), reply(HAIKU, 5_000)], { orca: false });
   assert.equal(renamed.run("stop").json.decision, "block", "/relay-roost:handoff 也算");
 });
@@ -199,7 +199,10 @@ test("手動觸發：輸入 /relay-roost:handoff、/worktree-console:handoff 或
 test("手動觸發：只有本 plugin 的 handoff skill 算，自訂的 handoff 與其他 plugin 的不算", () => {
   const load = (skill) => [{ type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Skill", input: { skill } }] } }];
   assert.equal(manualTrigger(load("worktree-console:handoff")), "a1");
+  assert.equal(manualTrigger(load("relay-roost:handoff")), "a1");
   assert.equal(manualTrigger(load("handoff")), null);
+  assert.equal(manualTrigger([user("<command-name>/handoff</command-name>")]), null);
+  assert.equal(manualTrigger([user("<command-name>/worktree-console:handoff</command-name>")]) !== null, true);
   assert.equal(manualTrigger(load("other:handoff")), null);
 });
 
