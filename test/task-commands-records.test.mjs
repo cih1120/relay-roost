@@ -6,6 +6,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
 import { executeCoreOrRename } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
+import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
+import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
 
 const pending = (task) => read(path.join(task.root, "pending-owner.md"));
 
@@ -329,4 +331,27 @@ test("run start --new-item that fails leaves no item; it refuses --item, a missi
     assert.equal(result.json.code, code, args.join(" ") + result.stdout);
     assert.deepEqual(fs.readFileSync(file), before, args.join(" "));
   }
+});
+
+test("a runner result written before the narrowing (outcome failure, free-form reviewer) is still collected on read", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
+  const run = task.state().runs[0];
+  const submission = { commandId: "run:r1:result", actor: run.executor, data: { id: "r1", reportId: "r1-report", outcome: "failure", evidence: [],
+    review: { reviewer: "驗收者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } };
+  fs.writeFileSync(path.join(task.root, "runs/r1/submission.json"), JSON.stringify({ run: { id: "r1", itemId: run.itemId, attemptId: run.attemptId, specRevision: run.specRevision }, submission }));
+  const read = executeTaskCommand(task.root, "read");
+  assert.deepEqual(read.collectionErrors, []);
+  const state = task.state();
+  assert.deepEqual([state.runs[0].status, state.reports[0].outcome, state.items[0].status], ["completed", "failed", "blocked"]);
+});
+
+test("a reduced task keeps the core ★: a rejected report stays unread until acked", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]).status, 0);
+  const id = task.state().reports[0].id;
+  assert.equal(cli(task, ["report", "reject", "--id", id, "--by", "Morgan", "--reason", "不完整"]).status, 0);
+  const state = task.state();
+  assert.equal(state.reports[0].ack, false);
+  assert.equal(taskStateView(state).reports[0].unread, true);
 });

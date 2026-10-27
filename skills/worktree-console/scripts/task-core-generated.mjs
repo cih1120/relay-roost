@@ -4,9 +4,11 @@ import { writeIfChanged, taskPath } from "./task-store.mjs";
 import { computeProgress } from "./task-core-schema.mjs";
 import { currentReport, isRemoteEvidence, superseded } from "./task-completion.mjs";
 
-const historical = (state, report) => !!report.history || superseded(state, report) || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
-// ★ is a current report still waiting on someone; acceptance and rejection acknowledge it, history never claims it.
-const unread = (state, report) => !report.ack && report.acceptance?.status === "pending" && !historical(state, report);
+// A fork state (it has runs) treats superseded reports as history and stars only pending ones; a reduced state keeps the core rule.
+const fork = (state) => Array.isArray(state.runs);
+const historical = (state, report) => !!report.history || (fork(state) && superseded(state, report)) || !state.items.some((item) => item.id === report.itemId && currentReport(item, report));
+// Explicit acceptance also acknowledges the report; ★ follows ack, and history never claims the current ★.
+const unread = (state, report) => !report.ack && (!fork(state) || report.acceptance?.status === "pending") && !historical(state, report);
 
 export function taskTree(state) {
   const row = (item) => ({ ...item, star: state.reports.some((report) => report.itemId === item.id && unread(state, report)), progress: item.kind === "group" ? computeProgress(state, item.id) : null, children: state.items.filter((child) => child.parentId === item.id).sort((a, b) => a.order - b.order).map(row) });

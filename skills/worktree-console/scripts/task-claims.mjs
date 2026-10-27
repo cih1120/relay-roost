@@ -57,6 +57,7 @@ function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner,
     if (prove) sourceGeneration = continuing ? previous.generation + 1 : previous?.generation ?? 0;
     const existing = state.claims.find((claim) => claim.role === role && claim.generation === sourceGeneration);
     const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
+    if (existing?.phase === "void") fail("CLAIM_VOID", `第 ${existing.generation} 代交棒（claim ${existing.id}）已作廢，不可重播；須由通過現任證明的來源保留下一代`);
     if (existing) {
       if (!sameIdentity(existing.owner, owner)) fail("OWNER_MISMATCH", existing.phase === "confirmed" ? "交棒來源身分不符" : pendingClaim(existing));
       if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
@@ -65,7 +66,9 @@ function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner,
     if (continuing && !prove(previous)) fail("OWNER_MISMATCH", "交棒來源不是本任務現任總指揮");
     // A session the chain already named (as owner or successor) was superseded; it cannot adopt the chain back.
     const adopting = continuing && !voided && !existing && !chain.some((claim) => sameIdentity(claim.owner, owner) || sameIdentity(claim.successor, owner));
-    if (previous && previous !== existing && (!["confirmed", "void"].includes(previous.phase) || sourceGeneration !== previous.generation + 1 || !(voided || adopting || sameIdentity(previous.successor, owner)))) {
+    // After a void, the voided owner may restart; any other session the chain already named (owner or successor) was superseded.
+    if (voided && !sameIdentity(previous.owner, owner) && chain.some((claim) => sameIdentity(claim.owner, owner) || sameIdentity(claim.successor, owner))) fail("GENERATION_CONFLICT", "已被取代的 session 不可在作廢後接回交棒鏈");
+    if (previous && previous !== existing && (previous.phase !== (voided ? "void" : "confirmed") || sourceGeneration !== previous.generation + 1 || !(voided || adopting || sameIdentity(previous.successor, owner)))) {
       fail("GENERATION_CONFLICT", "交棒 generation 或 owner 不符");
     }
     if (continuing && !voided && !sameIdentity(previous.successor, owner) && !adopting) fail("GENERATION_CONFLICT", "接管須接在已確認的交棒之後");
@@ -86,6 +89,7 @@ export function recordHandoff(root, id, owner, { successor, phase = "unknown", h
   return mutate(root, owner, (state) => {
     const claim = state.claims.find((entry) => entry.id === id);
     if (!claim || !sameIdentity(claim.owner, owner)) fail("OWNER_MISMATCH", "交棒來源身分不符");
+    if (claim.phase === "void") fail("CLAIM_VOID", "此交棒已作廢");
     if (claim.phase === "confirmed") return { result: claim };
     if (claim.successor && successor && !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_CONFLICT", "不可更換交棒 successor");
     if (!["unknown", "launched"].includes(phase)) fail("CLAIM_PHASE", "交棒結果 phase 不符");
@@ -102,6 +106,7 @@ export function recordHandoff(root, id, owner, { successor, phase = "unknown", h
 export function acceptHandoff(root, id, successor) {
   return mutate(root, successor, (state) => {
     const claim = state.claims.find((entry) => entry.id === id);
+    if (claim?.phase === "void") fail("CLAIM_VOID", "此交棒已作廢");
     if (!claim || !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_MISMATCH", "接手 session 身分不符");
     if (claim.phase === "confirmed") return { result: claim };
     if (claim.phase !== "launched") fail("CLAIM_UNVERIFIED", "尚未核實 successor");
@@ -152,7 +157,7 @@ function goalSent(text, hash) {
 }
 
 /** The successor's own transcript proves the launch even after its pane is gone: the takeover prompt names this source and came after the request. */
-function confirmFromTranscript(claim, evidence, now, actor) {
+function confirmFromTranscript(claim, chain, evidence, now, actor) {
   if (typeof evidence !== "string" || !path.isAbsolute(evidence)) fail("CLAIM_EVIDENCE", "--evidence 必須是接手 session transcript 的絕對路徑");
   let raw;
   try { raw = fs.readFileSync(evidence, "utf8"); } catch { fail("CLAIM_EVIDENCE", `讀不到 transcript：${evidence}`); }
@@ -165,6 +170,7 @@ function confirmFromTranscript(claim, evidence, now, actor) {
   });
   if (!prompt) fail("CLAIM_EVIDENCE", `transcript 裡沒有 ${requestedAt ?? "交棒請求"} 之後、由別的 session 收到並提到來源 session ${claim.owner.id} 的接手交棒指令`);
   const successor = { host: claim.owner.host, id: prompt.sessionId };
+  if (chain.some((entry) => sameIdentity(entry.owner, successor) || sameIdentity(entry.successor, successor))) fail("CLAIM_EVIDENCE", `transcript 的 session ${successor.id} 已在此交棒鏈上，不是這一代的接手者`);
   if (claim.successor && !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_CONFLICT", `claim 已記錄接手 session ${claim.successor.id}，transcript 是 ${successor.id}`);
   const match = { text: true, hash: promptHashMatch(promptText(prompt), claim.hostIds?.promptHash) };
   if (claim.hostIds?.goalHash) {
@@ -189,7 +195,7 @@ export function reconcileClaim(state, data, now, actor) {
   if (!claim) fail("NOT_FOUND", `找不到 claim：${data.id}`);
   const latest = Math.max(...state.claims.filter((entry) => entry.role === claim.role).map((entry) => entry.generation));
   if (["confirmed", "void"].includes(claim.phase) || claim.generation !== latest) fail("CLAIM_SETTLED", `claim ${claim.id}（第 ${claim.generation} 代，${claim.phase}）不是該鏈未決的最新一代`);
-  if (data.action === "confirm") return confirmFromTranscript(claim, data.evidence, now, actor);
+  if (data.action === "confirm") return confirmFromTranscript(claim, state.claims.filter((entry) => entry.role === claim.role && entry !== claim), data.evidence, now, actor);
   if (typeof data.reason !== "string" || !data.reason.trim()) fail("INVALID_COMMAND", "--void 須附 --reason");
   const auth = state.authorizations.find((entry) => entry.id === data.authorizationId);
   if (!auth) fail("NOT_FOUND", `找不到授權：${data.authorizationId}`);

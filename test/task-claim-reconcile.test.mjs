@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { makeTask, cli } from "./fixtures/task-cli.mjs";
-import { prepareHandoff, reserveCommanderHandoff } from "../skills/worktree-console/scripts/task-claims.mjs";
+import { prepareHandoff, reserveCommanderHandoff, recordHandoff, acceptHandoff } from "../skills/worktree-console/scripts/task-claims.mjs";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const REQUESTED = "2026-10-25T14:31:10.263Z";
@@ -14,15 +14,15 @@ const SUCCESSOR = "4c9c7e32-successor";
 const instruction = (task) => `接手交棒：先完整讀 /notes/${OWNER.id}.md ，你是任務 ${task.state().taskId} 的 worktree-console 中控台。`;
 
 /** A confirmed generation 0 and an unconfirmed generation 1 whose destination pane is gone, as the real gen-6 claim. */
-function pendingClaim(t, { goal } = {}) {
+function pendingClaim(t, { goal, role = "commander", successor = null } = {}) {
   const task = makeTask(t);
   const file = path.join(task.root, "task-state.json");
   const state = JSON.parse(fs.readFileSync(file, "utf8"));
   const ids = { socket: "/tmp/herdr.sock", scope: "" };
   state.claims.push(
-    { id: "claim-0", role: "commander", generation: 0, owner: { host: "herdr", id: "first" }, successor: OWNER, phase: "confirmed", confirmedAt: "2026-10-20T00:00:00Z",
+    { id: "claim-0", role, generation: 0, owner: { host: "herdr", id: "first" }, successor: OWNER, phase: "confirmed", confirmedAt: "2026-10-20T00:00:00Z",
       hostIds: { ...ids, pane: "w1:p10", successorPane: "w1:p24" }, handoffRequest: { id: "handoff:first", reason: "接續任務", requestedAt: "2026-10-20T00:00:00Z", sourceGeneration: 0 } },
-    { id: "claim-1", role: "commander", generation: 1, owner: OWNER, successor: null, phase: "unknown", nextAction: "核對原交棒請求",
+    { id: "claim-1", role, generation: 1, owner: OWNER, successor, phase: "unknown", nextAction: "核對原交棒請求",
       hostIds: { ...ids, pane: "w1:p24", session: OWNER.id, promptHash: sha(instruction(task)), goalHash: goal ? sha(goal) : null, successorPane: "w1:p25" },
       handoffRequest: { id: `handoff:${OWNER.id}`, reason: "接續任務", requestedAt: REQUESTED, sourceGeneration: 1 } });
   fs.writeFileSync(file, JSON.stringify(state, null, 2));
@@ -131,4 +131,46 @@ test("claim reconcile on a reduced task names task-upgrade", (t) => {
   const task = makeTask(t, { upgraded: false });
   const result = cli(task, ["claim", "reconcile", "--id", "c", "--void", "--authorization", "a", "--reason", "r"]);
   assert.equal(result.json.code, "UPGRADE_REQUIRED");
+});
+
+const voidClaim = (task) => {
+  assert.equal(cli(task, ["authorization", "record", "--text", "可作廢第 1 代 claim", "--source", "chat", "--scope", "claim-1", "--id", "a1"]).status, 0);
+  const result = reconcile(task, ["--void", "--authorization", "a1", "--reason", "目的 pane 已不在"]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+};
+
+test("a voided claim cannot be replayed, launched or accepted by its owner", (t) => {
+  const task = pendingClaim(t);
+  voidClaim(task);
+  const before = claim(task);
+  assert.throws(() => prepareHandoff(task.root, { owner: OWNER, role: "commander", sourceGeneration: 1, requestId: `handoff:${OWNER.id}` }), { code: "CLAIM_VOID" });
+  assert.throws(() => recordHandoff(task.root, "claim-1", OWNER, { successor: { host: "herdr", id: "late" }, phase: "launched" }), { code: "CLAIM_VOID" });
+  assert.throws(() => acceptHandoff(task.root, "claim-1", { host: "herdr", id: "late" }), { code: "CLAIM_VOID" });
+  assert.deepEqual(claim(task), before);
+});
+
+test("after a void, the disowned successor cannot take the next generation, proven or not", (t) => {
+  const late = { host: "herdr", id: "late-successor" };
+  const task = pendingClaim(t, { successor: late });
+  voidClaim(task);
+  const request = { owner: late, role: "commander", requestId: "handoff:late", hostIds: { pane: "w1:p25" } };
+  assert.throws(() => prepareHandoff(task.root, { ...request, sourceGeneration: 2 }), { code: "GENERATION_CONFLICT" });
+  assert.throws(() => reserveCommanderHandoff(task.root, request, () => true), { code: "GENERATION_CONFLICT" });
+  assert.equal(task.state().claims.length, 2);
+});
+
+test("a voided worker line: an earlier member stays out, the voided owner or a new proven worker continues", (t) => {
+  const task = pendingClaim(t, { role: "worker:a" });
+  voidClaim(task);
+  const reserve = (id) => reserveCommanderHandoff(task.root, { owner: { host: "herdr", id }, role: "worker:a", requestId: `handoff:${id}`, hostIds: { pane: "w1:p50" } }, () => true);
+  assert.throws(() => reserve("first"), { code: "OWNER_RETIRED" });
+  const next = reserve(OWNER.id);
+  assert.deepEqual([next.claim.role, next.claim.generation, next.claim.supersedes], ["worker:a", 2, "claim-1"]);
+});
+
+test("--confirm refuses a transcript whose session is already on the chain", (t) => {
+  const task = pendingClaim(t);
+  const evidence = transcript(task, [[instruction(task)]], { session: "first" });
+  assert.equal(reconcile(task, ["--confirm", "--evidence", evidence]).json.code, "CLAIM_EVIDENCE");
+  assert.equal(claim(task).phase, "unknown");
 });

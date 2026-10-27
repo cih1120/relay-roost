@@ -49,7 +49,7 @@ function durableResult(root, run) {
     || result.requestHash !== requestHash("run submit", result.submission)) fail("INVALID_RESULT", "durable 結果的來源或指令身分不符");
   return result;
 }
-function typedOperation(root, state, command, data, now, actor, fault, submission) {
+function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
   switch (command) {
     case "question answer": {
       keys(data, ["id", "answer", "operations"]);
@@ -106,17 +106,20 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
     }
     case "run submit": {
       keys(data, ["id", "reportId", "outcome", "summary", "evidence", "review"]);
-      checkOutcome(data.outcome);
-      const review = reviewOf(data.review);
       const run = find(state, "runs", data.id);
       if (!activeRun(run)) fail("RUN_FINISHED", "run 已提交結果");
       if (!sameIdentity(run.executor, actor)) fail("EXECUTOR_MISMATCH", "只有原 run 執行者可提交結果");
       const item = find(state, "items", run.itemId);
       const durable = durableResult(root, run);
+      // A result written before outcome and reviewer were narrowed is still collected as written.
+      const legacy = recovering || !!durable;
+      const outcome = legacy && data.outcome === "failure" ? "failed" : data.outcome;
+      checkOutcome(outcome);
+      const review = legacy && !reviewerRole(data.review?.reviewer) ? data.review : reviewOf(data.review);
       if (durable && (durable.submission.commandId !== submission.commandId || durable.requestHash !== requestHash(command, submission))) fail("DURABLE_RESULT_PENDING", "此 run 已有待補收結果，請先 read，不可另交第二份");
       const submittedAt = durable?.submittedAt ?? now;
       if (!durable) checkSubmissionEvidence(root, data.evidence);
-      const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome: data.outcome, ...(data.summary !== undefined ? { summary: data.summary } : {}), evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
+      const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome, ...(data.summary !== undefined ? { summary: data.summary } : {}), evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
       add(state, "reports", report);
       run.endedAt = submittedAt; run.status = "completed";
       delete run.nextAction;
@@ -175,7 +178,7 @@ function transaction(root, command, envelope, options) {
   };
   return { ...envelope, command, validate: validateTaskState, requestHash: requestHash(command, envelope), fault: options.fault, generate, apply(state, now) {
     if (command !== "run submit") checkQueueOwner(state, envelope.actor);
-    const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope);
+    const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope, options.recovering);
     propagateCompletion(state);
     settleReports(state);
     return result;
@@ -198,7 +201,7 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
         }
         if (!submission) continue;
         const current = readTask(root, validateTaskState);
-        commit(transaction(root, "run submit", { ...submission, expectedRevision: current.revision }, options));
+        commit(transaction(root, "run submit", { ...submission, expectedRevision: current.revision }, { ...options, recovering: true }));
       } catch (error) { collectionErrors.push(`run ${run.id}：${error.message}`); }
     }
     const state = readTask(root, validateTaskState);
