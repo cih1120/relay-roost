@@ -197,7 +197,7 @@ function textOf(content) {
   return content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n");
 }
 
-// The last `/handoff` the user typed (or the handoff skill the model loaded), by entry uuid.
+// The last `/handoff` the user typed (or this plugin's handoff skill the model loaded; a bare or other-plugin `handoff` skill is not a relay request), by entry uuid.
 export function manualTrigger(entries) {
   let hit = null;
   for (const e of entries) {
@@ -205,7 +205,7 @@ export function manualTrigger(entries) {
     if (e.type === "user" && MANUAL_COMMAND.test(textOf(content))) hit = e.uuid ?? `line-${entries.indexOf(e)}`;
     if (e.type === "assistant" && Array.isArray(content)) {
       for (const p of content) {
-        if (p.type === "tool_use" && p.name === "Skill" && /(^|:)handoff$/.test(p.input?.skill ?? "")) hit = e.uuid ?? `line-${entries.indexOf(e)}`;
+        if (p.type === "tool_use" && p.name === "Skill" && p.input?.skill === "worktree-console:handoff") hit = e.uuid ?? `line-${entries.indexOf(e)}`;
       }
     }
   }
