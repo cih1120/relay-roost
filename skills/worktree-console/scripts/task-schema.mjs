@@ -10,7 +10,7 @@ export const AUTHORIZATION_STATUSES = Object.freeze(["active", "used", "revoked"
 export function validateTaskState(state) {
   return validateCore(state, {
     extraCollections: ["questions", "decisions", "authorizations", "lines", "runs", "claims"],
-    displayLimit: (path) => /^\$\.decisions\[\d+\]\.text$/.test(path) ? 60 : ({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, text: 28, reason: 28, launchLabel: 12 })[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? 24 : Infinity),
+    displayLimit: (path) => /^\$\.decisions\[\d+\]\.text$/.test(path) ? 60 : ({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, summary: 22, text: 28, reason: 28, launchLabel: 12 })[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? 24 : Infinity),
     validateFields(context) {
       const { rows, indexes, each, reference, references, string, displayText, time, number, identity, enumValue, record, array, strings, error, datetime, integer, text, requireValue } = context;
       const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -101,6 +101,7 @@ export function validateTaskState(state) {
     }
   });
       each("reports", (report, path) => {
+        if (report.summary !== undefined) displayText(report.summary, `${path}.summary`);
         if (report.runId !== undefined) {
           reference(report.runId, `${path}.runId`, "runs");
           const run = indexes.runs.get(report.runId);

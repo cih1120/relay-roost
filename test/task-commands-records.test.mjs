@@ -220,3 +220,51 @@ test("reduced rename: actor with an unexpected key is INVALID_COMMAND, file byte
   assert.equal(error?.code, "INVALID_COMMAND");
   assert.deepEqual(fs.readFileSync(file), before);
 });
+
+for (const kind of ["run", "report"]) {
+  test(`${kind} submit refuses an outcome outside success|partial|failed, file byte-identical`, (t) => {
+    const task = makeTask(t);
+    if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
+    const file = path.join(task.root, "task-state.json");
+    const before = fs.readFileSync(file);
+    const args = kind === "run" ? ["run", "submit", "--id", "r1"] : ["report", "submit", "--item", "leaf-a"];
+    for (const outcome of ["開發完成，待試用", "failure", "done"]) {
+      const result = cli(task, [...args, "--outcome", outcome, "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+      assert.equal(result.status, 1, outcome);
+      assert.equal(result.json.code, "INVALID_OUTCOME", outcome);
+      assert.match(result.json.message, /success.*partial.*failed.*--summary/);
+      assert.deepEqual(fs.readFileSync(file), before, outcome);
+    }
+  });
+
+  test(`${kind} submit keeps success as before and stores --summary; partial and failed block the item`, (t) => {
+    const task = makeTask(t);
+    const submit = (item, outcome, summary) => {
+      const id = `r-${item}-${outcome ?? "default"}`;
+      if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", item, "--id", id]).status, 0);
+      const head = kind === "run" ? ["run", "submit", "--id", id] : ["report", "submit", "--item", item];
+      return cli(task, [...head, ...(outcome ? ["--outcome", outcome] : []), ...(summary ? ["--summary", summary] : []), "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+    };
+    const ok = submit("leaf-a", undefined, "開發完成，待試用");
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    let state = task.state();
+    assert.deepEqual([state.reports[0].outcome, state.reports[0].summary, state.items[0].status], ["success", "開發完成，待試用", "review"]);
+    const partial = submit("leaf-b", "partial", "兩項中一項通過");
+    assert.equal(partial.status, 0, partial.stdout + partial.stderr);
+    state = task.state();
+    assert.deepEqual([state.reports[1].outcome, state.reports[1].summary, state.items[1].status], ["partial", "兩項中一項通過", "blocked"]);
+    assert.equal(cli(task, ["item", "reopen", "--id", "leaf-b", "--reason", "重做"]).status, 0);
+    const failed = submit("leaf-b", "failed");
+    assert.equal(failed.status, 0, failed.stdout + failed.stderr);
+    assert.deepEqual([task.state().reports[2].outcome, task.state().reports[2].summary, task.state().items[1].status], ["failed", undefined, "blocked"]);
+  });
+}
+
+test("--summary over 22 cells is refused without a revision", (t) => {
+  const task = makeTask(t);
+  const before = task.state().revision;
+  const result = cli(task, ["report", "submit", "--item", "leaf-a", "--summary", "中".repeat(12), "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "INVALID_STATE");
+  assert.equal(task.state().revision, before);
+});

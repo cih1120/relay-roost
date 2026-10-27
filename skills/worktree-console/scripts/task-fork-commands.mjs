@@ -11,7 +11,7 @@ export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask
 export const FORK_FLAG_OPTIONS = Object.freeze({
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
-  option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+  summary: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
@@ -47,6 +47,12 @@ export function recordedAt(at, now) {
   return new Date(ms).toISOString();
 }
 const CLI_ACTOR = { host: "local", id: "task-cli" };
+// The observation goes in --summary; outcome only says whether the criteria were met.
+export const OUTCOMES = Object.freeze(["success", "partial", "failed"]);
+export function checkOutcome(outcome) {
+  if (!OUTCOMES.includes(outcome)) fail("INVALID_OUTCOME", `--outcome 只接受 ${OUTCOMES.join("|")}；觀察到的結果寫在 --summary <≤22 格>`);
+}
+const review = (v) => (v.reviewer ? { review: { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" } } : {});
 
 /** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
 export function forkFlagEnvelope(operation, v, state) {
@@ -61,10 +67,12 @@ export function forkFlagEnvelope(operation, v, state) {
     }
     case "run submit": {
       const run = state.runs?.find((entry) => entry.id === v.id);
-      const data = { id: v.id, outcome: v.outcome ?? "success", evidence: v.evidence ? [v.evidence] : [] };
-      if (v.reviewer) data.review = { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" };
+      const data = { id: v.id, outcome: v.outcome ?? "success", ...one("summary"), evidence: v.evidence ? [v.evidence] : [], ...review(v) };
       return { data, actor: v.executor !== undefined ? identity(v.executor) : (run && sameIdentity(run.executor, CLI_ACTOR) ? run.executor : CLI_ACTOR) };
     }
+    case "report submit":
+      return { data: { ...(v.id ? { id: v.id } : {}), itemId: v.item, outcome: v.outcome ?? "success", ...one("summary"), evidence: v.evidence ? [v.evidence] : [],
+        ...(v.attempt ? { attemptId: v.attempt } : {}), ...(v["spec-revision"] ? { specRevision: Number(v["spec-revision"]) } : {}), ...review(v) } };
     case "run abort": return { data: { id: v.id, reason: v.reason } };
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };

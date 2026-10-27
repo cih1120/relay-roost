@@ -18,7 +18,7 @@ try {
   let result;
   try { result = spawnSync(request.launch.argv[0], request.launch.argv.slice(1), { cwd: request.launch.cwd, stdio: ["ignore", output, output], detached: false }); }
   finally { fs.closeSync(output); }
-  const data = { ...request.launch.report, id, reportId: `${id}-report`, outcome: result.status === 0 ? "success" : "failure" };
+  const data = { ...request.launch.report, id, reportId: `${id}-report`, outcome: result.status === 0 ? "success" : "failed" };
   data.evidence = [...(data.evidence ?? []), `runs/${id}/output.log`];
   const submission = { commandId: `run:${id}:result`, actor: request.executor, data };
   atomicWrite(taskPath(root, `runs/${id}/submission.json`, true), JSON.stringify({ run: { id, itemId: run.itemId, attemptId: run.attemptId, specRevision: run.specRevision }, submission, endedAt: new Date().toISOString() }) + "\n");

@@ -18,7 +18,7 @@ A field is one logical line. Expanded details may wrap.
 | line label | 12 | Stable subject; no progress, executor, or generation. |
 | nextAction | 26 | One executable verb + object; the next step only. |
 | waitingOn | 26 | Named person/role/system + missing action or condition. |
-| report outcome | 22 | One observed result; preserve any acceptance limit. |
+| report summary | 22 | One observed result; preserve any acceptance limit. |
 | decision text | 60 | One chosen rule and its essential boundary. |
 | question text | 28 | One choice the recipient can answer. |
 | option | 24 each | Concrete action or consequence, not “A” or “recommended”. |
@@ -80,7 +80,10 @@ Rewrites retain one field's meaning; move remaining facts to their own fields.
 - “Retro…retro 要等我本人在” → “使用者在場複盤”
 - “Upstream PR…only after she checks the UI and says 發” → “使用者檢查後授權發 PR”
 
-### report outcome
+### report summary
+`--outcome` is only `success`, `partial` or `failed`; the observation goes in
+`--summary`, e.g. `task run submit --id <run> --executor codex:w1 --outcome partial
+--summary 全套測試仍有一項失敗 --evidence <report> --reviewer commander`.
 - “Status: done — 模組 1–4 完成，等使用者試用” → “開發完成，待試用”
 - “完整 suite：368 tests，367 通過、1 failure、0 errors” → “全套測試仍有一項失敗”
 - “實跑：隔離 console task add→start→submit→review→accept，父子 done” → “驗收後父子項皆完成”

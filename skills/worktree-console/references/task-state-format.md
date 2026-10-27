@@ -124,7 +124,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `question answer` | `id,answer,operations?`；operations 為 `{command,data}[]`，只接受上述 item 指令與 decision record，原子提交。 |
 | `decision record` | `text,sourceRef,id?,supersedes?,affectedItemIds?,at?`；decidedAt 預設由交易產生，`at` 可補記過去時間（含時區的有效 ISO，不可未來）；不產生授權。 |
 | `run start` | `itemId,executor:{host,id},mode,id?,owner?,hostIds?,launch?,label?,next?`；`next` 是 leaf 變 doing 後的 nextAction（預設「等待 run 交付結果」）；先落 `runs/<id>/request.json`。無 launch 時只記錄意圖；有 launch 時 CLI 接著啟動宿主。 |
-| `run submit` | `id,outcome,evidence:string[],reportId?,review?`；只有原 executor 可提交；先落完整結果 manifest，再提交 report 與完成狀態；同 run 只提交一次，owner 換代不阻擋結果。 |
+| `run submit` | `id,outcome,summary?,evidence:string[],reportId?,review?`；outcome 只收 `success|partial|failed`（其他值 `INVALID_OUTCOME`、不改狀態），觀察寫在 summary（≤22 格，`report submit` 同）；只有原 executor 可提交；先落完整結果 manifest，再提交 report 與完成狀態；同 run 只提交一次，owner 換代不阻擋結果。 |
 | `run abort` | `id,reason`；僅 running／unknown／interrupted 的 run；run 變 aborted，項目若仍 doing 在該 attempt 就回到 run 前的狀態與下一步。 |
 | `rename` | `title`（≤30 格）；reduced 狀態也可用。 |
 | `question ask` | `text,options?,recommendation?,sourceRef?,affectedItemIds?,id?`；status 為 open。 |

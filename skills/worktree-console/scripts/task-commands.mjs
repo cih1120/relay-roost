@@ -10,7 +10,7 @@ import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -94,7 +94,8 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision };
     }
     case "run submit": {
-      keys(data, ["id", "reportId", "outcome", "evidence", "review"]);
+      keys(data, ["id", "reportId", "outcome", "summary", "evidence", "review"]);
+      checkOutcome(data.outcome);
       const run = find(state, "runs", data.id);
       if (!activeRun(run)) fail("RUN_FINISHED", "run 已提交結果");
       if (!sameIdentity(run.executor, actor)) fail("EXECUTOR_MISMATCH", "只有原 run 執行者可提交結果");
@@ -103,7 +104,7 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       if (durable && (durable.submission.commandId !== submission.commandId || durable.requestHash !== requestHash(command, submission))) fail("DURABLE_RESULT_PENDING", "此 run 已有待補收結果，請先 read，不可另交第二份");
       const submittedAt = durable?.submittedAt ?? now;
       if (!durable) checkSubmissionEvidence(root, data.evidence);
-      const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome: data.outcome, evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
+      const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome: data.outcome, ...(data.summary !== undefined ? { summary: data.summary } : {}), evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
       add(state, "reports", report);
       run.endedAt = submittedAt; run.status = "completed";
       delete run.nextAction;
@@ -113,6 +114,13 @@ function typedOperation(root, state, command, data, now, actor, fault, submissio
       checked(state, validateTaskState);
       if (!durable) atomicWrite(taskPath(root, run.resultRef, true), JSON.stringify({ run, report, submittedAt, submission, requestHash: requestHash(command, submission) }, null, 2) + "\n", fault);
       return { id: report.id, history: report.history, status: item.status };
+    }
+    case "report submit": {
+      const { summary, ...core } = data;
+      checkOutcome(core.outcome);
+      const result = applyTaskOperation(root, state, command, core, now);
+      if (summary !== undefined) state.reports.find((report) => report.id === result.id).summary = summary;
+      return result;
     }
     default:
       if (FORK_COMMANDS.includes(command)) return forkOperation(root, state, command, data, now);
