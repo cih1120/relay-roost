@@ -45,13 +45,14 @@ test("question ask then answer round-trips and moves through the pending view", 
   assert.equal(cli(task, ["question", "answer", "--id", "q1", "--answer", "again"]).json.code, "QUESTION_CLOSED");
 });
 
-test("question ask works with only the text and rejects an over-limit option", (t) => {
+test("question ask works with only the text and keeps an over-limit option in full", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["question", "ask", "--text", "只有題目"]).status, 0);
-  const before = task.state().revision;
-  const bad = cli(task, ["question", "ask", "--text", "題目", "--option", "中".repeat(13)]);
-  assert.equal(bad.json.code, "INVALID_STATE");
-  assert.equal(task.state().revision, before);
+  const long = cli(task, ["question", "ask", "--text", "題目", "--option", "中".repeat(13)]);
+  assert.equal(long.status, 0, long.stdout);
+  const question = task.state().questions.at(-1);
+  assert.equal(question.options[0], "中".repeat(11) + "…");
+  assert.deepEqual(question.optionsFull, ["中".repeat(13)]);
 });
 
 test("decision record by flags supersedes an older decision", (t) => {
@@ -144,7 +145,8 @@ test("decision text allows 60 cells, question text keeps 28", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(30), "--source", "s"]).status, 0);
   assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(31), "--source", "s"]).json.code, "INVALID_STATE");
-  assert.equal(cli(task, ["question", "ask", "--text", "中".repeat(15)]).json.code, "INVALID_STATE");
+  assert.equal(cli(task, ["question", "ask", "--text", "中".repeat(15)]).status, 0);
+  assert.equal(task.state().questions.at(-1).text, "中".repeat(13) + "…");
 });
 
 test("a reduced task with a 39-cell title can be renamed, checked and upgraded", (t) => {
@@ -262,13 +264,12 @@ for (const kind of ["run", "report"]) {
   });
 }
 
-test("--summary over 22 cells is refused without a revision", (t) => {
+test("--summary over 22 cells is stored in full with a clipped panel copy", (t) => {
   const task = makeTask(t);
-  const before = task.state().revision;
   const result = cli(task, ["report", "submit", "--item", "leaf-a", "--summary", "中".repeat(12), "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
-  assert.equal(result.status, 1);
-  assert.equal(result.json.code, "INVALID_STATE");
-  assert.equal(task.state().revision, before);
+  assert.equal(result.status, 0, result.stdout);
+  const report = task.state().reports.at(-1);
+  assert.deepEqual([report.summary, report.summaryFull], ["中".repeat(10) + "…", "中".repeat(12)]);
 });
 
 test("item add refuses an open same-titled sibling with DUPLICATE_TITLE naming its id; --allow-duplicate forces it", (t) => {

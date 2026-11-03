@@ -53,7 +53,8 @@ All fields below are required unless marked `?`. IDs, text, source references an
 | decisions.text（只出現在生成文件，不進面板） | 60 |
 | questions.options 每項 | 24 |
 
-超長回 `{path,code:"display_width_exceeded",message}`；換行、tab、ANSI／控制字元回 `invalid_display_text`，拒絕而不剝除或截短。CLI 訊息如 `items[2].title：34 格，最多 30 格；請縮短名稱，細節移到證據。`，拒絕不改 state 或 revision。
+上限集中在 `task-schema.mjs` 的 `DISPLAY_LIMITS`，ask-panel 與 CLI 共用。fork 交易的 `questions.text`、`questions.options`、`items.nextAction`（含 `run start` 的 next）、`items.waitingOn`、`reports.summary` 超寬或含換行時不退件：欄位存單行截短版（結尾「…」計入上限），完整原文存在同列的 `textFull`／`optionsFull`／`nextActionFull`／`waitingOnFull`／`summaryFull`；之後欄位被其他指令改寫、截短版不再對得上時，交易自動移除過期的完整原文。`pending-hannah.md` 與 digest 顯示完整原文，面板顯示截短版。名稱類欄位（title、label）與 reduced 狀態仍照下行規則退件。
+其他超長回 `{path,code:"display_width_exceeded",message}`；換行、tab、ANSI／控制字元回 `invalid_display_text`，拒絕而不剝除或截短。CLI 訊息如 `items[2].title：34 格，最多 30 格；請縮短名稱，細節移到證據。`，拒絕不改 state 或 revision。
 `waitingOn?` 僅為等待摘要，不取代 blockedBy／reviewer／問題關聯；`handoffRequest.reason?` 不取代交接身分。done／cancelled 可省略 nextAction，其餘狀態仍必填；有提供時仍受限制。證據、來源、路徑與授權範圍不受這張摘要上限表限制。
 
 
@@ -111,7 +112,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task read
 node skills/worktree-console/scripts/console.mjs task --dir /path/to/task validate
 ```
 
-寫入 envelope 為 `{commandId, expectedRevision, actor:{host,id}, data}`；`--file` 是該 envelope 的 JSON 檔案，不是任意 JSON Patch。輸出 JSON；成功 exit 0、生成／補收異常 exit 2、拒絕／寫入錯誤 exit 1。exit 2 可能已有事實提交，須查看 revision／錯誤，不用新 ID 盲目重送。
+寫入 envelope 為 `{commandId, expectedRevision, actor:{host,id}, data}`；`--file` 是該 envelope 的 JSON 檔案，不是任意 JSON Patch。輸出 JSON；成功 exit 0、生成／補收異常 exit 2、拒絕／寫入錯誤 exit 1。stdout 接 pipe 時先等輸出寫完才結束，超過 64 KiB 的 `read` 不會被截斷。exit 2 可能已有事實提交，須查看 revision／錯誤，不用新 ID 盲目重送。
 
 | 指令 | data |
 |---|---|
@@ -127,7 +128,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `run submit` | `id,outcome,summary?,evidence:string[],reportId?,review?`；outcome 只收 `success|partial|failed`（其他值 `INVALID_OUTCOME`、不改狀態），觀察寫在 summary（≤22 格，`report submit` 同）；只有原 executor 可提交；先落完整結果 manifest，再提交 report 與完成狀態；同 run 只提交一次，owner 換代不阻擋結果。 |
 | `run abort` | `id,reason`；僅 running／unknown／interrupted 的 run；run 變 aborted，項目若仍 doing 在該 attempt 就回到 run 前的狀態與下一步。 |
 | `rename` | `title`（≤30 格）；reduced 狀態也可用。 |
-| `question ask` | `text,options?,recommendation?,sourceRef?,affectedItemIds?,id?`；status 為 open。 |
+| `question ask` | `text,options?,recommendation?,sourceRef?,affectedItemIds?,id?`；status 為 open。`id` 已是 open 題時改寫同一題（回 `reasked:true`，未帶的 options／affectedItemIds 保留），已回答或撤回回 `QUESTION_CLOSED`，不會多出第二題。 |
 | `authorization record`／`use`／`revoke` | record：`text,sourceRef,scope?(預設 task),expiresAt?,at?,id?`；use／revoke：`id`（revoke 可帶 `reason`）；已 used／revoked 回 `AUTH_CLOSED`，use 已過期回 `AUTH_EXPIRED`。 |
 | `line add` | `label,worktree?,ownerRole?,id?`。 |
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |

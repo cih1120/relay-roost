@@ -9,8 +9,8 @@ import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcile
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
-import { validateTaskState } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle } from "./task-fork-commands.mjs";
+import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -49,7 +49,49 @@ function durableResult(root, run) {
     || result.requestHash !== requestHash("run submit", result.submission)) fail("INVALID_RESULT", "durable 結果的來源或指令身分不符");
   return result;
 }
+// Over-wide panel text is clipped on the way in; the full wording goes onto the row the command wrote.
+function fitFields(source, fields) {
+  const fitted = { ...source };
+  const full = {};
+  for (const [field, max] of fields) {
+    if (typeof fitted[field] !== "string") continue;
+    const fit = fitDisplay(fitted[field], max);
+    fitted[field] = fit.shown;
+    if (fit.full !== undefined) full[`${field}Full`] = fit.full;
+  }
+  return { fitted, full };
+}
+const ITEM_TEXT = [["nextAction", DISPLAY_LIMITS.nextAction], ["waitingOn", DISPLAY_LIMITS.waitingOn]];
+function fitInput(command, data) {
+  const none = { data, place: () => {} };
+  if (!data || typeof data !== "object" || Array.isArray(data)) return none;
+  const onto = (collection, idOf, full) => (state, result) => {
+    const row = Object.keys(full).length && state[collection].find((entry) => entry.id === idOf(result));
+    if (row) Object.assign(row, full);
+  };
+  switch (command) {
+    case "item add": { const { fitted, full } = fitFields(data, ITEM_TEXT); return { data: fitted, place: onto("items", (result) => result.id, full) }; }
+    case "item update": {
+      if (!data.changes || typeof data.changes !== "object") return none;
+      const { fitted, full } = fitFields(data.changes, ITEM_TEXT);
+      return { data: { ...data, changes: fitted }, place: onto("items", () => data.id, full) };
+    }
+    case "run start": {
+      const { fitted, full } = fitFields(data, [["next", DISPLAY_LIMITS.nextAction]]);
+      return { data: fitted, place: onto("items", (result) => result.itemId ?? data.itemId, full.nextFull === undefined ? {} : { nextActionFull: full.nextFull }) };
+    }
+    case "run submit":
+    case "report submit": { const { fitted, full } = fitFields(data, [["summary", DISPLAY_LIMITS.summary]]); return { data: fitted, place: onto("reports", (result) => result.id, full) }; }
+    default: return none;
+  }
+}
 function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
+  const input = fitInput(command, data);
+  const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering);
+  input.place(state, result);
+  return result;
+}
+function applyTyped(root, state, command, data, now, actor, fault, submission, recovering) {
   switch (command) {
     case "question answer": {
       keys(data, ["id", "answer", "operations"]);
@@ -181,6 +223,7 @@ function transaction(root, command, envelope, options) {
     const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope, options.recovering);
     propagateCompletion(state);
     settleReports(state);
+    pruneFullText(state);
     return result;
   } };
 }

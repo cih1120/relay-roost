@@ -4,8 +4,9 @@ import { fail, commitTask } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
 import { applyTaskOperation, canonical, executeCoreCommand } from "./task-core-commands.mjs";
-import { displayWidth } from "./display-width.mjs";
+import { displayWidth, clipWidth } from "./display-width.mjs";
 import { datetime } from "./task-core-schema.mjs";
+import { DISPLAY_LIMITS } from "./task-schema.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
 export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add"]);
@@ -170,11 +171,7 @@ export function forkOperation(root, state, command, data, now) {
       state.title = text(data.title, "title");
       return { title: state.title };
     }
-    case "question ask": {
-      keys(data, ["id", "text", "options", "recommendation", "sourceRef", "affectedItemIds"]);
-      return add(state, "questions", { id: data.id ?? randomUUID(), text: text(data.text, "text"), options: data.options ?? [], status: "open", affectedItemIds: data.affectedItemIds ?? [],
-        ...(data.recommendation !== undefined ? { recommendation: data.recommendation } : {}), ...(data.sourceRef !== undefined ? { sourceRef: data.sourceRef } : {}) });
-    }
+    case "question ask": return askQuestion(state, data);
     case "authorization record": {
       keys(data, ["id", "text", "sourceRef", "scope", "expiresAt", "supersedes", "affectedItemIds", "at"]);
       return add(state, "authorizations", { id: data.id ?? randomUUID(), text: text(data.text, "text"), sourceRef: text(data.sourceRef, "sourceRef"), scope: data.scope ?? "task", status: "active",
@@ -197,6 +194,51 @@ export function forkOperation(root, state, command, data, now) {
     }
     default: return fail("UNKNOWN_COMMAND", "不支援的 task 指令");
   }
+}
+
+// Panel rows have fixed widths: a longer (or multi-line) value is stored clipped, its full wording kept beside it as `<field>Full`.
+export function fitDisplay(value, max) {
+  if (typeof value !== "string" || (displayWidth(value) <= max && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))) return { shown: value };
+  return { shown: clipWidth(value, max), full: value };
+}
+const FULL_FIELDS = { items: [["nextAction", DISPLAY_LIMITS.nextAction], ["waitingOn", DISPLAY_LIMITS.waitingOn]], reports: [["summary", DISPLAY_LIMITS.summary]], questions: [["text", DISPLAY_LIMITS.questionText]] };
+/** Sets `row[field]` to the panel copy of `value` and keeps the full wording only when it was cut. */
+export function putDisplay(row, field, value, max) {
+  const { shown, full } = fitDisplay(value, max);
+  row[field] = shown;
+  if (full === undefined) delete row[`${field}Full`];
+  else row[`${field}Full`] = full;
+}
+/** A full copy whose clipped form no longer matches the field was replaced by a later write and is dropped. */
+export function pruneFullText(state) {
+  for (const [collection, fields] of Object.entries(FULL_FIELDS)) for (const row of state[collection] ?? []) for (const [field, max] of fields) {
+    const full = row[`${field}Full`];
+    if (full !== undefined && (row[field] === undefined || fitDisplay(full, max).shown !== row[field])) delete row[`${field}Full`];
+  }
+  for (const question of state.questions ?? []) {
+    const full = question.optionsFull;
+    if (full !== undefined && (!Array.isArray(full) || full.length !== question.options.length || full.some((option, i) => fitDisplay(option, DISPLAY_LIMITS.option).shown !== question.options[i]))) delete question.optionsFull;
+  }
+}
+function putOptions(question, options) {
+  const fitted = options.map((option) => fitDisplay(text(option, "option"), DISPLAY_LIMITS.option));
+  question.options = fitted.map((entry) => entry.shown);
+  if (fitted.some((entry) => entry.full !== undefined)) question.optionsFull = [...options];
+  else delete question.optionsFull;
+}
+function askQuestion(state, data) {
+  keys(data, ["id", "text", "options", "recommendation", "sourceRef", "affectedItemIds"]);
+  if (data.options !== undefined && !Array.isArray(data.options)) fail("INVALID_COMMAND", "options 必須是陣列");
+  // Asking again under the same id is a rewrite of that question, never a second copy.
+  const existing = data.id === undefined ? null : state.questions.find((entry) => entry.id === data.id);
+  if (existing && existing.status !== "open") fail("QUESTION_CLOSED", `問題 ${existing.id} 已${existing.status === "answered" ? "回答" : "撤回"}，不可重問；要問新的請換 id`);
+  const question = existing ?? { id: data.id ?? randomUUID(), status: "open" };
+  putDisplay(question, "text", text(data.text, "text"), DISPLAY_LIMITS.questionText);
+  if (!existing || data.options !== undefined) putOptions(question, data.options ?? []);
+  if (!existing || data.affectedItemIds !== undefined) question.affectedItemIds = data.affectedItemIds ?? [];
+  for (const key of ["recommendation", "sourceRef"]) if (data[key] !== undefined) question[key] = data[key];
+  if (existing) return { id: question.id, reasked: true };
+  return add(state, "questions", question);
 }
 
 /** Reduced (core) states only know the title change among the fork commands; the title is a core field. */

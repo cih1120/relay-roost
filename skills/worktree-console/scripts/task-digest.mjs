@@ -23,6 +23,8 @@ function clip(text, max) {
 }
 const row = (head, text) => `  ${clip(`${head} ${text}`, COLUMNS - 2)}`;
 const short = (id) => String(id).slice(0, 8);
+// Digest rows have room for more than a panel cell, so they start from the stored full wording.
+const nextOf = (item) => item?.nextActionFull ?? item?.nextAction;
 function age(from, now) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(from)) / 60000));
   if (minutes < 60) return `${minutes}m`;
@@ -57,12 +59,12 @@ function buildSections(state, now) {
   const lines = list(state.lines).map((line) => {
     const leaves = items.filter((item) => item.kind === "leaf" && item.status !== "cancelled" && effectiveLineId(state, item) === line.id);
     const current = leaves.find((item) => item.status === "doing") ?? leaves.find((item) => item.status !== "done");
-    return row(`${leaves.filter((item) => item.status === "done").length}/${leaves.length}`, `${line.label}${current?.nextAction ? ` → ${current.nextAction}` : ""}`);
+    return row(`${leaves.filter((item) => item.status === "done").length}/${leaves.length}`, `${line.label}${nextOf(current) ? ` → ${nextOf(current)}` : ""}`);
   });
   put("lines", "lines (done/total)", lines);
 
   for (const [key, statuses] of LEAF_GROUPS) {
-    put(key, `${key}`, open.filter((item) => statuses.includes(item.status)).map((item) => row(short(item.id), `${item.title}${item.nextAction ? ` → ${item.nextAction}` : ""}`)));
+    put(key, `${key}`, open.filter((item) => statuses.includes(item.status)).map((item) => row(short(item.id), `${item.title}${nextOf(item) ? ` → ${nextOf(item)}` : ""}`)));
   }
 
   put("runs", "runs not finished", list(state.runs).filter(activeRun).map((run) => row(short(run.id), `${titleOf(run.itemId)} · ${run.status} ${age(run.startedAt, now)}${run.nextAction ? ` → ${run.nextAction}` : ""}`)));
@@ -74,10 +76,10 @@ function buildSections(state, now) {
       && (!report.ack || item.review?.reportId === report.id);
   });
   const history = list(state.reports).filter((report) => !report.ack && !pending.includes(report)).length;
-  put("reports", "reports pending", pending.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.outcome}${report.summary ? ` ${report.summary}` : ""}, ${report.ack ? "acked" : "not acked"}`)),
+  put("reports", "reports pending", pending.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.outcome}${report.summary ? ` ${report.summaryFull ?? report.summary}` : ""}, ${report.ack ? "acked" : "not acked"}`)),
     history ? `+${history} history → report ack --settled` : undefined);
 
-  put("questions", "open questions", list(state.questions).filter((question) => question.status === "open").map((question) => row(short(question.id), question.text)));
+  put("questions", "open questions", list(state.questions).filter((question) => question.status === "open").map((question) => row(short(question.id), question.textFull ?? question.text)));
 
   const authorizations = list(state.authorizations).filter((auth) => (auth.status ?? "active") === "active");
   put("authorizations", "active authorisations", authorizations.map((auth) => row(short(auth.id), `${auth.text}${auth.expiresAt ? ` · expires ${auth.expiresAt.slice(0, 10)}${Date.parse(auth.expiresAt) <= now ? " (expired)" : ""}` : ""}`)));

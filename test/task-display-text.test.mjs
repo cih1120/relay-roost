@@ -73,7 +73,7 @@ test("實際 CLI 拒絕過寬與控制文字，不更動快照或 revision", t =
   }
 });
 
-test("CLI 接受並保存等待摘要，過寬更新不改既有值", t => {
+test("CLI 接受並保存等待摘要，過寬時面板存截短、完整原文另存", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-waiting-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const s = fixture(); s.items[1].status = "queued"; fs.writeFileSync(path.join(dir, "task-state.json"), JSON.stringify(s));
@@ -87,10 +87,9 @@ test("CLI 接受並保存等待摘要，過寬更新不改既有值", t => {
   const before = fs.readFileSync(file, "utf8");
   assert.equal(JSON.parse(before).items[0].waitingOn, "中".repeat(13));
   assert.equal(JSON.parse(before).revision, 4);
-  const refused = call("中".repeat(13) + "a", 4, "拒絕等待");
-  assert.equal(refused.status, 1);
-  assert.equal(JSON.parse(refused.stdout).errors[0].path, "$.items[0].waitingOn");
-  assert.equal(fs.readFileSync(file, "utf8"), before);
+  assert.equal(call("中".repeat(13) + "a", 4, "過寬等待").status, 0);
+  const item = JSON.parse(fs.readFileSync(file, "utf8")).items[0];
+  assert.deepEqual([item.waitingOn, item.waitingOnFull], ["中".repeat(12) + "…", "中".repeat(13) + "a"]);
 });
 
 test("取消保留完整理由但不產生假下一步", t => {

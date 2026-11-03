@@ -6,11 +6,14 @@ export const RUN_MODES = Object.freeze(["independent", "session-bound"]);
 export const RUN_STATUSES = Object.freeze(["running", "unknown", "interrupted", "completed", "aborted"]);
 export const TERMINAL_RUN_STATUSES = Object.freeze(["completed", "aborted"]);
 export const AUTHORIZATION_STATUSES = Object.freeze(["active", "used", "revoked"]);
+/** Panel cell limits; the ask-panel hook and the CLI clip against the same numbers. */
+export const DISPLAY_LIMITS = Object.freeze({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, summary: 22, questionText: 28, reason: 28, launchLabel: 12, option: 24, decisionText: 60 });
+const FIELD_LIMITS = { ...DISPLAY_LIMITS, text: DISPLAY_LIMITS.questionText };
 
 export function validateTaskState(state) {
   return validateCore(state, {
     extraCollections: ["questions", "decisions", "authorizations", "lines", "runs", "claims"],
-    displayLimit: (path) => /^\$\.decisions\[\d+\]\.text$/.test(path) ? 60 : ({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, summary: 22, text: 28, reason: 28, launchLabel: 12 })[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? 24 : Infinity),
+    displayLimit: (path) => /^\$\.decisions\[\d+\]\.text$/.test(path) ? DISPLAY_LIMITS.decisionText : FIELD_LIMITS[path.split(".").at(-1)] ?? (/\.options\[\d+\]$/.test(path) ? DISPLAY_LIMITS.option : Infinity),
     validateFields(context) {
       const { rows, indexes, each, reference, references, string, displayText, time, number, identity, enumValue, record, array, strings, error, datetime, integer, text, requireValue } = context;
       const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -18,6 +21,11 @@ export function validateTaskState(state) {
     for (const key of ["recommendation", "sourceRef"]) if (question[key] !== undefined) string(question[key], `${path}.${key}`);
     displayText(question.text, `${path}.text`, 28);
     array(question.options, `${path}.options`).forEach((option, i) => displayText(option, `${path}.options[${i}]`, 24));
+    if (question.textFull !== undefined) string(question.textFull, `${path}.textFull`);
+    if (question.optionsFull !== undefined) {
+      strings(question.optionsFull, `${path}.optionsFull`);
+      if (Array.isArray(question.optionsFull) && Array.isArray(question.options) && question.optionsFull.length !== question.options.length) error(`${path}.optionsFull`, "length_mismatch", "完整選項數必須與選項數相同");
+    }
     enumValue(question.status, `${path}.status`, QUESTION_STATUSES);
     references(question.affectedItemIds, `${path}.affectedItemIds`, "items");
     if (question.status === "answered" || question.answer !== undefined) string(question.answer, `${path}.answer`);
@@ -111,6 +119,7 @@ export function validateTaskState(state) {
   });
       each("reports", (report, path) => {
         if (report.summary !== undefined) displayText(report.summary, `${path}.summary`);
+        if (report.summaryFull !== undefined) string(report.summaryFull, `${path}.summaryFull`);
         if (report.runId !== undefined) {
           reference(report.runId, `${path}.runId`, "runs");
           const run = indexes.runs.get(report.runId);
@@ -119,6 +128,7 @@ export function validateTaskState(state) {
       });
       each("items", (item, path) => {
         if (item.lineId !== undefined && item.lineId !== null) reference(item.lineId, `${path}.lineId`, "lines");
+        for (const key of ["nextActionFull", "waitingOnFull"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
         if (item.blockedBy === undefined) references(item.blockedBy, `${path}.blockedBy`, "items");
       });
     },

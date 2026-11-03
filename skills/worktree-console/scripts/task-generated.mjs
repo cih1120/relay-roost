@@ -67,8 +67,8 @@ export function generateTaskViews(root, state, fault = () => {}) {
   const alerts = runAlerts(state);
   const boardPrefix = linesSection(state) + (alerts.length ? "## 執行異常\n\n" + alerts.map((run) => `- ! ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "");
   const settings = viewSettings(root, state, errors);
-  const pending = `# ${settings.pendingTitle}\n\n` + state.questions.filter((question) => question.status === "open").map((question) => `- ${line(question.text)}（${line(question.id)}）`
-    + (question.options.length ? `\n  選項：${question.options.map(line).join(" / ")}` : "") + (question.recommendation ? `\n  建議：${line(question.recommendation)}` : "")).join("\n") + "\n";
+  const pending = `# ${settings.pendingTitle}\n\n` + state.questions.filter((question) => question.status === "open").map((question) => `- ${line(question.textFull ?? question.text)}（${line(question.id)}）`
+    + (question.options.length ? `\n  選項：${(question.optionsFull ?? question.options).map(line).join(" / ")}` : "") + (question.recommendation ? `\n  建議：${line(question.recommendation)}` : "")).join("\n") + "\n";
   const { current, supersededCount } = decisionsInForce(state);
   const decisions = `# ${settings.decisionsTitle}\n\n` + current.map((decision) => `- ${line(decision.text)} — ${dayIn(state, decision.decidedAt)}；來源 ${line(decision.sourceRef)}`).join("\n") + "\n"
     + (supersededCount ? `\n另有 ${supersededCount} 項已被取代（正本保留）。\n` : "") + authorizationsSection(state);

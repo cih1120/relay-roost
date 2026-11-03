@@ -87,6 +87,11 @@ import {
 } from "./log.mjs";
 
 const [command, ...rest] = process.argv.slice(2);
+// process.exit drops whatever a piped stdout has not flushed yet; a large `task read` was cut at 64 KiB.
+async function exitFlushed(code) {
+  await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
+  process.exit(code);
+}
 if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
@@ -102,7 +107,7 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
       const parsed = parseCoreTaskArgs(rest);
       if (parsed.positionals.length !== 1) throw new Error("用法：task-mode disable");
       unbindTask();
-      process.exit(await coreTaskMain(command, rest, { parsed }));
+      await exitFlushed(await coreTaskMain(command, rest, { parsed }));
     } catch (error) { console.error(error.message); process.exit(1); }
   }
   // Every Herdr spelling of task-bind replaces only this pane's registry entry; the global selection belongs to non-Herdr use.
@@ -125,7 +130,7 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
     let parsed;
     const { FORK_FLAG_OPTIONS, needsUpgrade, upgradeMessage } = await import("./task-fork-commands.mjs");
     try { parsed = parseCoreTaskArgs(rest, FORK_FLAG_OPTIONS); }
-    catch { process.exit(await coreTaskMain(command, rest)); }
+    catch { await exitFlushed(await coreTaskMain(command, rest)); }
     // A Herdr pane acts only on its own binding; the global selection belongs to whichever pane chose last.
     if (process.env.HERDR_PANE_ID && !parsed.values.dir) {
       if (!scope.task) {
@@ -146,13 +151,13 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
       if (command === "task") {
         if (fork) {
           const { taskMain } = await import("./task-commands.mjs");
-          process.exit(await taskMain(rest, { parsed }));
+          await exitFlushed(await taskMain(rest, { parsed }));
         }
         const operation = parsed.positionals.join(" ");
         if (needsUpgrade(operation, parsed.values)) { console.log(JSON.stringify({ ok: false, code: "UPGRADE_REQUIRED", message: upgradeMessage(operation) })); process.exit(1); }
         const { executeCoreOrRename, forkFlagEnvelope } = await import("./task-fork-commands.mjs");
         const { DIGEST_COMMANDS } = await import("./task-digest.mjs");
-        process.exit(await coreTaskMain(command, rest, { parsed, extraCommands: DIGEST_COMMANDS, execute: executeCoreOrRename, flagEnvelope: (op, v, state) => (op === "rename" ? forkFlagEnvelope(op, v, state) : null) }));
+        await exitFlushed(await coreTaskMain(command, rest, { parsed, extraCommands: DIGEST_COMMANDS, execute: executeCoreOrRename, flagEnvelope: (op, v, state) => (op === "rename" ? forkFlagEnvelope(op, v, state) : null) }));
       }
       let execute, view;
       const { renderForkTaskGraph: render, forkTaskStateView } = await import("./task-generated.mjs");
@@ -160,9 +165,9 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
         ({ executeTaskCommand: execute } = await import("./task-commands.mjs"));
         view = forkTaskStateView;
       }
-      process.exit(await coreTaskMain(command, rest, { execute, parsed, render, view }));
+      await exitFlushed(await coreTaskMain(command, rest, { execute, parsed, render, view }));
     }
-  } else process.exit(await coreTaskMain(command, rest, process.env.HERDR_PANE_ID && command === "task-new" ? { bindCreated: bindTask } : {}));
+  } else await exitFlushed(await coreTaskMain(command, rest, process.env.HERDR_PANE_ID && command === "task-new" ? { bindCreated: bindTask } : {}));
 }
 const { values, positionals } = parseArgs({
   args: rest,

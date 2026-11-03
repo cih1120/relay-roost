@@ -203,10 +203,10 @@ test("run submit by --file with a wrong actor is still EXECUTOR_MISMATCH", (t) =
   assert.equal(cli(task, ["run", "submit", "--file", file]).json.code, "EXECUTOR_MISMATCH");
 });
 
-test("run start with an over-limit --next leaves no revision and no orphan request file", (t) => {
+test("run start with a refused --label leaves no revision and no orphan request file", (t) => {
   const task = makeTask(t);
   const before = task.state().revision;
-  const result = cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-bad", "--next", "中".repeat(14)]);
+  const result = cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-bad", "--label", "中".repeat(7)]);
   assert.equal(result.status, 1);
   assert.equal(result.json.code, "INVALID_STATE");
   assert.equal(task.state().revision, before);

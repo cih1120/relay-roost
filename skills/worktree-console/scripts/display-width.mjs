@@ -22,3 +22,16 @@ export function displayWidth(text) {
   }
   return width;
 }
+
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}​-‌‎-‏‪-‮⁠-⁯﻿]+/gu;
+/** One line within `max` cells; a cut value ends in an ellipsis that is counted in the limit. */
+export function clipWidth(text, max) {
+  const value = String(text ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+  if (displayWidth(value) <= max) return value;
+  let out = "";
+  for (const cluster of graphemes(value)) {
+    if (displayWidth(out + cluster) > max - 1) break;
+    out += cluster;
+  }
+  return `${out}…`;
+}
