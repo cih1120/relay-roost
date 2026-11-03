@@ -82,7 +82,7 @@ are English.
 - 選單（PreToolUse／PostToolUse matcher `AskUserQuestion`）：id `auq-<tool_use_id>-<i>`；題目＝header＋最後一句裁 28 格、全文進 `--source`；選項去尾端 ` (Recommended)`／（建議）／（推薦）裁 24 格，帶標記者為 `--recommend`。已有同題 open（正規化相等、全文包含 ≥6 字的既有題目、既有題目包含 ≥6 字的短題目，或既有來源含全文）不重登，post 改答那一題；沒登記過就補登記成已答。答案取 `tool_response.answers[題目全文]`，label 去建議標記，多選以「、」串起，自由文字照存。選單取消（沒有答案）時題目留在待回答，沒有撤回指令。
 - 寬度上限讀 `task-schema.mjs` 的 `DISPLAY_LIMITS`；登記時把完整題目、選項與建議交給 CLI，CLI 存截短版與 `textFull`／`optionsFull`。PreToolUse 登記後把該選單記進 `${AUTO_HANDOFF_HOME}/ask-panel-menus.json`，PostToolUse 收到回應才移除；沒完成（取消或失敗）的選單題在提醒裡標「選單沒有完成」，記錄一天後清掉。
 - UserPromptSubmit：有 open 題就列最多 5 題與確切的 `question answer` 指令；「（中控台」或 `<` 開頭的自動訊息不提醒。
-- Stop：`stop_hook_active`、本回合真的有題目寫進面板（transcript 最後一則真人訊息的時間之後，任務 events 有 `question ask`；或本回合的選單被 PreToolUse 登記／對到既有題），或每個問句都與某題 open 題目互相包含（≥6 字，前幾輪已登記後重提）時放行；有一句是新題就擋。舊 transcript 沒有訊息時間時退回「本回合開過選單或跑過 `question ask`」。失敗的 `question ask` 與沒登記到的選單不算。偵測只看最後 3 段（純選項段不算數），先剝連結、URL、inline code；以 ?／？ 結尾的句子或「請你選／決定」才算，排除「要繼續嗎」（先於「請你選／決定」判斷）、未對 Morgan 的等待句、下一句「因為…」自答、註明面板上已有的段落。真實紀錄（2026-10-26 兩任總指揮 42 回合）命中 11 次、白擋 1 次；只看最後一段會漏掉問題後面接建議段的真問題。
+- Stop：`stop_hook_active`、本 session 本回合真的有題目寫進面板（本回合 Bash `question ask` 的 tool_result 印出的 id 是面板上的題目，或本回合選單任一題被 PreToolUse 登記／對到既有題；別的 session 的登記不算），或每個問句都與某題 open 題目互相包含（≥6 字，前幾輪已登記後重提）時放行；有一句是新題就擋。失敗或沒有結果的 `question ask` 與沒登記到的選單不算。PostToolUse 收到回應就先清掉選單紀錄，即使當時任務讀不到。偵測只看最後 3 段（純選項段不算數），先剝連結、URL、inline code；以 ?／？ 結尾的句子或「請你選／決定」才算，排除「要繼續嗎」（先於「請你選／決定」判斷）、未對 Morgan 的等待句、下一句「因為…」自答、註明面板上已有的段落。真實紀錄（2026-10-26 兩任總指揮 42 回合）命中 11 次、白擋 1 次；只看最後一段會漏掉問題後面接建議段的真問題。
 - 測試在 `test/ask-panel.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
 
 ## Commander actions (fork)

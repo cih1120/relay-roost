@@ -59,8 +59,10 @@ function alertRows(state, now, presence) {
   const items = list(state.items);
   const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
   const rows = [];
-  if (presence?.offline || presence?.noHandoff) {
-    rows.push(row("presence", `[離線] Morgan ${presence.offline ? `離線（自 ${presence.since ?? "不明"}）` : "在線"}${presence.noHandoff ? "，不交接" : ""}；不問她、不開選單，對外動作仍等她`));
+  if (presence?.offline) {
+    rows.push(row("presence", `[離線] Morgan 離線（自 ${presence.since ?? "不明"}${presence.reason ? `，${presence.reason}` : ""}）${presence.noHandoff ? "，不交接" : ""}；不問她、不開選單，對外動作仍等她`));
+  } else if (presence?.noHandoff) {
+    rows.push(row("presence", "[不交接] 自動交棒暫停：只寫交棒說明、不開接班對話"));
   }
   for (const run of list(state.runs).filter((entry) => ["interrupted", "unknown"].includes(entry.status))) {
     rows.push(row(short(run.id), `[要處理] ${titleOf(run.itemId)} · run ${run.status === "interrupted" ? "中斷" : "狀態未確認"}${run.nextAction ? ` → ${run.nextAction}` : ""}`));

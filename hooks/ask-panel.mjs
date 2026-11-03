@@ -110,7 +110,9 @@ const menusFile = () => path.join(handoffHome(), "ask-panel-menus.json");
 const DAY = 86400000;
 function trackMenu(toolUseId, ids) {
   const now = Date.now();
-  const kept = Object.entries(readJson(menusFile(), {})).filter(([, entry]) => now - (entry?.at ?? 0) < DAY);
+  const all = Object.entries(readJson(menusFile(), {}));
+  const kept = all.filter(([, entry]) => now - (entry?.at ?? 0) < DAY);
+  if (!ids.length && kept.length === all.length) return;
   writeJson(menusFile(), Object.fromEntries([...kept, ...(ids.length ? [[toolUseId, { at: now, ids }]] : [])]));
 }
 function settleMenu(toolUseId) {
@@ -140,9 +142,9 @@ function preToolUse(input) {
 }
 
 function postToolUse(input) {
+  if (input.tool_use_id) settleMenu(input.tool_use_id);
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
-  settleMenu(input.tool_use_id);
   const answers = input.tool_response?.answers;
   if (!answers || typeof answers !== "object") return;
   menuEntries(input).forEach((q, i) => {
@@ -244,20 +246,26 @@ const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && te
   && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result"));
 
 const toolUses = (entries) => entries.flatMap((e) => (e.type === "assistant" && Array.isArray(e.message?.content) ? e.message.content.filter((p) => p.type === "tool_use") : []));
-/**
- * Since the last prompt a question really reached the panel: a questions write in the task's events, or a menu of this turn
- * that the pre hook filed or matched. A `question ask` that failed, or a menu nothing was filed for, does not count.
- * Without a prompt time (old transcripts) only the attempt can be seen, as before.
- */
-export function filedThisTurn(entries, { events = null, linked = () => false } = {}) {
-  const start = entries.findLastIndex(realPrompt);
-  const turn = toolUses(entries.slice(start + 1));
-  const at = Date.parse(entries[start]?.timestamp ?? "");
-  if (events && Number.isFinite(at)) {
-    return events.some((e) => e.command === "question ask" && Date.parse(e.recordedAt) >= at)
-      || turn.some((p) => p.name === "AskUserQuestion" && linked(p.id));
+const toolResults = (entries) => new Map(entries.flatMap((e) => (e.type === "user" && Array.isArray(e.message?.content) ? e.message.content.filter((p) => p.type === "tool_result").map((p) => [p.tool_use_id, p]) : [])));
+const resultText = (result) => (typeof result?.content === "string" ? result.content : (result?.content ?? []).map((c) => c.text ?? "").join(""));
+// The question id a `question ask` printed, when it printed a success.
+function askedId(result) {
+  if (!result || result.is_error) return null;
+  for (const line of resultText(result).trim().split("\n").reverse()) {
+    try { const json = JSON.parse(line); return json?.ok === false ? null : json?.result?.id ?? null; } catch {}
   }
-  return turn.some((p) => p.name === "AskUserQuestion" || (p.name === "Bash" && /\bquestion\s+ask\b/.test(String(p.input?.command ?? ""))));
+  return null;
+}
+/**
+ * Since the last prompt this session really put a question in the panel: a `question ask` of this turn whose printed id is a
+ * question of the task, or a menu of this turn that the pre hook filed or matched. A failed ask or an unfiled menu does not count,
+ * and neither does another session's filing.
+ */
+export function filedThisTurn(entries, { questionIds = new Set(), menuLinked = () => false } = {}) {
+  const turn = entries.slice(entries.findLastIndex(realPrompt) + 1);
+  const results = toolResults(turn);
+  return toolUses(turn).some((p) => (p.name === "AskUserQuestion" && menuLinked(p))
+    || (p.name === "Bash" && /\bquestion\s+ask\b/.test(String(p.input?.command ?? "")) && questionIds.has(askedId(results.get(p.id)))));
 }
 
 function lastAssistantText(entries) {
@@ -280,8 +288,9 @@ function stop(input) {
   const target = askTarget(input.session_id);
   if (!target) return;
   const entries = input.transcript_path ? readEntries(input.transcript_path, true) : [];
-  const events = readJson(path.join(target.root, "task-state.json"), {}).events;
-  if (filedThisTurn(entries, { events: Array.isArray(events) ? events : null, linked: (toolUseId) => !!linkedId(toolUseId, 0) })) return;
+  const questionIds = new Set(target.questions.map((q) => q.id));
+  const menuLinked = (use) => (Array.isArray(use.input?.questions) ? use.input.questions : []).some((_, i) => !!linkedId(use.id, i));
+  if (filedThisTurn(entries, { questionIds, menuLinked })) return;
   const text = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim() ? input.last_assistant_message : lastAssistantText(entries);
   const asked = chatQuestions(text);
   if (asked.every((s) => alreadyOpen(target.questions, s))) return;

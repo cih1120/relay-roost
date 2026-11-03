@@ -198,6 +198,7 @@ function transcript(c, entries) {
 const prompt = (text) => ({ type: "user", message: { role: "user", content: text } });
 const said = (text) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
 const tool = (name, input) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "x", name, input }] } });
+const toolWithId = (id, name, input) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
 
 test("結尾問句沒登記時 Stop 擋一次並附確切的登記指令", (t) => {
   const c = commander(t);
@@ -208,16 +209,47 @@ test("結尾問句沒登記時 Stop 擋一次並附確切的登記指令", (t) =
   assert.equal(c.run("stop", { transcript_path: file, last_assistant_message: "要先修登入還是結帳？", stop_hook_active: true }).out, null);
 });
 
-test("本回合已登記或已開選單、或不是問句時 Stop 放行", (t) => {
+// A Bash `question ask` of this turn and the JSON it printed.
+const askCall = (id, command = "node console.mjs task question ask --text 先修哪個") => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
+const askResult = (id, output) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
+
+test("本回合真的登記了（question ask 印出的 id 在面板上，或選單有登記）、或不是問句時 Stop 放行", (t) => {
   const c = commander(t);
-  const filed = transcript(c, [prompt("看一下"), tool("Bash", { command: "node console.mjs task question ask --text 先修哪個" }), said("要先修登入還是結帳？")]);
+  assert.equal(cli(c, ["question", "ask", "--text", "先修登入還是結帳", "--id", "q1"]).status, 0);
+  const filed = transcript(c, [prompt("看一下"), askCall("b1"), askResult("b1", '{"result":{"id":"q1"},"revision":9}'), said("要先修登入還是結帳？")]);
   assert.equal(c.run("stop", { transcript_path: filed }).out, null);
-  const menuTurn = transcript(c, [prompt("看一下"), tool("AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  c.run("pre-tool-use", menu());
+  const menuTurn = transcript(c, [prompt("看一下"), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
   assert.equal(c.run("stop", { transcript_path: menuTurn }).out, null);
-  const earlier = transcript(c, [prompt("a"), tool("AskUserQuestion", { questions: MENU }), prompt("b"), said("要先修哪個？")]);
+  const earlier = transcript(c, [prompt("a"), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), prompt("b"), said("要先修哪個？")]);
   assert.equal(c.run("stop", { transcript_path: earlier }).out.decision, "block");
   const plain = transcript(c, [prompt("看一下"), said("要繼續嗎？")]);
   assert.equal(c.run("stop", { transcript_path: plain }).out, null);
+});
+
+test("Stop：question ask 失敗、或沒印出面板上的 id、或選單沒登記到，都不算登記", (t) => {
+  const c = commander(t);
+  const failed = transcript(c, [prompt("看一下"), askCall("b1"), askResult("b1", '{"ok":false,"code":"INVALID_STATE"}'), said("要先修登入還是結帳？")]);
+  assert.equal(c.run("stop", { transcript_path: failed }).out.decision, "block");
+  const noResult = transcript(c, [prompt("看一下"), askCall("b2"), said("要先修登入還是結帳？")]);
+  assert.equal(c.run("stop", { transcript_path: noResult }).out.decision, "block");
+  const unfiledMenu = transcript(c, [prompt("看一下"), toolWithId("toolu_none", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  assert.equal(c.run("stop", { transcript_path: unfiledMenu }).out.decision, "block");
+});
+
+test("Stop：別的 session 同時登記了題目，這個 session 自己沒登記的新題仍擋", (t) => {
+  const c = commander(t);
+  assert.equal(cli(c, ["question", "ask", "--text", "worker 自己的題目", "--id", "w1"]).status, 0);
+  const mine = transcript(c, [prompt("看一下"), said("要先修登入還是結帳？")]);
+  assert.equal(c.run("stop", { transcript_path: mine }).out.decision, "block");
+});
+
+test("選單兩題中只有第二題是新登記的，也算本回合有登記", (t) => {
+  const c = commander(t);
+  assert.equal(cli(c, ["question", "ask", "--text", "部署：要現在把它合進 integ 並部署嗎？", "--source", "AskUserQuestion: mod-polish 已經過 review。要現在把它合進 integ 並部署嗎？", "--id", "q-old"]).status, 0);
+  c.run("pre-tool-use", menu());
+  const turn = transcript(c, [prompt("看一下"), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  assert.equal(c.run("stop", { transcript_path: turn }).out, null);
 });
 
 test("前幾輪已登記、這輪重提的問題 Stop 放行", (t) => {
@@ -256,34 +288,6 @@ test("自動訊息不附離線提醒", (t) => {
   const c = commander(t);
   fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
   for (const prompt of ["（中控台自動提醒）繼續", "<worker>繼續</worker>"]) assert.equal(c.run("user-prompt", { prompt }).out, null);
-});
-
-// A prompt with a time, so the Stop check reads what reached the task instead of which tools were called.
-const timedPrompt = (text, at) => ({ ...prompt(text), timestamp: at });
-const toolWithId = (id, name, input) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
-
-test("Stop：本回合跑了 question ask 但沒寫進面板（失敗）仍擋；真的寫進才放行", (t) => {
-  const c = commander(t);
-  const start = new Date(Date.now() - 1000).toISOString();
-  const failed = transcript(c, [timedPrompt("看一下", start), tool("Bash", { command: "node console.mjs task question ask --text 太長的題目" }), said("要先修登入還是結帳？")]);
-  assert.equal(c.run("stop", { transcript_path: failed }).out.decision, "block");
-  assert.equal(cli(c, ["question", "ask", "--text", "先修登入還是結帳", "--id", "q1"]).status, 0);
-  assert.equal(c.run("stop", { transcript_path: failed }).out, null);
-});
-
-test("Stop：本回合的選單有登記（或對到既有題）才算；沒登記到的選單不算", (t) => {
-  const c = commander(t);
-  const start = new Date(Date.now() - 1000).toISOString();
-  const later = new Date(Date.now() + 60000).toISOString();
-  c.run("pre-tool-use", menu());
-  const filed = transcript(c, [timedPrompt("看一下", later), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
-  assert.equal(c.run("stop", { transcript_path: filed }).out, null);
-  const unfiled = transcript(c, [timedPrompt("看一下", start), toolWithId("toolu_none", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
-  const events = c.state().events.filter((e) => e.command === "question ask");
-  assert.ok(events.length > 0);
-  const noneAfter = transcript(c, [timedPrompt("看一下", later), toolWithId("toolu_none", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
-  assert.equal(c.run("stop", { transcript_path: noneAfter }).out.decision, "block");
-  assert.equal(c.run("stop", { transcript_path: unfiled }).out, null, "the earlier filing still falls inside this turn");
 });
 
 test("選單開了但沒有完成（取消或失敗）時，提醒標出「選單沒有完成」；選完就不標", (t) => {

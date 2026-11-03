@@ -112,6 +112,8 @@ export const RECONCILE_COMMANDS = Object.freeze({
     const content = rows.join("\n");
     const changed = old !== content;
     if (changed) {
+      // A run killed between write and rename leaves its temp file behind; the next run clears them.
+      for (const name of fs.readdirSync(notes)) if (/^\.panel-status-.*\.tmp$/.test(name)) fs.rmSync(path.join(notes, name), { force: true });
       const tmp = path.join(notes, `.panel-status-${randomUUID()}.tmp`);
       try { fs.writeFileSync(tmp, content, { flag: "wx" }); fs.renameSync(tmp, file); }
       finally { fs.rmSync(tmp, { force: true }); }

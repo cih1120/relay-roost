@@ -1,7 +1,7 @@
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -73,7 +73,7 @@ test("--launch spawns claude -n with the takeover prompt", (t) => {
   const f = fixture(t); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
   fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.argv.slice(2)));\nprocess.exit(7);\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
   const result = f.run("--launch"); assert.equal(result.status, 7, result.stdout + result.stderr);
-  const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 6), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high"]); assert.ok(args[6].startsWith(TAKEOVER_HEAD)); assert.ok(args[6].includes(f.task)); assert.equal(f.state().panes[0].label, "測試｜總指揮 v1"); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
+  const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 6), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high"]); assert.ok(args[6].startsWith(TAKEOVER_HEAD)); assert.ok(args[6].includes(f.task)); assert.equal(f.state().panes[0].label, "原分頁"); assert.equal(fs.existsSync(path.join(f.task, ".console/takeovers.json")), false); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
 });
 
 // One pane can run several Claude sessions in a row; herdr then still names the first one (11-03 結帳總指揮).
@@ -142,4 +142,28 @@ test("a watcher lock whose pid now belongs to another process is not a running w
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ pid: process.pid, stamp: "another start", token: "x", scope: f.task }));
   assert.match(f.run().stdout, /watcher：要你做：在背景執行/);
+});
+
+test("--launch names the new session with the generation its own takeover then takes", (t) => {
+  const f = fixture(t, { labels: ["測試｜總指揮 v4"] }); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.argv.slice(2)));\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
+  f.env.CLAUDE_CODE_SESSION_ID = "";
+  success(f.run("--launch"));
+  assert.equal(JSON.parse(fs.readFileSync(output))[1], "測試｜總指揮 v5");
+  f.env.CLAUDE_CODE_SESSION_ID = "launched-session";
+  const own = f.run(); success(own);
+  assert.match(own.stdout, /takeover-receipt: gen=5 /);
+  assert.equal(f.state().panes[0].label, "測試｜總指揮 v5");
+});
+test("two takeovers reclaiming the same dead Markdown lock never both hold it", (t) => {
+  const f = fixture(t);
+  const md = path.join(f.dir, "md-race"); fs.mkdirSync(path.join(md, ".console", "takeover.lock"), { recursive: true });
+  fs.writeFileSync(path.join(md, "board.md"), "## 待辦\n"); fs.writeFileSync(path.join(md, "README.md"), "# md\n");
+  fs.writeFileSync(path.join(md, ".console", "takeover.lock", "owner.json"), JSON.stringify({ pid: 999999, stamp: "gone", token: "dead" }));
+  const runs = ["s-a", "s-b"].map((session) => spawn(process.execPath, [script, "takeover", "--dir", md, "--name", "md"], { env: { ...f.env, CLAUDE_CODE_SESSION_ID: session } }));
+  return Promise.all(runs.map((child) => new Promise((resolve) => child.on("exit", resolve)))).then(() => {
+    const gens = JSON.parse(fs.readFileSync(path.join(md, ".console", "takeovers.json"), "utf8")).map((r) => r.gen).sort();
+    assert.equal(new Set(gens).size, gens.length, `duplicate generations ${gens}`);
+    assert.equal(fs.existsSync(path.join(md, ".console", "takeover.lock")), false);
+  });
 });

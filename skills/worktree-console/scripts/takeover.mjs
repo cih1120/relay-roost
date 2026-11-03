@@ -94,20 +94,34 @@ export function identityCommand({ sync = false }, env = process.env) {
   catch (error) { console.log(`同步失敗：${error.message}`); return 1; }
 }
 
-// Markdown tasks have no transaction lock; this one records its owner so a lock left by a killed run can be reclaimed.
+// Markdown tasks have no transaction lock. The owner file names this run; a dead owner's lock is taken over by renaming it
+// away first, so of two runs reclaiming the same lock only one wins, and a run removes the lock only while it is still its own.
+function ownerAlive(owner) {
+  if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 1) return false;
+  const stamp = processStamp(owner.pid);
+  if (stamp) return stamp === owner.stamp;
+  try { process.kill(owner.pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+}
 function takeLock(lock) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const token = randomUUID();
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       fs.mkdirSync(lock);
-      fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid) }));
-      return;
+      fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid), token }));
+      return () => {
+        try { if (JSON.parse(fs.readFileSync(path.join(lock, "owner.json"), "utf8")).token !== token) return; } catch { return; }
+        fs.rmSync(lock, { recursive: true, force: true });
+      };
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
       let owner = null;
       try { owner = JSON.parse(fs.readFileSync(path.join(lock, "owner.json"), "utf8")); } catch {}
-      const alive = owner && Number.isInteger(owner.pid) && owner.stamp && processStamp(owner.pid) === owner.stamp;
-      if (alive || (!owner && Date.now() - fs.statSync(lock).mtimeMs < 30_000)) throw new Error(`另一個 takeover 正在分配代數（${owner ? `pid ${owner.pid}` : "剛建立"}）；確定沒有在跑就 rm -r ${lock}`);
-      fs.rmSync(lock, { recursive: true, force: true });
+      let young = false;
+      try { young = !owner && Date.now() - fs.statSync(lock).mtimeMs < 30_000; } catch (stat) { if (stat.code === "ENOENT") continue; throw stat; }
+      if (ownerAlive(owner) || young) throw new Error(`另一個 takeover 正在分配代數（${owner ? `pid ${owner.pid}` : "剛建立"}）；確定沒有在跑就 rm -r ${lock}`);
+      const stale = `${lock}.stale-${randomUUID()}`;
+      try { fs.renameSync(lock, stale); } catch (taken) { if (taken.code === "ENOENT") continue; throw taken; }
+      fs.rmSync(stale, { recursive: true, force: true });
     }
   }
   throw new Error(`無法取得代數鎖 ${lock}`);
@@ -171,17 +185,19 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
         }
         gen = 1 + Math.max(0, noted, ...receipts.map((r) => r.gen), ...openGenerations(snapshot(), base));
         tabName = `${base}｜總指揮 v${gen}`;
+        // The launched session runs takeover itself and arrives at this same number; the launcher only names it.
+        if (launch) return;
         receipts.push({ gen, session, pane, socket: env.HERDR_SOCKET_PATH, scope: env.HERDR_SESSION ?? "", at: new Date().toISOString(), name: tabName });
         atomic(file, JSON.stringify(receipts, null, 2) + "\n");
       };
       if (fs.existsSync(path.join(task, "task-state.json"))) withTaskLock(task, allocate);
       else {
         const lock = path.join(folder, "takeover.lock");
-        takeLock(lock);
-        try { allocate(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+        const release = takeLock(lock);
+        try { allocate(); } finally { release(); }
       }
     });
-    if (tabName) step("分頁名稱", () => {
+    if (tabName && !launch) step("分頁名稱", () => {
       const fresh = snapshot();
       const tabId = fresh.panes.find((p) => p.pane_id === pane)?.tab_id;
       if (!tabId) throw new Error("找不到本 pane 的分頁");

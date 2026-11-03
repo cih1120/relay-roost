@@ -1,5 +1,6 @@
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
+import os from "node:os";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -53,4 +54,13 @@ test("README and decision-notes are never touched", (t) => {
   assert.deepEqual(files.map((file) => [read(file), fs.statSync(file).mtimeMs]), before);
   assert.equal(read(path.join(task.root, "task-state.json")), state);
   assert.deepEqual(fs.readdirSync(notes).sort(), ["README.md", "decision-notes.md", "panel-status.md"]);
+});
+
+test("notes-sync clears temp files a killed run left behind", (t) => {
+  const task = makeTask(t);
+  const notes = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-notes-tmp-"));
+  t.after(() => fs.rmSync(notes, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(notes, ".panel-status-dead.tmp"), "half");
+  assert.equal(cli(task, ["notes-sync", "--notes", notes]).status, 0);
+  assert.deepEqual(fs.readdirSync(notes).filter((name) => name.endsWith(".tmp")), []);
 });

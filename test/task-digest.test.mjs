@@ -293,3 +293,10 @@ test("renderDigest：--section due 是 alerts 的舊名", () => {
   const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, section: "due" }).split("\n");
   assert.ok(lines.some((line) => line.startsWith("## alerts")), lines.join("\n"));
 });
+
+test("renderDigest：只開不交接時標 [不交接]，不說她離線", () => {
+  const state = { title: "不交接", revision: 1, items: [] };
+  const out = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { offline: false, noHandoff: true } });
+  assert.match(out, /\[不交接\] 自動交棒暫停/);
+  assert.doesNotMatch(out, /離線|不問她/);
+});
