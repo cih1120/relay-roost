@@ -107,3 +107,18 @@ test("task read through a pipe prints the whole state, past 64 KiB", (t) => {
   assert.equal(result.status, 0);
   assert.equal(JSON.parse(result.stdout).state.questions.length, 40);
 });
+
+test("re-asking with new options drops a recommendation that named the old ones", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "A", "--option", "B", "--recommend", "A"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "C", "--option", "D"]).status, 0);
+  assert.equal(task.state().questions[0].recommendation, undefined);
+});
+
+test("a short text with a zero-width mark is stored cleaned with the original kept", (t) => {
+  const task = makeTask(t);
+  const result = cli(task, ["question", "ask", "--id", "q1", "--text", "先做\u200b哪個"]);
+  assert.equal(result.status, 0, result.stdout);
+  const question = task.state().questions[0];
+  assert.deepEqual([question.text, question.textFull], ["先做 哪個", "先做\u200b哪個"]);
+});

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCoreTask } from "../skills/worktree-console/scripts/task-core-home.mjs";
 import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
+import { scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { TAKEOVER_HEAD } from "../hooks/auto-handoff.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "skills/worktree-console/scripts/console.mjs");
@@ -110,4 +111,35 @@ test("identity prints the three ids and --sync aligns them", (t) => {
   const synced = identity("--sync"); success(synced);
   assert.match(synced.stdout, /已同步：登記檔 session-new、herdr session-new、本 session session-new/);
   assert.equal(identity().status, 0);
+});
+
+test("--launch leaves the notes README to the new session", (t) => {
+  const f = fixture(t); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, "[]");\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
+  const file = path.join(f.notes, "README.md"); const text = "home: /x｜現任總指揮：舊｜總指揮 v59\n現任總指揮 session：舊\n"; fs.writeFileSync(file, text);
+  const result = f.run("--launch", "--notes", f.notes); success(result);
+  assert.match(result.stdout, /筆記 README：略過（新 session 接手時由它的 takeover 寫入）/);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+test("a rerun with a new --name keeps the generation and renames", (t) => {
+  const f = fixture(t); success(f.run());
+  const renamed = spawnSync(process.execPath, [script, "takeover", "--dir", f.task, "--name", "新名"], { env: f.env, encoding: "utf8" }); success(renamed);
+  assert.equal(f.state().panes[0].label, "新名｜總指揮 v1");
+  assert.deepEqual(JSON.parse(f.receipts()).map((r) => [r.gen, r.name]), [[1, "新名｜總指揮 v1"]]);
+});
+test("a Markdown task's generation lock left by a killed run is reclaimed", (t) => {
+  const f = fixture(t);
+  const md = path.join(f.dir, "md-task"); fs.mkdirSync(path.join(md, ".console", "takeover.lock"), { recursive: true });
+  fs.writeFileSync(path.join(md, "board.md"), "## 待辦\n"); fs.writeFileSync(path.join(md, "README.md"), "# md\n");
+  fs.writeFileSync(path.join(md, ".console", "takeover.lock", "owner.json"), JSON.stringify({ pid: 999999, stamp: "gone" }));
+  const result = spawnSync(process.execPath, [script, "takeover", "--dir", md, "--name", "md"], { env: f.env, encoding: "utf8" });
+  assert.match(result.stdout, /代數：ok/, result.stdout);
+  assert.equal(fs.existsSync(path.join(md, ".console", "takeover.lock")), false);
+});
+test("a watcher lock whose pid now belongs to another process is not a running watcher", (t) => {
+  const f = fixture(t); success(f.run());
+  const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: f.task });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, stamp: "another start", token: "x", scope: f.task }));
+  assert.match(f.run().stdout, /watcher：要你做：在背景執行/);
 });

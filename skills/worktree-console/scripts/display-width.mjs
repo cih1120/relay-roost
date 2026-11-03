@@ -24,6 +24,8 @@ export function displayWidth(text) {
 }
 
 const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}​-‌‎-‏‪-‮⁠-⁯﻿]+/gu;
+/** The characters a panel cell refuses: line breaks, controls and invisible direction or zero-width marks. */
+export const hasControl = (text) => new RegExp(CONTROL.source, "u").test(String(text ?? ""));
 /** One line within `max` cells; a cut value ends in an ellipsis that is counted in the limit. */
 export function clipWidth(text, max) {
   const value = String(text ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();

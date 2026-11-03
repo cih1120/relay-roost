@@ -4,7 +4,7 @@ import { fail, commitTask } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
 import { applyTaskOperation, canonical, executeCoreCommand } from "./task-core-commands.mjs";
-import { displayWidth, clipWidth } from "./display-width.mjs";
+import { displayWidth, clipWidth, hasControl } from "./display-width.mjs";
 import { datetime } from "./task-core-schema.mjs";
 import { DISPLAY_LIMITS } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
@@ -301,7 +301,7 @@ export function forkOperation(root, state, command, data, now) {
 
 // Panel rows have fixed widths: a longer (or multi-line) value is stored clipped, its full wording kept beside it as `<field>Full`.
 export function fitDisplay(value, max) {
-  if (typeof value !== "string" || (displayWidth(value) <= max && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))) return { shown: value };
+  if (typeof value !== "string" || (displayWidth(value) <= max && !hasControl(value))) return { shown: value };
   return { shown: clipWidth(value, max), full: value };
 }
 const FULL_FIELDS = { items: [["nextAction", DISPLAY_LIMITS.nextAction], ["waitingOn", DISPLAY_LIMITS.waitingOn]], reports: [["summary", DISPLAY_LIMITS.summary]], questions: [["text", DISPLAY_LIMITS.questionText]] };
@@ -340,6 +340,8 @@ function askQuestion(state, data) {
   if (!existing || data.options !== undefined) putOptions(question, data.options ?? []);
   if (!existing || data.affectedItemIds !== undefined) question.affectedItemIds = data.affectedItemIds ?? [];
   for (const key of ["recommendation", "sourceRef"]) if (data[key] !== undefined) question[key] = data[key];
+  // New options without a recommendation would leave the old one pointing at an option that is gone.
+  if (existing && data.options !== undefined && data.recommendation === undefined) delete question.recommendation;
   if (existing) return { id: question.id, reasked: true };
   return add(state, "questions", question);
 }

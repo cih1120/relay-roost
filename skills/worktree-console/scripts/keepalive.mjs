@@ -127,7 +127,10 @@ export function keepaliveStep(
           if (blocked) {
             if (!rec.dispatchSince) lines.push(`[${tag}] 快取交棒暫緩：本 session 有外派在跑，跑完才會送出（快取可能先到期）\n${blocked}`);
             rec = { ...rec, sessionId: agent.sessionId ?? rec.sessionId ?? null, dispatchSince: rec.dispatchSince ?? now };
-          } else if (!presence.offline && !presence.noHandoff) {
+          } else if (presence.offline || presence.noHandoff) {
+            // The cache runs out while she is away; a handoff sent after she returns would come too late, so the session just expires.
+            rec = { ...rec, phase: "expired", held: presence.offline ? "offline" : "no-handoff" };
+          } else {
             const { dispatchSince, ...open } = rec;
             rec = { ...open, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
             actions.push({ type: "handoff", row, session, tag, text: CACHE_HANDOFF_TEXT, tokens });

@@ -7,7 +7,7 @@ import { COMMANDER_SUCCESSOR_ARGS, herdr } from "../../../hooks/auto-handoff.mjs
 import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
-import { readCommanderScope, scopePaths, scopeStatePath } from "./commander-scope.mjs";
+import { processStamp, readCommanderScope, scopePaths, scopeStatePath } from "./commander-scope.mjs";
 import { withTaskLock } from "./task-store.mjs";
 import { consoleHome } from "./lib.mjs";
 
@@ -94,12 +94,31 @@ export function identityCommand({ sync = false }, env = process.env) {
   catch (error) { console.log(`同步失敗：${error.message}`); return 1; }
 }
 
+// Markdown tasks have no transaction lock; this one records its owner so a lock left by a killed run can be reclaimed.
+function takeLock(lock) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.mkdirSync(lock);
+      fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid) }));
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let owner = null;
+      try { owner = JSON.parse(fs.readFileSync(path.join(lock, "owner.json"), "utf8")); } catch {}
+      const alive = owner && Number.isInteger(owner.pid) && owner.stamp && processStamp(owner.pid) === owner.stamp;
+      if (alive || (!owner && Date.now() - fs.statSync(lock).mtimeMs < 30_000)) throw new Error(`另一個 takeover 正在分配代數（${owner ? `pid ${owner.pid}` : "剛建立"}）；確定沒有在跑就 rm -r ${lock}`);
+      fs.rmSync(lock, { recursive: true, force: true });
+    }
+  }
+  throw new Error(`無法取得代數鎖 ${lock}`);
+}
+
 export async function takeover({ dir, notes, name, launch = false }, env = process.env) {
   if (env.HERDR_ENV !== "1" || !env.HERDR_PANE_ID || !path.isAbsolute(env.HERDR_SOCKET_PATH || "")) {
     console.log("takeover 只能在 Herdr 分頁裡用（需要 HERDR_ENV、HERDR_PANE_ID 與絕對路徑的 HERDR_SOCKET_PATH）。");
     return 1;
   }
-  let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = launch;
+  let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = false;
   const pane = env.HERDR_PANE_ID, session = env.CLAUDE_CODE_SESSION_ID || "";
   const step = (label, action) => {
     count++;
@@ -139,7 +158,12 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
         const receipts = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
         if (!Array.isArray(receipts) || receipts.some((r) => !Number.isSafeInteger(r.gen) || r.gen < 1)) throw new Error("takeovers.json 格式不符");
         const existing = session && receipts.find((r) => r.session === session && r.pane === pane && r.socket === env.HERDR_SOCKET_PATH && r.scope === (env.HERDR_SESSION ?? ""));
-        if (existing) { gen = existing.gen; tabName = existing.name; return; }
+        if (existing) {
+          gen = existing.gen;
+          tabName = name === undefined ? existing.name : `${base}｜總指揮 v${gen}`;
+          if (tabName !== existing.name) { existing.name = tabName; atomic(file, JSON.stringify(receipts, null, 2) + "\n"); }
+          return;
+        }
         let noted = 0;
         if (notes) {
           try { noted = Number(/總指揮 v(\d+)/.exec(fs.readFileSync(path.join(notes, "README.md"), "utf8").split("\n")[0])?.[1] || 0); }
@@ -153,8 +177,8 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
       if (fs.existsSync(path.join(task, "task-state.json"))) withTaskLock(task, allocate);
       else {
         const lock = path.join(folder, "takeover.lock");
-        fs.mkdirSync(lock);
-        try { allocate(); } finally { fs.rmdirSync(lock); }
+        takeLock(lock);
+        try { allocate(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
       }
     });
     if (tabName) step("分頁名稱", () => {
@@ -166,15 +190,15 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
       const result = herdr(["tab", "rename", tabId, tabName]);
       if (!result.ok) throw new Error(result.error?.code ?? "分頁改名失敗");
     });
-    step("筆記 README", () => !notes ? "略過（未指定 --notes）" : !tabName ? "略過（代數未確認）" : !verified ? "略過（身分未核對，不宣告新任）" : updateNotes(notes, tabName, gen, session, pane));
+    step("筆記 README", () => !notes ? "略過（未指定 --notes）" : !tabName ? "略過（代數未確認）" : launch ? "略過（新 session 接手時由它的 takeover 寫入）"
+      : !verified ? "略過（身分未核對，不宣告新任）" : updateNotes(notes, tabName, gen, session, pane));
     if (!launch) step("watcher", () => {
       const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
       const file = scopeStatePath(consoleHome(), "watcher.json", scope);
       try {
-        const { pid } = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (Number.isInteger(pid) && pid > 0) {
-          try { process.kill(pid, 0); return "ok"; } catch (error) { if (error.code === "EPERM") return "ok"; }
-        }
+        const { pid, stamp } = JSON.parse(fs.readFileSync(file, "utf8"));
+        // A recycled pid is not the watcher; the lock records the process start to tell them apart.
+        if (Number.isInteger(pid) && pid > 0 && stamp && processStamp(pid) === stamp) return "ok";
       } catch {}
       return `要你做：在背景執行 node ${quote(path.join(scripts, "watch.mjs"))} --takeover`;
     });

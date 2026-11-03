@@ -92,6 +92,8 @@ async function exitFlushed(code) {
   await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => stream.write("", resolve))));
   process.exit(code);
 }
+// presence parses its own flags; the shared parser below would reject --no-handoff and --reason.
+if (command === "owner") await exitFlushed((await import("./presence.mjs")).presenceMain(rest));
 if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
@@ -1512,7 +1514,6 @@ const commands = {
   "commander-open": commanderOpenCommand,
   takeover: async () => process.exit(await (await import("./takeover.mjs")).takeover(values)),
   identity: async () => process.exit((await import("./takeover.mjs")).identityCommand({ sync: values.sync })),
-  owner: async () => process.exit((await import("./presence.mjs")).presenceMain(positionals, values)),
   "task-new": taskHomeCommand,
   "task-bind": taskHomeCommand,
   "task-unbind": taskHomeCommand,
@@ -1557,7 +1558,7 @@ const commands = {
   nickname,
   prune,
 };
-const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune", "commander-open", "takeover", "owner", "identity"]);
+const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune", "commander-open", "takeover", "identity"]);
 if (!commands[command]) fail(`未知指令：${command ?? "（未指定）"}\n用法：console.mjs <${Object.keys(commands).join("|")}> ...`);
 if (!OFFLINE.has(command)) manager();
 await commands[command]();

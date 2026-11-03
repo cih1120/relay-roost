@@ -589,7 +589,7 @@ test("keepaliveStep 預設查詢：用 session id 問 dispatch_runtime；沒設�
   assert.deepEqual(run(noId, toolFile).actions.map((a) => a.type), ["handoff"], "no id to ask with: the Stop hook, which has one, decides");
 });
 
-test("離線抑制交棒但保留續命", () => {
+test("離線抑制交棒但保留續命；回到在線也不補送已過期的快取交棒", () => {
   const home = homes();
   const dir = world([]);
   inWorld(dir, home, () => {
@@ -608,10 +608,11 @@ test("離線抑制交棒但保留續命", () => {
       assert.deepEqual(kept.actions.map((a) => a.type), ["kept"]);
       const held = keepaliveStep(replied, kept.state, now + KEEPALIVE_AFTER_MS, opts);
       assert.deepEqual(held.actions, []);
-      assert.equal(held.state[pane("A")].phase, "kept");
+      assert.equal(held.state[pane("A")].phase, "expired");
+      // Coming back online must not send a cache handoff for a cache that already ran out.
       fs.writeFileSync(file, JSON.stringify({ offline: false, noHandoff: false }));
-      const resumed = keepaliveStep(replied, held.state, now + KEEPALIVE_AFTER_MS + MIN, opts);
-      assert.deepEqual(resumed.actions.map((a) => a.type), ["handoff"]);
+      const after = keepaliveStep(replied, held.state, now + KEEPALIVE_AFTER_MS + MIN, opts);
+      assert.deepEqual(after.actions, []);
     }
   });
 });

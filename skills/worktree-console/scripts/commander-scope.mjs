@@ -273,7 +273,7 @@ export function cacheHandoffActor(handle, sessionId, env = process.env) {
   return null;
 }
 
-function processStamp(pid) {
+export function processStamp(pid) {
   const res = spawnSync("ps", ["-o", "lstart=", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() : null;
 }
