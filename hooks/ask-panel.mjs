@@ -11,10 +11,11 @@ import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
 import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
+import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
-const TEXT_MAX = 28;
-const OPTION_MAX = 24;
+const TEXT_MAX = DISPLAY_LIMITS.questionText;
+const OPTION_MAX = DISPLAY_LIMITS.option;
 const REMIND_MAX = 5;
 const MENU_SOURCE = "AskUserQuestion: ";
 const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|推薦)\s*[)）]\s*$/i;
@@ -54,11 +55,14 @@ export function menuQuestion(q) {
   const last = lastSentence(q?.question);
   const options = (Array.isArray(q?.options) ? q.options : []).map((o) => oneLine(o?.label)).filter(Boolean);
   const recommended = options.find((o) => RECOMMENDED.test(o));
+  const text = header && last ? `${header}：${last}` : header || last;
   return {
-    text: clip(header && last ? `${header}：${last}` : header || last, TEXT_MAX),
+    text: clip(text, TEXT_MAX),
     options: options.map((o) => clip(plainLabel(o), OPTION_MAX)),
     recommend: recommended === undefined ? null : clip(plainLabel(recommended), OPTION_MAX),
     source: `${MENU_SOURCE}${oneLine(q?.question)}`,
+    // The CLI clips these the same way and keeps the originals beside the panel copy.
+    full: { text, options: options.map(plainLabel), recommend: recommended === undefined ? null : plainLabel(recommended) },
   };
 }
 
@@ -82,9 +86,10 @@ function runTask(root, args) {
 }
 
 function ask(root, id, filed) {
-  const args = ["question", "ask", "--id", id, "--text", filed.text, "--source", filed.source];
-  for (const o of filed.options) args.push("--option", o);
-  if (filed.recommend !== null) args.push("--recommend", filed.recommend);
+  const full = filed.full ?? filed;
+  const args = ["question", "ask", "--id", id, "--text", full.text, "--source", filed.source];
+  for (const o of full.options) args.push("--option", o);
+  if (full.recommend !== null) args.push("--recommend", full.recommend);
   return runTask(root, args);
 }
 
@@ -99,6 +104,22 @@ function link(toolUseId, i, id) {
   const links = Object.entries({ ...readJson(linksFile(), {}), [menuId(toolUseId, i)]: id }).slice(-LINKS_MAX);
   writeJson(linksFile(), Object.fromEntries(links));
 }
+
+// A menu filed before it opens and never answered (cancelled, failed) leaves its question open; the reminder says so.
+const menusFile = () => path.join(handoffHome(), "ask-panel-menus.json");
+const DAY = 86400000;
+function trackMenu(toolUseId, ids) {
+  const now = Date.now();
+  const kept = Object.entries(readJson(menusFile(), {})).filter(([, entry]) => now - (entry?.at ?? 0) < DAY);
+  writeJson(menusFile(), Object.fromEntries([...kept, ...(ids.length ? [[toolUseId, { at: now, ids }]] : [])]));
+}
+function settleMenu(toolUseId) {
+  const menus = readJson(menusFile(), {});
+  if (!(toolUseId in menus)) return;
+  delete menus[toolUseId];
+  writeJson(menusFile(), menus);
+}
+export const unfinishedMenuIds = () => new Set(Object.values(readJson(menusFile(), {})).flatMap((entry) => (Array.isArray(entry?.ids) ? entry.ids : [])));
 
 function preToolUse(input) {
   const presence = readPresence();
@@ -115,11 +136,13 @@ function preToolUse(input) {
     if (same) link(input.tool_use_id, i, same.id);
     else if (ask(target.root, id, menuQuestion(q))) link(input.tool_use_id, i, id);
   });
+  trackMenu(input.tool_use_id, menuEntries(input).map((_, i) => linkedId(input.tool_use_id, i)).filter(Boolean));
 }
 
 function postToolUse(input) {
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
+  settleMenu(input.tool_use_id);
   const answers = input.tool_response?.answers;
   if (!answers || typeof answers !== "object") return;
   menuEntries(input).forEach((q, i) => {
@@ -140,8 +163,8 @@ function postToolUse(input) {
   });
 }
 
-export function reminderText(root, open) {
-  const list = open.slice(0, REMIND_MAX).map((q) => `${q.text}（${q.id}）`).join("；");
+export function reminderText(root, open, unfinished = new Set()) {
+  const list = open.slice(0, REMIND_MAX).map((q) => `${q.text}（${q.id}${unfinished.has(q.id) ? "，選單沒有完成" : ""}）`).join("；");
   const more = open.length > REMIND_MAX ? `，另有 ${open.length - REMIND_MAX} 題` : "";
   return `（中控台自動提醒，不是使用者的新指令）任務待回答 ${open.length} 題：${list}${more}。如果這則訊息是在回答其中一題，先執行 \`node ${quote(CONSOLE_SCRIPT)} task question answer --dir ${quote(root)} --id <id> --answer '<她的原話>'\`，再照答案做事；不是就忽略這則提醒。`;
 }
@@ -154,7 +177,7 @@ function userPrompt(input) {
   const presence = readPresence();
   const context = [];
   if (presence.offline) context.push(`（中控台自動提醒）Morgan 目前標記離線（自 ${presence.since ?? "不明"}）。如果這則訊息是她本人送的，先執行 \`node ${quote(CONSOLE_SCRIPT)} owner online\` 再回她；是 worker 或自動訊息就維持離線。`);
-  if (open.length) context.push(reminderText(target.root, open));
+  if (open.length) context.push(reminderText(target.root, open, unfinishedMenuIds()));
   if (!context.length) return;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context.join("\n") } }));
 }
@@ -220,11 +243,21 @@ const textOf = (content) => (typeof content === "string" ? content : Array.isArr
 const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && textOf(e.message?.content).trim() !== ""
   && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result"));
 
-// Since the last prompt the commander already opened a menu or ran `question ask` itself.
-export function filedThisTurn(entries) {
+const toolUses = (entries) => entries.flatMap((e) => (e.type === "assistant" && Array.isArray(e.message?.content) ? e.message.content.filter((p) => p.type === "tool_use") : []));
+/**
+ * Since the last prompt a question really reached the panel: a questions write in the task's events, or a menu of this turn
+ * that the pre hook filed or matched. A `question ask` that failed, or a menu nothing was filed for, does not count.
+ * Without a prompt time (old transcripts) only the attempt can be seen, as before.
+ */
+export function filedThisTurn(entries, { events = null, linked = () => false } = {}) {
   const start = entries.findLastIndex(realPrompt);
-  return entries.slice(start + 1).some((e) => e.type === "assistant" && Array.isArray(e.message?.content) && e.message.content.some((p) =>
-    p.type === "tool_use" && (p.name === "AskUserQuestion" || (p.name === "Bash" && /\bquestion\s+ask\b/.test(String(p.input?.command ?? ""))))));
+  const turn = toolUses(entries.slice(start + 1));
+  const at = Date.parse(entries[start]?.timestamp ?? "");
+  if (events && Number.isFinite(at)) {
+    return events.some((e) => e.command === "question ask" && Date.parse(e.recordedAt) >= at)
+      || turn.some((p) => p.name === "AskUserQuestion" && linked(p.id));
+  }
+  return turn.some((p) => p.name === "AskUserQuestion" || (p.name === "Bash" && /\bquestion\s+ask\b/.test(String(p.input?.command ?? ""))));
 }
 
 function lastAssistantText(entries) {
@@ -247,7 +280,8 @@ function stop(input) {
   const target = askTarget(input.session_id);
   if (!target) return;
   const entries = input.transcript_path ? readEntries(input.transcript_path, true) : [];
-  if (filedThisTurn(entries)) return;
+  const events = readJson(path.join(target.root, "task-state.json"), {}).events;
+  if (filedThisTurn(entries, { events: Array.isArray(events) ? events : null, linked: (toolUseId) => !!linkedId(toolUseId, 0) })) return;
   const text = typeof input.last_assistant_message === "string" && input.last_assistant_message.trim() ? input.last_assistant_message : lastAssistantText(entries);
   const asked = chatQuestions(text);
   if (asked.every((s) => alreadyOpen(target.questions, s))) return;

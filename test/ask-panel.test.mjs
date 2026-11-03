@@ -156,7 +156,7 @@ test("每則訊息列出未答題與確切的回答指令；自動訊息與沒�
   const text = out.hookSpecificOutput.additionalContext;
   assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
   assert.match(text, /待回答 2 題/);
-  assert.match(text, /（auq-toolu_1-0）/);
+  assert.match(text, /（auq-toolu_1-0[，）]/);
   assert.ok(text.includes(`task question answer --dir ${c.root}`), text);
   assert.equal(c.run("user-prompt", { prompt: "（中控台自動訊息，不是使用者的新指令）只回「收到」" }).out, null);
 });
@@ -256,4 +256,52 @@ test("自動訊息不附離線提醒", (t) => {
   const c = commander(t);
   fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
   for (const prompt of ["（中控台自動提醒）繼續", "<worker>繼續</worker>"]) assert.equal(c.run("user-prompt", { prompt }).out, null);
+});
+
+// A prompt with a time, so the Stop check reads what reached the task instead of which tools were called.
+const timedPrompt = (text, at) => ({ ...prompt(text), timestamp: at });
+const toolWithId = (id, name, input) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+
+test("Stop：本回合跑了 question ask 但沒寫進面板（失敗）仍擋；真的寫進才放行", (t) => {
+  const c = commander(t);
+  const start = new Date(Date.now() - 1000).toISOString();
+  const failed = transcript(c, [timedPrompt("看一下", start), tool("Bash", { command: "node console.mjs task question ask --text 太長的題目" }), said("要先修登入還是結帳？")]);
+  assert.equal(c.run("stop", { transcript_path: failed }).out.decision, "block");
+  assert.equal(cli(c, ["question", "ask", "--text", "先修登入還是結帳", "--id", "q1"]).status, 0);
+  assert.equal(c.run("stop", { transcript_path: failed }).out, null);
+});
+
+test("Stop：本回合的選單有登記（或對到既有題）才算；沒登記到的選單不算", (t) => {
+  const c = commander(t);
+  const start = new Date(Date.now() - 1000).toISOString();
+  const later = new Date(Date.now() + 60000).toISOString();
+  c.run("pre-tool-use", menu());
+  const filed = transcript(c, [timedPrompt("看一下", later), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  assert.equal(c.run("stop", { transcript_path: filed }).out, null);
+  const unfiled = transcript(c, [timedPrompt("看一下", start), toolWithId("toolu_none", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  const events = c.state().events.filter((e) => e.command === "question ask");
+  assert.ok(events.length > 0);
+  const noneAfter = transcript(c, [timedPrompt("看一下", later), toolWithId("toolu_none", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
+  assert.equal(c.run("stop", { transcript_path: noneAfter }).out.decision, "block");
+  assert.equal(c.run("stop", { transcript_path: unfiled }).out, null, "the earlier filing still falls inside this turn");
+});
+
+test("選單開了但沒有完成（取消或失敗）時，提醒標出「選單沒有完成」；選完就不標", (t) => {
+  const c = commander(t);
+  c.run("pre-tool-use", menu());
+  let text = c.run("user-prompt", { prompt: "剛剛選單怎麼了" }).out.hookSpecificOutput.additionalContext;
+  assert.match(text, /auq-toolu_1-0，選單沒有完成/);
+  c.run("post-tool-use", { ...menu(), tool_response: { answers: { [MENU[0].question]: "先不要" } } });
+  text = c.run("user-prompt", { prompt: "好" }).out.hookSpecificOutput.additionalContext;
+  assert.doesNotMatch(text, /選單沒有完成/);
+});
+
+test("選單題的完整選項與建議存進面板，面板列是截短版", (t) => {
+  const c = commander(t);
+  const long = [{ header: "版面", question: "展示頁要先改哪個版面？", multiSelect: false, options: [{ label: "先改作品集 zoom-out-ux 展示頁的全部文字 (Recommended)", description: "" }, { label: "面板", description: "" }] }];
+  c.run("pre-tool-use", { tool_name: "AskUserQuestion", tool_use_id: "toolu_long", tool_input: { questions: long } });
+  const question = c.questions()[0];
+  assert.ok(displayWidth(question.options[0]) <= 24);
+  assert.deepEqual(question.optionsFull, ["先改作品集 zoom-out-ux 展示頁的全部文字", "面板"]);
+  assert.equal(question.recommendation, "先改作品集 zoom-out-ux 展示頁的全部文字");
 });
