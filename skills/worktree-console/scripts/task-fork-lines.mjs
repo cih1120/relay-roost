@@ -14,7 +14,7 @@ const ordered = (state, items) => {
 };
 /** One row per line: bound leaves done/total and the next action of its current leaf (a doing one first). */
 export function lineRows(state) {
-  return state.lines.map((line) => {
+  return state.lines.filter((line) => line.status !== "closed").map((line) => {
     const leaves = ordered(state, state.items.filter((item) => item.kind === "leaf" && item.status !== "cancelled" && effectiveLineId(state, item) === line.id));
     const current = leaves.find((item) => item.status === "doing") ?? leaves.find(ACTIVE);
     return { id: line.id, label: line.label, worktree: line.worktree, done: leaves.filter((item) => item.status === "done").length, total: leaves.length, nextAction: current?.nextAction };

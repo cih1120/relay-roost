@@ -117,7 +117,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | 指令 | data |
 |---|---|
 | `item add` | `kind,title,order,nextAction,sourceRef`；leaf 必須有 completionPolicy；可選 waitingOn、id、attemptId、specRevision（預設 1）、parentId、lineId、blockedBy、日期欄位。初始 queued。fork：同一 parent 已有未完成同名項時回 `DUPLICATE_TITLE`（訊息附既有 id），`allowDuplicate:true`（CLI `--allow-duplicate`）才強制新增；CLI 建 leaf 未帶 `--next` 回 `NEXT_REQUIRED`。 |
-| `item update` | `id,changes`；只允許 title、nextAction、waitingOn、sourceRef、lineId（`null` 取消綁定且不再繼承父項的線；需完整 fork 狀態）、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
+| `item update` | `id,changes`；CLI `--blocked-by <id>`（可重複）設定相依、`--clear-blocked` 清空，循環或不存在的 id 拒絕；只允許 title、nextAction、waitingOn、sourceRef、lineId（`null` 取消綁定且不再繼承父項的線；需完整 fork 狀態）、scheduledFor、dueAt、revisitAt、blockedBy。`changes.waitingOn:null` 明確刪除等待摘要；省略則保留，儲存 state 仍拒絕 null。完成／取消項先 reopen。 |
 | `item move` | `id,order,parentId?`；parentId:null 移至根層；撞同層 order 或非法階層拒絕，不自動重排。 |
 | `item start` | `id,next?,undo?`；leaf 的 queued 改 doing 但不建 run（核心指令）；`next` 是新的 nextAction；開始前的狀態與下一步存在 item.selfStarted。`undo:true` 在 selfStarted 仍屬目前 attempt、狀態仍是 doing 且沒有進行中 run 時還原。拒絕 group、非 queued、有進行中 run；之後 `run start` 接手並清掉 selfStarted，`run abort` 回到 doing。 |
 | `item reopen` | `id,reason,attemptId?`；新 attempt；可帶更大的 specRevision 與新 completionPolicy，變更條件須增加 specRevision。既有舊報告標 history。完整理由保存於 reopened.reason；nextAction 固定為「依重開理由重新執行」。 |
@@ -131,9 +131,11 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `question ask` | `text,options?,recommendation?,sourceRef?,affectedItemIds?,id?`；status 為 open。`id` 已是 open 題時改寫同一題（回 `reasked:true`，未帶的 options／affectedItemIds 保留），已回答或撤回回 `QUESTION_CLOSED`，不會多出第二題。 |
 | `authorization record`／`use`／`revoke` | record：`text,sourceRef,scope?(預設 task),expiresAt?,at?,id?`；use／revoke：`id`（revoke 可帶 `reason`）；已 used／revoked 回 `AUTH_CLOSED`，use 已過期回 `AUTH_EXPIRED`。 |
 | `line add` | `label,worktree?,ownerRole?,id?`。 |
+| `line close`／`line reopen` | `id`。CLI 不帶 `--yes` 只預覽（`preview:true`、`blockers`），不寫入；`--yes` 才關。線上還有未完成葉項、未驗收報告或未收回 run 時回 `LINE_OPEN` 並列出每項，不代為驗收或取消。關閉的線記 `status:"closed"`、`closedAt`，看板／digest／面板不列，只計「另有 N 條已關閉」；`line reopen` 移除兩欄。 |
+| `item wait`／`item park`／`item resume` | wait：`id,on,until?,next?`，狀態 waiting、`waitingOn`＝on、下一步預設「等 <on>」；park：`id,reason,until?,next?`，狀態 parked、完整理由存 `parkedReason`、下一步預設「停泊：<理由>」。`until` 須為未來時間，寫進 revisitAt。第一次暫停時把原狀態與下一步存進 `paused`（同 attempt 再暫停不覆寫）；resume：`id,next?` 還原原狀態與下一步並清掉等待欄位，`--until` 設的 revisitAt 一併移除。只限小項；完成／取消回 `ITEM_FINISHED`、待驗收回 `ITEM_REVIEW`、不是等待或停泊回 `NOT_PAUSED`。相依完成不會自動 resume。 |
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
-| `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。fork 的 `--settled`（不帶 id）一次標完所有已驗收、已拒絕或歷史報告。 |
+| `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。fork 的 `--settled`（不帶 id）一次標完所有已驗收、已拒絕或歷史報告；加 `--preview` 只列 `wouldAck`、不寫入。年齡本身不算可標。 |
 
 Fork 每次提交後，項目已完成或取消、或同項目已有較新目前報告時，仍待驗收的舊報告轉為歷史。fork 狀態（有 runs）的 digest reports 段與 ★ 只算目前 attempt 仍待驗收的報告，其餘未核對的併成一行 `+N history`；reduced 狀態的 ★ 維持核心規則。runner 結果補收（durable 或 `submission.json`）接受舊的 `failure`（記成 failed）與自由格式驗收者。
 | `digest` | 與 `task read` 一樣先對帳（取鎖、可能提交待收的 run 結果），旗標 `--dir`、`--section <lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations\|due>`；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。 |

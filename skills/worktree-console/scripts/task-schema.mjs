@@ -47,6 +47,8 @@ export function validateTaskState(state) {
   });
   each("lines", (line, path) => {
     displayText(line.label, `${path}.label`, 12);
+    if (line.status !== undefined) enumValue(line.status, `${path}.status`, ["closed"]);
+    if (line.status === "closed" || line.closedAt !== undefined) time(line.closedAt, `${path}.closedAt`);
     for (const key of ["worktree", "ownerRole"]) if (line[key] !== undefined) string(line[key], `${path}.${key}`);
   });
   each("runs", (run, path) => {
@@ -128,7 +130,7 @@ export function validateTaskState(state) {
       });
       each("items", (item, path) => {
         if (item.lineId !== undefined && item.lineId !== null) reference(item.lineId, `${path}.lineId`, "lines");
-        for (const key of ["nextActionFull", "waitingOnFull"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
+        for (const key of ["nextActionFull", "waitingOnFull", "parkedReason"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
         if (item.blockedBy === undefined) references(item.blockedBy, `${path}.blockedBy`, "items");
       });
     },

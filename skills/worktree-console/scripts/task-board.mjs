@@ -95,7 +95,7 @@ export function readTaskFolder(dir) {
     const view = state.runs ? forkTaskStateView(state) : taskStateView(state);
     const alerts = view.runAlerts ?? [];
     return {
-      dir, name: view.title, commander: null, lines: (state.lines ?? []).map(line => ({ line: line.id, worktree: line.worktree, "白話任務名": line.label })),
+      dir, name: view.title, commander: null, lines: (state.lines ?? []).filter(line => line.status !== "closed").map(line => ({ line: line.id, worktree: line.worktree, "白話任務名": line.label })),
       todos: view.tree, pending: view.pending, view, state, runAlerts: alerts,
       boardEditedAt: null, problems: [...(result.collectionErrors ?? []), ...(result.viewErrors ?? [])],
     };

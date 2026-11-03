@@ -50,8 +50,10 @@ export const decisionsInForce = (state) => {
 const dayIn = (state, iso) => new Intl.DateTimeFormat("sv-SE", { timeZone: state.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 function linesSection(state) {
   const rows = lineRows(state);
-  if (!rows.length) return "";
-  return "## 工作線\n\n" + rows.map((row) => `- ${line(row.label)}${row.worktree ? `｜${line(row.worktree)}` : ""}｜${row.done}/${row.total}${row.nextAction ? `｜下一步：${line(row.nextAction)}` : ""}`).join("\n") + "\n\n";
+  const closed = state.lines.filter((entry) => entry.status === "closed").length;
+  if (!rows.length && !closed) return "";
+  return "## 工作線\n\n" + rows.map((row) => `- ${line(row.label)}${row.worktree ? `｜${line(row.worktree)}` : ""}｜${row.done}/${row.total}${row.nextAction ? `｜下一步：${line(row.nextAction)}` : ""}`).join("\n")
+    + (closed ? `${rows.length ? "\n" : ""}另有 ${closed} 條已關閉。` : "") + "\n\n";
 }
 function authorizationsSection(state) {
   if (!state.authorizations.length) return "";

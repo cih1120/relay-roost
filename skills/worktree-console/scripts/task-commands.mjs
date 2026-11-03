@@ -10,7 +10,7 @@ import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -85,6 +85,9 @@ function fitInput(command, data) {
     default: return none;
   }
 }
+/** Unread reports that need no decision any more: history, superseded, already accepted or rejected, or no longer current. */
+export const settledReports = (state) => state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
+  || !currentReport(find(state, "items", report.itemId), report)));
 function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
   const input = fitInput(command, data);
   const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering);
@@ -194,8 +197,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       if (data?.settled === undefined) return applyTaskOperation(root, state, command, data, now);
       keys(data, ["settled"]);
       if (data.settled !== true) fail("INVALID_COMMAND", "settled 必須是 true");
-      const acked = state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
-        || !currentReport(find(state, "items", report.itemId), report)));
+      const acked = settledReports(state);
       for (const report of acked) report.ack = true;
       return { acked: acked.map((report) => report.id) };
     }
@@ -253,8 +255,37 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
   }, validateTaskState);
   return commitTask(root, transaction(root, command, envelope, options));
 }
+// The same path coreTaskMain takes for a flag command, for the commands below that first decide whether to write at all.
+async function runFlagCommand(root, operation, values, execute) {
+  const state = readTask(root);
+  const custom = values.file ? null : forkFlagEnvelope(operation, values, state) ?? { data: { id: values.id } };
+  const envelope = values.file ? JSON.parse(fs.readFileSync(values.file, "utf8")) : { commandId: randomUUID(), expectedRevision: state.revision, actor: custom.actor ?? { host: "local", id: "task-cli" }, data: custom.data };
+  const result = await execute(root, operation, envelope);
+  console.log(JSON.stringify(result));
+  return result.viewErrors?.length || result.collectionErrors?.length ? 2 : 0;
+}
+// Closing a line and settling acks change what the panel shows; both preview first and write only when asked.
+const PREVIEW_COMMANDS = Object.freeze({
+  async "line close"({ root, values, execute }) {
+    if (values.yes || values.file) return runFlagCommand(root, "line close", values, execute);
+    const state = readTask(root, validateTaskState);
+    const line = find(state, "lines", text(values.id, "--id"));
+    const blockers = lineBlockers(state, line.id);
+    console.log(JSON.stringify({ ok: true, preview: true, line: { id: line.id, label: line.label, status: line.status ?? "open" }, blockers,
+      next: blockers.length ? "先處理以上項目；關線不會代為驗收或取消" : "確認後加 --yes 關線" }));
+    return 0;
+  },
+  async "report ack"({ root, values, execute }) {
+    if (!values.preview) return runFlagCommand(root, "report ack", values, execute);
+    if (!values.settled) fail("INVALID_COMMAND", "--preview 只搭配 --settled");
+    const state = readTask(root, validateTaskState);
+    const titleOf = (report) => state.items.find((item) => item.id === report.itemId)?.title ?? report.itemId;
+    console.log(JSON.stringify({ ok: true, preview: true, wouldAck: settledReports(state).map((report) => ({ id: report.id, item: titleOf(report), acceptance: report.acceptance?.status, history: report.history === true })) }));
+    return 0;
+  },
+});
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: DIGEST_COMMANDS, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);

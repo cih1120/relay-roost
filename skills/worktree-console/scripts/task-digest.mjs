@@ -56,12 +56,13 @@ function buildSections(state, now) {
   const sections = [];
   const put = (key, title, rows, note) => { if (rows.length || note) sections.push({ key, title, rows, ...(note ? { note } : {}) }); };
 
-  const lines = list(state.lines).map((line) => {
+  const closedLines = list(state.lines).filter((line) => line.status === "closed").length;
+  const lines = list(state.lines).filter((line) => line.status !== "closed").map((line) => {
     const leaves = items.filter((item) => item.kind === "leaf" && item.status !== "cancelled" && effectiveLineId(state, item) === line.id);
     const current = leaves.find((item) => item.status === "doing") ?? leaves.find((item) => item.status !== "done");
     return row(`${leaves.filter((item) => item.status === "done").length}/${leaves.length}`, `${line.label}${nextOf(current) ? ` → ${nextOf(current)}` : ""}`);
   });
-  put("lines", "lines (done/total)", lines);
+  put("lines", "lines (done/total)", lines, closedLines ? `+${closedLines} closed` : undefined);
 
   for (const [key, statuses] of LEAF_GROUPS) {
     put(key, `${key}`, open.filter((item) => statuses.includes(item.status)).map((item) => row(short(item.id), `${item.title}${nextOf(item) ? ` → ${nextOf(item)}` : ""}`)));
