@@ -18,6 +18,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
   confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
+  report: { type: "string" }, none: { type: "string" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
@@ -196,13 +197,14 @@ function pauseItem(state, data, now, status) {
   if (item.kind !== "leaf") fail("ITEM_KIND", "只有小項可等待或停泊；group 的狀態由子項推算");
   if (["done", "cancelled"].includes(item.status)) fail("ITEM_FINISHED", "已完成或取消的項目不可等待或停泊，先重開");
   if (item.status === "review") fail("ITEM_REVIEW", "項目正在待驗收，由驗收者 accept 或 reject，不改成等待");
+  if (state.runs.some((run) => run.itemId === item.id && ["running", "unknown", "interrupted"].includes(run.status))) fail("RUN_ACTIVE", "此項目有未收回 run，run 交付或中止後再改等待／停泊");
   if (item.paused?.attemptId !== item.attemptId) {
     item.paused = { previousStatus: PAUSED.includes(item.status) ? "queued" : item.status, previousNextAction: item.nextAction, attemptId: item.attemptId };
   }
   if (data.until !== undefined) {
     if (!datetime(data.until) || Date.parse(data.until) <= Date.parse(now)) fail("INVALID_COMMAND", "--until 必須是未來、含時區的 ISO 時間");
     item.revisitAt = data.until;
-    item.paused.until = true;
+    item.paused.until = data.until;
   }
   item.status = status;
   return item;
@@ -232,7 +234,8 @@ function resumeItem(state, data) {
   const paused = item.paused?.attemptId === item.attemptId ? item.paused : null;
   item.status = paused?.previousStatus ?? "queued";
   putDisplay(item, "nextAction", data.next === undefined ? paused?.previousNextAction ?? "依完成條件執行" : text(data.next, "next"), DISPLAY_LIMITS.nextAction);
-  if (paused?.until) delete item.revisitAt;
+  // Only the reminder this pause set goes; a revisitAt from a review or a later update stays.
+  if (paused?.until && item.revisitAt === paused.until) delete item.revisitAt;
   for (const key of ["waitingOn", "waitingOnFull", "parkedReason", "paused"]) delete item[key];
   return { id: item.id, status: item.status };
 }

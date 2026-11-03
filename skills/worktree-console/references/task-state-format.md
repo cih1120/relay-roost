@@ -68,7 +68,7 @@ All fields below are required unless marked `?`. IDs, text, source references an
 | M1 待驗收 | status:review 必須有 `review:{reviewer,requestedAt:DateTime,revisitAt:DateTime,nextAction}`；typed 交易另存 reportId 指向目前交付。取消、重開與完成時移除 review。 |
 | Item dates | `scheduledFor?:Date`, `dueAt?:DateTime`, `revisitAt?:DateTime`. Scheduling/reminders are not questions. |
 | Leaf completion | `completionPolicy:[{criterion, target, evidenceType, verifier}]`, at least one entry; all four values are nonblank strings. A group has no required completionPolicy. Policy is declarative: the validator does not execute verifiers or infer done from exit status. |
-| M1 機械條件 | verifier:sha256 時必須有 evidenceType:file 與 `expectedSha256`（64 位小寫十六進位摘要）；驗證器檢查形狀，完成模組才讀實體證據。 |
+| M1 機械條件 | verifier:sha256 時必須有 evidenceType:file 與 `expectedSha256`（64 位小寫十六進位摘要）；驗證器檢查形狀，完成模組才讀實體證據。verifier:git-merged 時 `target` 為 `<絕對路徑>#<分支>`、`expectedCommit` 為 7–40 位小寫十六進位、可選 `strategy:ancestor\|squash`（預設 ancestor）；完成模組才呼叫 git。 |
 | Question | `id, text, options:string[], recommendation?, status:open\|answered\|withdrawn, answer?, sourceRef?, affectedItemIds:string[]`. Affected items must exist; answered requires a nonblank answer. |
 | Decision | `id, text, decidedAt:DateTime, sourceRef, supersedes:string[], affectedItemIds:string[]`. Superseded decisions and affected items must exist; cannot supersede itself. |
 | Authorization | Same fields as decision, plus explicit `scope` and optional `status:active\|used\|revoked` (absent = active), `expiresAt?`, `closedAt?` (required once used or revoked), `closedReason?`; supersedes references authorizations. An answered question never implies authorization to commit, deploy or mutate a host. |
@@ -136,6 +136,8 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `report accept` | `id,by`；指定驗收者接受目前 review 報告，完成 leaf 並傳播父項。 |
 | `report reject` | `id,by,reason`；指定驗收者拒絕目前交付，項目 blocked。完整理由保存於 acceptance.reason；nextAction 固定為「依拒絕理由修正交付」。 |
 | `report ack` | `id`；只標已讀，包含歷史報告，不變更完成狀態。fork 的 `--settled`（不帶 id）一次標完所有已驗收、已拒絕或歷史報告；加 `--preview` 只列 `wouldAck`、不寫入。年齡本身不算可標。 |
+| `outward list` | 不需 envelope；列出 `.console/outward/` 尚未結案的外部動作（`actions:[{id,command,at,session,settled}]`）。 |
+| `outward settle` | `--id <12 位 id>` 加 `--item <id>`／`--report <id>`／`--authorization <id>`／`--none <理由>` 其中一個；先純讀確認引用的 id 存在，再只把 `settled:{at,ref,reason?}` 寫回該動作自己的檔案，不改 task-state.json。 |
 | `snapshot` | 純讀取正本，不取鎖、不補收、不生成檔案；預設印 taskId、revision、generatedAt 與摘要。`--header` 只印首行，`--json` 回傳 taskId、revision、updatedAt、state。 |
 | `reconcile --notes <資料夾>` | 唯讀對帳待補收結果、遺失證據、未登記回報、筆記已收但面板待驗收及 README 總指揮登記；`--json` 列出 findings，差異不影響成功結束碼，不代為驗收、核對或授權。 |
 | `notes-sync --notes <資料夾>` | 只原子更新筆記資料夾的 panel-status.md，包含同 revision 摘要、待回答全文與對帳差異；內容相同不重寫，拒絕覆寫沒有 GENERATED 首行的手寫檔案。筆記資料夾須在任務正本資料夾外。 |
@@ -150,7 +152,7 @@ Run 狀態：`running`、`unknown`、`interrupted` 仍可交付或中止（非�
 
 ### 完成規則
 
-`outcome:"success"` 不等於完成。M1 支援的機械 verifier 為 `sha256`：policy 須有 `evidenceType:"file"`、任務內 target 與 `expectedSha256`（64 位小寫十六進位）；report.evidence 須列 target，程式讀取實體檔案比對摘要。全部機械條件符合才自動 accepted／done；不符合 blocked，完整條件保存於 report.unmetCriteria，nextAction 固定為「補足報告中的完成條件」，不截短條件。
+`outcome:"success"` 不等於完成。M1 支援的機械 verifier 為 `sha256` 與 `git-merged`：sha256 policy 須有 `evidenceType:"file"`、任務內 target 與 `expectedSha256`（64 位小寫十六進位）；report.evidence 須列 target，程式讀取實體檔案比對摘要。git-merged policy 的 `target` 是 `<絕對路徑>#<分支>`、`expectedCommit` 是 7–40 位小寫十六進位、可選 `strategy`（預設 `ancestor`）：ancestor 以 `git merge-base --is-ancestor` 判定；squash 須在 report.evidence 列 `git:<squash commit>`，該 commit 是分支祖先，且 `git diff <expectedCommit 與 squash^ 的 merge-base> <expectedCommit>` 與 `git show <squash>` 的 `git patch-id --stable` 相同。git 失敗（repo 不存在、分支不存在、commit 不可解析）一律算未滿足，不會拋出交易外。全部機械條件符合才自動 accepted／done；不符合 blocked，完整條件保存於 report.unmetCriteria，nextAction 固定為「補足報告中的完成條件」，不截短條件。
 
 其他 verifier 視為人類／語意驗收。提交須帶 `review:{reviewer,revisitAt,nextAction}`，revisitAt 為未來含時區時間；requestedAt 由交易產生。item.review 保存以上欄位及 reportId，item.nextAction／revisitAt 同步；accept／reject 只接受該指定驗收者。accept 前重驗混合條件的機械證據，檔案被改動不得完成。ack 或 runner 自述不代替驗收。
 

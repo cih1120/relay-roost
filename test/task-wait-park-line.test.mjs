@@ -125,3 +125,32 @@ test("report ack --settled --preview lists what it would ack and writes nothing"
   assert.ok(!preview.json.wouldAck.some((row) => row.id === second.json.result.id));
   assert.equal(read(path.join(task.root, "task-state.json")), before);
 });
+
+test("wait and park refuse an item whose run is still out", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
+  const before = task.state();
+  assert.equal(cli(task, ["item", "wait", "--id", "leaf-a", "--on", "Morgan"]).json.code, "RUN_ACTIVE");
+  assert.equal(cli(task, ["item", "park", "--id", "leaf-a", "--reason", "x"]).json.code, "RUN_ACTIVE");
+  assert.deepEqual(task.state(), before);
+});
+
+test("resume removes only the reminder the pause set; a later revisitAt stays", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["item", "wait", "--id", "leaf-a", "--on", "Morgan", "--until", "2099-01-01T09:00:00+08:00"]).status, 0);
+  const file = path.join(task.root, "task-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.items.find((entry) => entry.id === "leaf-a").revisitAt = "2099-02-01T09:00:00+08:00";
+  fs.writeFileSync(file, JSON.stringify(state));
+  assert.equal(cli(task, ["item", "resume", "--id", "leaf-a"]).status, 0);
+  assert.equal(item(task, "leaf-a").revisitAt, "2099-02-01T09:00:00+08:00");
+});
+
+test("line close refuses while a run on the line is still out", (t) => {
+  const task = lineTask(t);
+  assert.equal(cli(task, ["item", "cancel", "--id", "leaf-b", "--reason", "併入"]).status, 0);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
+  const refused = cli(task, ["line", "close", "--id", "l1", "--yes"]);
+  assert.equal(refused.json.code, "LINE_OPEN");
+  assert.match(refused.json.message, /未完成：工作 leaf-a.*未收回 run/);
+});

@@ -60,6 +60,10 @@ test("resending the same answer is a replay: no new revision, no second change",
   const again = cli(task, ["question", "answer", "--id", "q1", "--answer", "先做作品頁", "--item", "leaf-a", "--next", "改作品頁版面"]);
   assert.equal(again.status, 0, again.stdout);
   assert.equal(again.json.replay, true);
+  assert.equal(again.json.revision, before.revision);
+  assert.deepEqual(task.state(), before);
+  const changed = cli(task, ["question", "answer", "--id", "q1", "--answer", "先做作品頁", "--item", "leaf-a", "--resume"]);
+  assert.equal(changed.json.code, "QUESTION_CLOSED");
   assert.deepEqual(task.state(), before);
   const other = cli(task, ["question", "answer", "--id", "q1", "--answer", "先做面板"]);
   assert.equal(other.json.code, "QUESTION_CLOSED");

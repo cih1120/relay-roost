@@ -30,7 +30,8 @@ export function reconcileNotes(root, state, notes, env = process.env) {
   const filed = new Set();
   for (const report of state.reports ?? []) {
     for (const ref of report.evidence ?? []) {
-      if (isRemoteEvidence(ref)) continue;
+      // `git:<sha>` names a commit (git-merged squash evidence), not a file.
+      if (isRemoteEvidence(ref) || /^git:[0-9a-f]{7,40}$/.test(ref)) continue;
       const file = path.resolve(root, ref);
       try { filed.add(real(file)); }
       catch (error) {

@@ -131,7 +131,18 @@ export function validateTaskState(state) {
       each("items", (item, path) => {
         if (item.lineId !== undefined && item.lineId !== null) reference(item.lineId, `${path}.lineId`, "lines");
         for (const key of ["nextActionFull", "waitingOnFull", "parkedReason"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
+        // A missing blockedBy is reported as a missing required field; a present one is checked by the core schema.
         if (item.blockedBy === undefined) references(item.blockedBy, `${path}.blockedBy`, "items");
+        // The mechanical git policy names a repo path and branch in one string; the shape is checked, git itself only runs at completion.
+        if (item.kind === "leaf" && Array.isArray(item.completionPolicy)) item.completionPolicy.forEach((criterion, i) => {
+          if (!object(criterion) || criterion.verifier !== "git-merged") return;
+          const p = `${path}.completionPolicy[${i}]`;
+          const target = typeof criterion.target === "string" ? criterion.target : "";
+          const at = target.lastIndexOf("#");
+          if (at <= 0 || !target.slice(0, at).startsWith("/") || !target.slice(at + 1).trim()) error(`${p}.target`, "invalid_git_target", "git-merged 條件須指定 /絕對路徑#分支");
+          if (typeof criterion.expectedCommit !== "string" || !/^[0-9a-f]{7,40}$/.test(criterion.expectedCommit)) error(`${p}.expectedCommit`, "invalid_git_commit", "expectedCommit 必須是 7–40 位小寫十六進位 commit");
+          if (criterion.strategy !== undefined && !["ancestor", "squash"].includes(criterion.strategy)) error(`${p}.strategy`, "invalid_git_strategy", "strategy 只接受 ancestor 或 squash");
+        });
       });
     },
   });

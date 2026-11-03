@@ -2,9 +2,10 @@ import fs from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { coreTaskMain } from "./task-core-cli.mjs";
 import { DIGEST_COMMANDS } from "./task-digest.mjs";
+import { OUTWARD_COMMANDS } from "./task-outward.mjs";
 import { RECONCILE_COMMANDS } from "./task-reconcile.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
-import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded } from "./task-completion.mjs";
+import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded, isMechanicalVerifier } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcileClaim } from "./task-claims.mjs";
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
@@ -138,7 +139,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
         keys(run.launch, ["argv", "cwd", "report"]);
         keys(run.launch.report, ["evidence", "review"]);
         checkSubmissionEvidence(root, run.launch.report.evidence);
-        if (item.completionPolicy.some((criterion) => criterion.verifier !== "sha256") && !run.launch.report.review) fail("REVIEW_REQUIRED", "runner 交付須指定驗收者與下一步");
+        if (item.completionPolicy.some((criterion) => !isMechanicalVerifier(criterion.verifier)) && !run.launch.report.review) fail("REVIEW_REQUIRED", "runner 交付須指定驗收者與下一步");
         run.launchLabel = `r-${createHash("sha256").update(JSON.stringify([state.taskId, run.id])).digest("hex").slice(0, 10)}`;
         run.hostIds.ownerPane = run.hostIds.pane;
         if (run.launch.report.review !== undefined) run.launch = { ...run.launch, report: { ...run.launch.report, review: reviewOf(run.launch.report.review) } };
@@ -280,9 +281,15 @@ const PREVIEW_COMMANDS = Object.freeze({
   // A lost reply makes the commander answer again; the same answer to an answered question is not a second write.
   async "question answer"({ root, values, execute }) {
     if (!values.file) {
-      const question = readTask(root, validateTaskState).questions.find((entry) => entry.id === values.id);
+      const state = readTask(root, validateTaskState);
+      const question = state.questions.find((entry) => entry.id === values.id);
       if (question?.status === "answered" && question.answer === values.answer) {
-        console.log(JSON.stringify({ ok: true, replay: true, id: question.id, applied: question.applied ?? [] }));
+        // A replay only when the resend asks for the same changes; different item flags are a new request, not a lost reply.
+        const asked = (forkFlagEnvelope("question answer", values, state).data.operations ?? []).map((op) => op.command);
+        if (JSON.stringify(asked) !== JSON.stringify((question.applied ?? []).map((entry) => entry.command))) {
+          fail("QUESTION_CLOSED", "這題已用同一答案回答過，但這次要求的項目變更不同；改用 task item 指令直接改項目");
+        }
+        console.log(JSON.stringify({ ok: true, replay: true, id: question.id, applied: question.applied ?? [], revision: state.revision }));
         return 0;
       }
     }
@@ -298,7 +305,7 @@ const PREVIEW_COMMANDS = Object.freeze({
   },
 });
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS }, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);

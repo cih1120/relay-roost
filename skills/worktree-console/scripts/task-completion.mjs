@@ -1,6 +1,57 @@
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { taskPath, fail } from "./task-store.mjs";
+
+const GIT_TIMEOUT = 5000;
+const GIT_MAX_BUFFER = 16 * 1024 * 1024;
+const GIT_MERGED_STRATEGIES = ["ancestor", "squash"];
+export const MECHANICAL_VERIFIERS = Object.freeze(["sha256", "git-merged"]);
+export const isMechanicalVerifier = (verifier) => MECHANICAL_VERIFIERS.includes(verifier);
+
+/** `<repo>#<branch>` plus >=7 hex commit; the verifier re-checks the shape after the schema accepted the snapshot. */
+export function gitMergedPolicy(policy) {
+  const target = typeof policy.target === "string" ? policy.target : "";
+  const at = target.lastIndexOf("#");
+  const repo = at > 0 ? target.slice(0, at) : "";
+  const branch = at > 0 ? target.slice(at + 1) : "";
+  const expectedCommit = policy.expectedCommit;
+  const strategy = policy.strategy ?? "ancestor";
+  if (!repo.startsWith("/") || !branch.trim() || typeof expectedCommit !== "string" || !/^[0-9a-f]{7,40}$/.test(expectedCommit) || !GIT_MERGED_STRATEGIES.includes(strategy)) {
+    fail("INVALID_POLICY", "git-merged 條件須指定 /絕對路徑#分支、7–40 位小寫十六進位 expectedCommit 與 ancestor／squash strategy");
+  }
+  return { repo, branch, expectedCommit, strategy };
+}
+// No shell and a bounded timeout: a broken repo or a missing branch is unmet evidence, never a thrown transaction.
+function gitRun(repo, args, input) {
+  const result = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", timeout: GIT_TIMEOUT, maxBuffer: GIT_MAX_BUFFER, input });
+  return result.error || result.status !== 0 ? null : result.stdout;
+}
+function patchId(diff) {
+  if (diff === null) return null;
+  const result = spawnSync("git", ["patch-id", "--stable"], { encoding: "utf8", timeout: GIT_TIMEOUT, maxBuffer: GIT_MAX_BUFFER, input: diff });
+  if (result.error || result.status !== 0) return null;
+  return result.stdout.trim().split(/\s+/)[0] || null;
+}
+function squashMet(repo, branch, expectedCommit, evidence) {
+  for (const entry of evidence) {
+    const match = /^git:([0-9a-f]{7,40})$/.exec(entry);
+    if (!match) continue;
+    const squash = match[1];
+    if (gitRun(repo, ["merge-base", "--is-ancestor", squash, branch]) === null) continue;
+    const base = gitRun(repo, ["merge-base", expectedCommit, `${squash}^`]);
+    if (base === null) continue;
+    const expected = patchId(gitRun(repo, ["diff", base.trim(), expectedCommit]));
+    const actual = patchId(gitRun(repo, ["show", "--format=", squash]));
+    if (expected && expected === actual) return true;
+  }
+  return false;
+}
+function gitMergedUnmet(policy, report) {
+  const { repo, branch, expectedCommit, strategy } = gitMergedPolicy(policy);
+  if (strategy === "squash") return !squashMet(repo, branch, expectedCommit, report.evidence);
+  return gitRun(repo, ["merge-base", "--is-ancestor", expectedCommit, branch]) === null;
+}
 
 // Only explicit URI authorities are remote; a colon alone can belong to a local filename.
 export function isRemoteEvidence(ref) {
@@ -13,7 +64,11 @@ export function currentReport(item, report) {
 function unmetMechanical(root, item, report) {
   const unmet = [];
   for (const policy of item.completionPolicy) {
-    if (policy.verifier !== "sha256") continue;
+    if (!isMechanicalVerifier(policy.verifier)) continue;
+    if (policy.verifier === "git-merged") {
+      if (gitMergedUnmet(policy, report)) unmet.push(policy.criterion);
+      continue;
+    }
     if (policy.evidenceType !== "file" || !/^[a-f0-9]{64}$/.test(policy.expectedSha256 ?? "")) {
       fail("INVALID_POLICY", "sha256 條件須指定 file 與 expectedSha256");
     }
@@ -29,7 +84,7 @@ function unmetMechanical(root, item, report) {
   }
   return unmet;
 }
-// sha256 is the M1 mechanical verifier. Other verifier names require explicit review.
+// sha256 and git-merged are the mechanical verifiers. Other verifier names require explicit review.
 export function evaluateCompletion(root, item, report, now, review) {
   if (!currentReport(item, report)) { report.history = true; return; }
   if (item.status === "cancelled" || item.status === "done") { report.history = true; return; }
@@ -39,7 +94,7 @@ export function evaluateCompletion(root, item, report, now, review) {
     return;
   }
   const unmet = unmetMechanical(root, item, report);
-  const semantic = item.completionPolicy.some((policy) => policy.verifier !== "sha256");
+  const semantic = item.completionPolicy.some((policy) => !isMechanicalVerifier(policy.verifier));
   report.unmetCriteria = unmet;
   if (unmet.length) {
     item.status = "blocked";
@@ -54,7 +109,8 @@ export function evaluateCompletion(root, item, report, now, review) {
     item.revisitAt = review.revisitAt;
     item.nextAction = review.nextAction;
   } else {
-    report.acceptance = { status: "accepted", by: "sha256", at: now };
+    // Name the verifier that accepted it; a sha256-only item keeps the "sha256" it always recorded.
+    report.acceptance = { status: "accepted", by: [...new Set(item.completionPolicy.map((policy) => policy.verifier))].join("+"), at: now };
     item.status = "done";
     item.nextAction = "保留完成證據";
     delete item.review;

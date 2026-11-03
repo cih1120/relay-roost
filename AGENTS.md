@@ -85,6 +85,14 @@ are English.
 - Stop：`stop_hook_active`、本 session 本回合真的有題目寫進面板（本回合 Bash `question ask` 的 tool_result 印出的 id 是面板上的題目，或本回合選單任一題被 PreToolUse 登記／對到既有題；別的 session 的登記不算），或每個問句都與某題 open 題目互相包含（≥6 字，前幾輪已登記後重提）時放行；有一句是新題就擋。失敗或沒有結果的 `question ask` 與沒登記到的選單不算。PostToolUse 收到回應就先清掉選單紀錄，即使當時任務讀不到。偵測只看最後 3 段（純選項段不算數），先剝連結、URL、inline code；以 ?／？ 結尾的句子或「請你選／決定」才算，排除「要繼續嗎」（先於「請你選／決定」判斷）、未對 Morgan 的等待句、下一句「因為…」自答、註明面板上已有的段落。真實紀錄（2026-10-26 兩任總指揮 42 回合）命中 11 次、白擋 1 次；只看最後一段會漏掉問題後面接建議段的真問題。
 - 測試在 `test/ask-panel.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
 
+## Outward check (fork)
+
+- `hooks/outward-check.mjs` 在總指揮 push 或合併 PR 後留下待結案紀錄：設定 `${AUTO_HANDOFF_HOME}/config.json` 的 `outwardCheck.enabled`（`enable|disable|status`，預設關）；條件與 ask-panel 相同（herdr pane、`consoleRoleFor` bound、`taskIdentity`、有 `task-state.json`），任何失敗放行。
+- PostToolUse（matcher `Bash`）：命令含 `git push`（同段有 `--dry-run` 不算）或 `gh pr merge`／`glab mr merge`、且 `tool_response` 不是錯誤時，寫 `<task>/.console/outward/<id>.json`，`id` 為 sha256(session＋tool_use_id) 前 12 位十六進位，內容 `{id,command（前 300 字）,at,session,settled:null}`。
+- `console.mjs task outward list` 列未結案動作；`task outward settle --id <id> (--item|--report|--authorization <id>|--none <理由>)` 先純讀確認引用存在，再只把 `settled` 寫回該動作檔案，不改 `task-state.json`。
+- Stop：除非 `stop_hook_active`，同 session 有最後一則真人訊息之後（沒有時間就用全部）的未結案動作就擋一次，列出每筆與確切 settle 指令；面板其他寫入不結案。
+- 測試在 `test/outward-check.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
+
 ## Commander actions (fork)
 
 - `commander-actions.mjs` 只接受已綁定任務、registry 指向自己 pane 且 session 身分吻合的 console；worker 與未綁定 console 不顯示按鈕，指令以繁體中文拒絕。
