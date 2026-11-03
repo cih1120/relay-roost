@@ -60,7 +60,7 @@ test("digest on a full state shows every section on one screen and the first lin
   assert.equal(lines[0], `open leaves: ${openLeaves(task)}`);
   assert.equal(openLeaves(task), 37);
   assert.ok(lines.length <= 45, `${lines.length} lines\n${out}`);
-  for (const section of ["## lines", "## doing", "## review", "## blocked", "## waiting", "## queued", "## parked", "## runs not finished", "## reports pending", "## open questions", "## active authorisations", "## dueAt / revisitAt"]) {
+  for (const section of ["## lines", "## doing", "## review", "## blocked", "## waiting", "## queued", "## parked", "## runs not finished", "## reports pending", "## open questions", "## active authorisations", "## alerts"]) {
     assert.ok(lines.some((line) => line.startsWith(section)), section);
   }
   for (const line of lines) assert.ok(displayWidth(line) <= 100, line);
@@ -262,4 +262,34 @@ test("digest 重開後的歷史報告只算進 +N history，已驗收（驗收�
   assert.doesNotMatch(result.out, /leaf-a/);
   assert.doesNotMatch(result.out, /leaf-b/);
   assert.doesNotMatch(result.out, /leaf-c/);
+});
+
+test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、可恢復、到期與離線", () => {
+  const past = "2020-01-01T00:00:00Z";
+  const state = {
+    title: "警告", revision: 3,
+    items: [
+      leaf("done", "done"), leaf("blk", "blocked", { blockedBy: ["done-aaaa"] }),
+      leaf("wt", "waiting", { revisitAt: past }), leaf("qu", "queued", { dueAt: past }), leaf("run", "doing"),
+    ],
+    runs: [{ id: "run-x-aaaa", itemId: "run-aaaa", status: "unknown", startedAt: past, nextAction: "核對原執行身分" }],
+    claims: [{ id: "claim-1-aaaa", role: "commander", generation: 4, phase: "launched" }, { id: "claim-0-aaaa", role: "commander", generation: 3, phase: "confirmed" }],
+  };
+  const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { offline: true, since: "2026-11-03T23:00:00+08:00", noHandoff: true } }).split("\n");
+  const start = lines.findIndex((line) => line.startsWith("## alerts"));
+  assert.equal(start, 2, lines.join("\n"));
+  const alerts = lines.slice(start + 1, lines.findIndex((line, i) => i > start && line.startsWith("## ")));
+  assert.match(alerts.join("\n"), /\[離線\] Morgan 離線（自 2026-11-03T23:00:00\+08:00），不交接/);
+  assert.match(alerts.join("\n"), /\[要處理\] 工作 run · run 狀態未確認 → 核對原執行身分/);
+  assert.match(alerts.join("\n"), /\[要核對\] 交棒 commander 第 4 代未確認（launched）/);
+  assert.doesNotMatch(alerts.join("\n"), /第 3 代/);
+  assert.match(alerts.join("\n"), /\[可恢復\] 工作 blk/);
+  assert.match(alerts.join("\n"), /\[到期·合法等待\] 工作 wt · revisitAt 2020-01-01/);
+  assert.match(alerts.join("\n"), /\[到期\] 工作 qu · dueAt 2020-01-01/);
+});
+
+test("renderDigest：--section due 是 alerts 的舊名", () => {
+  const state = { title: "舊名", revision: 1, items: [leaf("qu", "queued", { dueAt: "2020-01-01T00:00:00Z" })] };
+  const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, section: "due" }).split("\n");
+  assert.ok(lines.some((line) => line.startsWith("## alerts")), lines.join("\n"));
 });

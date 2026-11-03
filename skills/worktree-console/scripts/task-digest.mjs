@@ -3,12 +3,15 @@ import { effectiveLineId } from "./task-fork-lines.mjs";
 import { activeRun } from "./task-runs.mjs";
 import { fail } from "./task-store.mjs";
 import { currentReport, superseded } from "./task-completion.mjs";
+import { readPresence } from "./presence.mjs";
 
 const MAX_LINES = 45;
 const COLUMNS = 100;
 const list = (value) => (Array.isArray(value) ? value : []);
 const LEAF_GROUPS = [["doing", ["doing"]], ["review", ["review"]], ["blocked", ["blocked"]], ["waiting", ["waiting"]], ["queued", ["queued", "todo"]], ["parked", ["parked"]]];
-export const DIGEST_SECTIONS = Object.freeze(["lines", ...LEAF_GROUPS.map(([key]) => key), "runs", "reports", "questions", "authorizations", "due"]);
+export const DIGEST_SECTIONS = Object.freeze(["alerts", "lines", ...LEAF_GROUPS.map(([key]) => key), "runs", "reports", "questions", "authorizations"]);
+// `due` was the old name of the dates part of alerts.
+const SECTION_ALIASES = { due: "alerts" };
 
 const flat = (text) => String(text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
 function clip(text, max) {
@@ -48,13 +51,45 @@ function digestCommand(dir, key) {
   return [`${prefix} \\`, ...chunks, shellQuote(chunk)];
 }
 
+/**
+ * What needs a look before anything else, each row labelled with what kind of attention it needs.
+ * A passed date on a waiting or parked item is a reminder to check, never a reason to close it.
+ */
+function alertRows(state, now, presence) {
+  const items = list(state.items);
+  const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
+  const rows = [];
+  if (presence?.offline || presence?.noHandoff) {
+    rows.push(row("presence", `[離線] Morgan ${presence.offline ? `離線（自 ${presence.since ?? "不明"}）` : "在線"}${presence.noHandoff ? "，不交接" : ""}；不問她、不開選單，對外動作仍等她`));
+  }
+  for (const run of list(state.runs).filter((entry) => ["interrupted", "unknown"].includes(entry.status))) {
+    rows.push(row(short(run.id), `[要處理] ${titleOf(run.itemId)} · run ${run.status === "interrupted" ? "中斷" : "狀態未確認"}${run.nextAction ? ` → ${run.nextAction}` : ""}`));
+  }
+  for (const claim of list(state.claims).filter((entry) => !["confirmed", "void"].includes(entry.phase))) {
+    rows.push(row(short(claim.id), `[要核對] 交棒 ${claim.role} 第 ${claim.generation} 代未確認（${claim.phase}）→ task claim reconcile`));
+  }
+  const done = (id) => ["done", "cancelled"].includes(items.find((item) => item.id === id)?.status);
+  for (const item of items.filter((entry) => ["waiting", "blocked", "parked"].includes(entry.status) && list(entry.blockedBy).length && entry.blockedBy.every(done))) {
+    rows.push(row(short(item.id), `[可恢復] ${item.title} · 相依都已完成 → task item resume 或改下一步`));
+  }
+  const open = items.filter((item) => !["done", "cancelled"].includes(item.status));
+  for (const item of open) {
+    const passed = ["dueAt", "revisitAt"].filter((field) => item[field] && Date.parse(item[field]) <= now);
+    if (!passed.length) continue;
+    const kind = ["waiting", "parked"].includes(item.status) ? "[到期·合法等待]" : "[到期]";
+    rows.push(row(short(item.id), `${kind} ${item.title} · ${passed.map((field) => `${field} ${item[field].slice(0, 10)}`).join(", ")}`));
+  }
+  return rows;
+}
+
 /** Sections of one-line rows, built from the state alone; a reduced state simply has no data for the fork collections. */
-function buildSections(state, now) {
+function buildSections(state, now, presence) {
   const items = list(state.items);
   const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
   const open = items.filter((item) => item.kind === "leaf" && !["done", "cancelled"].includes(item.status));
   const sections = [];
   const put = (key, title, rows, note) => { if (rows.length || note) sections.push({ key, title, rows, ...(note ? { note } : {}) }); };
+  put("alerts", "alerts", alertRows(state, now, presence));
 
   const closedLines = list(state.lines).filter((line) => line.status === "closed").length;
   const lines = list(state.lines).filter((line) => line.status !== "closed").map((line) => {
@@ -85,17 +120,13 @@ function buildSections(state, now) {
   const authorizations = list(state.authorizations).filter((auth) => (auth.status ?? "active") === "active");
   put("authorizations", "active authorisations", authorizations.map((auth) => row(short(auth.id), `${auth.text}${auth.expiresAt ? ` · expires ${auth.expiresAt.slice(0, 10)}${Date.parse(auth.expiresAt) <= now ? " (expired)" : ""}` : ""}`)));
 
-  const due = open.concat(items.filter((item) => item.kind === "group" && !["done", "cancelled"].includes(item.status))).flatMap((item) => {
-    const passed = ["dueAt", "revisitAt"].filter((field) => item[field] && Date.parse(item[field]) <= now);
-    return passed.length ? [row(short(item.id), `${item.title} · ${passed.map((field) => `${field} ${item[field].slice(0, 10)}`).join(", ")}`)] : [];
-  });
-  put("due", "dueAt / revisitAt passed", due);
   return { sections, openLeaves: open.length };
 }
 
 /** One screen: a cut section costs one short row, the runnable command is printed once in a footer, and a layout within the budget is chosen whenever one exists. */
-export function renderDigest(state, { now = Date.now(), dir, section } = {}) {
-  const { sections, openLeaves } = buildSections(state, now);
+export function renderDigest(state, { now = Date.now(), dir, section: asked, presence } = {}) {
+  const section = SECTION_ALIASES[asked] ?? asked;
+  const { sections, openLeaves } = buildSections(state, now, presence);
   const head = [`open leaves: ${openLeaves}`, clip(`${state.title} · rev ${state.revision}`, COLUMNS)];
   const heading = (entry) => `## ${entry.title} (${entry.rows.length})${entry.note ? ` ${entry.note}` : ""}`;
   if (section !== undefined) {
@@ -146,7 +177,7 @@ export const DIGEST_COMMANDS = Object.freeze({
       console.log(JSON.stringify({ ok: false, viewErrors: result.viewErrors, collectionErrors: result.collectionErrors }));
       return 2;
     }
-    console.log(renderDigest(result.state, { dir: root, section: values.section }));
+    console.log(renderDigest(result.state, { dir: root, section: values.section, presence: readPresence() }));
     if (!result.viewErrors?.length) return 0;
     console.error(JSON.stringify({ ok: false, code: "VIEW_ERROR", message: result.viewErrors.join("；"), errors: result.viewErrors }));
     return 2;
