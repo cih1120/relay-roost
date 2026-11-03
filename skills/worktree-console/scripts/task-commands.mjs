@@ -105,9 +105,10 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       if (data.operations !== undefined && !Array.isArray(data.operations)) fail("INVALID_COMMAND", "operations 必須是陣列");
       for (const op of data.operations ?? []) {
         keys(op, ["command", "data"]);
-        if (!["item add", "item update", "item move", "item reopen", "item cancel", "decision record"].includes(op.command)) fail("INVALID_COMMAND", "回答只接受項目與決策 typed operations");
+        if (!["item add", "item update", "item move", "item reopen", "item cancel", "item wait", "item park", "item resume", "decision record"].includes(op.command)) fail("INVALID_COMMAND", "回答只接受項目與決策 typed operations");
         results.push(typedOperation(root, state, op.command, op.data, now, actor, fault));
       }
+      if (results.length) question.applied = data.operations.map((op, i) => ({ command: op.command, id: results[i]?.id }));
       return { id: question.id, operations: results };
     }
     case "decision record": {
@@ -274,6 +275,17 @@ const PREVIEW_COMMANDS = Object.freeze({
     console.log(JSON.stringify({ ok: true, preview: true, line: { id: line.id, label: line.label, status: line.status ?? "open" }, blockers,
       next: blockers.length ? "先處理以上項目；關線不會代為驗收或取消" : "確認後加 --yes 關線" }));
     return 0;
+  },
+  // A lost reply makes the commander answer again; the same answer to an answered question is not a second write.
+  async "question answer"({ root, values, execute }) {
+    if (!values.file) {
+      const question = readTask(root, validateTaskState).questions.find((entry) => entry.id === values.id);
+      if (question?.status === "answered" && question.answer === values.answer) {
+        console.log(JSON.stringify({ ok: true, replay: true, id: question.id, applied: question.applied ?? [] }));
+        return 0;
+      }
+    }
+    return runFlagCommand(root, "question answer", values, execute);
   },
   async "report ack"({ root, values, execute }) {
     if (!values.preview) return runFlagCommand(root, "report ack", values, execute);

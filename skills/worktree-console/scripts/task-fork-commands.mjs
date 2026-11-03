@@ -16,7 +16,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
   summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
   confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
-  on: { type: "string" }, until: { type: "string" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
+  on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
@@ -86,6 +86,19 @@ const itemData = (v, state) => ({
   ...(v["allow-duplicate"] ? { allowDuplicate: true } : {}),
 });
 
+// What the answer changes goes into the same transaction, so an answer never lands without the item move it implies.
+function answerOperations(v) {
+  const operations = [];
+  const itemOps = [v.resume && "resume", v["wait-on"] !== undefined && "wait", v.next !== undefined && !v.resume && v["wait-on"] === undefined && "next"].filter(Boolean);
+  if ((itemOps.length || v.next !== undefined) && !v.item) fail("INVALID_COMMAND", "--next／--resume／--wait-on 要搭配 --item <項目 id>");
+  if (v.resume && v["wait-on"] !== undefined) fail("INVALID_COMMAND", "--resume 與 --wait-on 不可同時使用");
+  if (itemOps.includes("resume")) operations.push({ command: "item resume", data: { id: v.item, ...(v.next !== undefined ? { next: v.next } : {}) } });
+  if (itemOps.includes("wait")) operations.push({ command: "item wait", data: { id: v.item, on: v["wait-on"], ...(v.next !== undefined ? { next: v.next } : {}) } });
+  if (itemOps.includes("next")) operations.push({ command: "item update", data: { id: v.item, changes: { nextAction: v.next } } });
+  if (v.decision !== undefined) operations.push({ command: "decision record", data: { text: v.decision, sourceRef: `question:${v.id}`, ...(v.item ? { affectedItemIds: [v.item] } : {}) } });
+  return operations.length ? { operations } : {};
+}
+
 /** Flag shortcuts: returns { operation?, data, actor? } for the commands that have flags, null for everything else. */
 export function forkFlagEnvelope(operation, v, state) {
   const one = (name) => (v[name] === undefined ? {} : { [name]: v[name] });
@@ -123,7 +136,7 @@ export function forkFlagEnvelope(operation, v, state) {
     case "run abort": return { data: { id: v.id, reason: v.reason } };
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
-    case "question answer": return { data: { id: v.id, answer: v.answer } };
+    case "question answer": return { data: { id: v.id, answer: v.answer, ...answerOperations(v) } };
     case "decision record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "authorization record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...one("scope"), ...(v.expires !== undefined ? { expiresAt: v.expires } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "authorization use": return { data: { id: v.id } };
