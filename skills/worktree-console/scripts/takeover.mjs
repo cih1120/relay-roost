@@ -67,7 +67,7 @@ export function syncIdentity(task, env = process.env) {
   const entry = readEntry(env);
   if (task && (!entry || entry.session_id !== session || fs.realpathSync(entry.task) !== task)) bindTask(task, env);
   if (herdrSession(env.HERDR_PANE_ID) !== session) {
-    const reported = herdr(["pane", "report-agent-session", "--source", "herdr:claude", "--agent", "claude", "--seq", String(BigInt(Date.now()) * 1000000n), "--agent-session-id", session, env.HERDR_PANE_ID]);
+    const reported = herdr(["pane", "report-agent-session", env.HERDR_PANE_ID, "--source", "herdr:claude", "--agent", "claude", "--seq", String(BigInt(Date.now()) * 1000000n), "--agent-session-id", session]);
     if (!reported.ok) throw new Error(`herdr 不接受 session 回報（${reported.error?.code ?? "unknown"}）；${identityText(identityOf(env))}`);
   }
   const ids = identityOf(env);

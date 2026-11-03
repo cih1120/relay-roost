@@ -164,7 +164,7 @@ if (cmd === "agent start") {
 }
 // FAKE_HERDR_STALE_SESSION keeps the old identity, the way the real server once stayed on a replaced session.
 if (cmd === "pane report-agent-session") {
-  const pane = args.at(-1);
+  const pane = args[2];
   const id = opt("--agent-session-id");
   if (!pane || !id || !opt("--source") || !opt("--agent")) error("invalid_params");
   if (!process.env.FAKE_HERDR_STALE_SESSION) {
