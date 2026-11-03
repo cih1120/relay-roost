@@ -70,6 +70,12 @@ are English.
 - 離線或不交接時，自動交棒仍寫說明但不開接班對話；watcher 保留續命、暫停快取交棒，手動交棒照常。離線對所有 session 拒絕 AskUserQuestion，不登記選單；一般訊息先提醒本人執行 `owner online`，自動訊息維持離線。
 - 離線不是授權：推送、部署、合併、改設定仍等 Morgan 明確點頭。測試在 `test/presence.test.mjs` 與三個讀取入口原有測試檔。
 
+## Takeover (fork)
+
+- `console.mjs takeover --dir <任務> [--notes] [--name] [--launch]`（`takeover.mjs`）逐步印收據、最後一行 `takeover-receipt`，可重跑：同 session＋pane 沿用代數（換 `--name` 只改名）；代數在任務交易鎖（Markdown 任務用帶 owner token 的 `.console/takeover.lock`，死掉的擁有者以改名搶占回收）內取 max(分頁、筆記 README、`.console/takeovers.json`)+1。只改沒有其他 pane 的本分頁；前任分頁只列出，絕不關閉。
+- 綁定比對任務與 session id；「身分核對」要求登記檔、herdr agent session、本 session 三者一致，herdr 落後時送 `pane report-agent-session`（pane id 在前），仍不一致就失敗並印三個值，筆記 README 第 1、2 行只在核對通過後改（只改固定格式）。`--launch` 不寫收據、不改分頁與筆記，交給被啟動的 session 自己的 takeover。`console.mjs identity [--sync]` 單獨核對／修復；`checkMutation` 與總指揮動作的身分拒絕訊息附三個值。
+- 測試在 `test/takeover.test.mjs`（fake herdr 的 `pane report-agent-session`，`FAKE_HERDR_STALE_SESSION` 模擬 herdr 不跟上）。
+
 ## Worker inbox (fork)
 
 - `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設是內容雜湊，同一份回報重送不會再送。
