@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { coreTaskMain } from "./task-core-cli.mjs";
 import { DIGEST_COMMANDS } from "./task-digest.mjs";
+import { RECONCILE_COMMANDS } from "./task-reconcile.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
@@ -297,7 +298,7 @@ const PREVIEW_COMMANDS = Object.freeze({
   },
 });
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS }, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);
