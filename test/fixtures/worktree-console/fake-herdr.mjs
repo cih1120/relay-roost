@@ -162,6 +162,19 @@ if (cmd === "agent start") {
   }
   ok({ type: "agent_started", agent });
 }
+// FAKE_HERDR_STALE_SESSION keeps the old identity, the way the real server once stayed on a replaced session.
+if (cmd === "pane report-agent-session") {
+  const pane = args.at(-1);
+  const id = opt("--agent-session-id");
+  if (!pane || !id || !opt("--source") || !opt("--agent")) error("invalid_params");
+  if (!process.env.FAKE_HERDR_STALE_SESSION) {
+    const agent = agentOf(pane);
+    if (agent) agent.agent_session = { kind: "id", value: id };
+    else state.agents.push({ agent: opt("--agent"), pane_id: pane, agent_status: "idle", agent_session: { kind: "id", value: id } });
+    save(state);
+  }
+  ok({ type: "agent_session_reported" });
+}
 if (cmd === "agent wait") ok({ type: "agent_waited", agent: agentOf(args[2]) });
 if (cmd === "agent get") {
   const agent = agentOf(args[2]);

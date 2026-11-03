@@ -1,0 +1,113 @@
+import "./fixtures/isolate-env.mjs";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createCoreTask } from "../skills/worktree-console/scripts/task-core-home.mjs";
+import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
+import { TAKEOVER_HEAD } from "../hooks/auto-handoff.mjs";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const script = path.join(root, "skills/worktree-console/scripts/console.mjs");
+function fixture(t, { shared = false, labels = [] } = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-takeover-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const herdr = path.join(dir, "herdr"), registry = path.join(dir, "registry"), notes = path.join(dir, "notes");
+  for (const folder of [herdr, notes]) fs.mkdirSync(folder);
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|AUTO_HANDOFF_|FAKE_HERDR|CLAUDE_CODE_SESSION_ID)/.test(key))), HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: path.join(root, "test/fixtures/worktree-console/fake-herdr.mjs"), FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), WORKTREE_CONSOLE_HOME: path.join(dir, "console"), WORKTREE_CONSOLE_TASKS_DIR: path.join(dir, "tasks"), CLAUDE_PROJECTS_DIR: path.join(dir, "projects"), CLAUDE_CODE_SESSION_ID: "session-one" };
+  const task = createCoreTask("接手測試", { env, bind: (folder) => folder });
+  const panes = [{ pane_id: "w1:p1", tab_id: "w1:t1", label: "原分頁", cwd: dir }];
+  if (shared) panes.push({ pane_id: "w1:p2", tab_id: "w1:t1", label: "原分頁", cwd: dir });
+  labels.forEach((label, i) => panes.push({ pane_id: `w1:p${i + 50}`, tab_id: `w1:t${i + 50}`, label, cwd: dir }));
+  const stateFile = path.join(herdr, "state.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ panes, agents: [] }));
+  const run = (...args) => spawnSync(process.execPath, [script, "takeover", "--dir", task, "--name", "測試", ...args], { env, encoding: "utf8" });
+  const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  const receipts = () => fs.readFileSync(path.join(task, ".console/takeovers.json"), "utf8");
+  const binding = path.join(registry, `${registryKey(env)}.json`);
+  return { dir, task, env, notes, run, state, receipts, binding, herdr };
+}
+function success(result) { assert.equal(result.status, 0, result.stdout + result.stderr); }
+test("takeover binds, names the tab and prints a receipt with the next generation", (t) => {
+  const f = fixture(t, { labels: ["測試｜總指揮 v7"] });
+  const result = f.run(); success(result);
+  assert.equal(JSON.parse(fs.readFileSync(f.binding)).task, f.task);
+  assert.equal(f.state().panes[0].label, "測試｜總指揮 v8");
+  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/10/);
+  assert.match(result.stdout, /現況：ok/);
+});
+test("rerun in the same session keeps the generation and changes nothing", (t) => {
+  const f = fixture(t); success(f.run());
+  const receipts = f.receipts(), binding = fs.readFileSync(f.binding, "utf8"), state = f.state();
+  success(f.run());
+  assert.equal(f.receipts(), receipts); assert.equal(fs.readFileSync(f.binding, "utf8"), binding); assert.deepEqual(f.state(), state);
+});
+test("a second session gets the next generation (lock + takeovers.json)", (t) => {
+  const f = fixture(t); success(f.run()); f.env.CLAUDE_CODE_SESSION_ID = "session-two"; success(f.run());
+  assert.deepEqual(JSON.parse(f.receipts()).map((r) => [r.gen, r.session]), [[1, "session-one"], [2, "session-two"]]);
+});
+test("shared tab is not renamed", (t) => {
+  const f = fixture(t, { shared: true }); const result = f.run(); success(result);
+  assert.match(result.stdout, /分頁名稱：略過（共用分頁）/); assert.equal(f.state().panes[0].label, "原分頁");
+});
+test("README with an unknown first line is left untouched", (t) => {
+  const f = fixture(t); const file = path.join(f.notes, "README.md"); const text = "# 原始筆記\n現任總指揮 session：舊\n"; fs.writeFileSync(file, text);
+  const result = f.run("--notes", f.notes); success(result); assert.match(result.stdout, /第 1 行格式不符/); assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+test("README lines 1-2 are rewritten and every other line is kept", (t) => {
+  const f = fixture(t); const file = path.join(f.notes, "README.md"); const tail = "\r\n任務：其他\r\n原文  \r\n";
+  fs.writeFileSync(file, `home: /x｜現任總指揮：舊｜總指揮 v59\r\n現任總指揮 session：舊\r\n${tail}`);
+  success(f.run("--notes", f.notes)); const text = fs.readFileSync(file, "utf8");
+  assert.ok(text.startsWith("home: /x｜現任總指揮：測試｜總指揮 v60\r\n現任總指揮 session：session-one（v60，pane w1:p1，")); assert.ok(text.endsWith(tail));
+  const time = fs.statSync(file).mtimeMs; success(f.run("--notes", f.notes)); assert.equal(fs.readFileSync(file, "utf8"), text); assert.equal(fs.statSync(file).mtimeMs, time);
+});
+test("predecessor tabs are listed, never closed", (t) => {
+  const f = fixture(t, { labels: ["測試｜總指揮 v2（已交接）", "測試｜總指揮 v3", "其他｜總指揮 v9"] }); const result = f.run(); success(result);
+  assert.match(result.stdout, /保留：測試｜總指揮 v2（已交接）（w1:p50）/); assert.match(result.stdout, /保留：測試｜總指揮 v3（w1:p51）/); assert.equal(f.state().panes.length, 4);
+  const calls = fs.readFileSync(path.join(f.herdr, "calls.log"), "utf8").trim().split("\n").map(JSON.parse); assert.ok(!calls.some((args) => args.includes("close")));
+});
+test("--launch spawns claude -n with the takeover prompt", (t) => {
+  const f = fixture(t); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
+  fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.argv.slice(2)));\nprocess.exit(7);\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
+  const result = f.run("--launch"); assert.equal(result.status, 7, result.stdout + result.stderr);
+  const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 6), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high"]); assert.ok(args[6].startsWith(TAKEOVER_HEAD)); assert.ok(args[6].includes(f.task)); assert.equal(f.state().panes[0].label, "測試｜總指揮 v1"); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
+});
+
+// One pane can run several Claude sessions in a row; herdr then still names the first one (11-03 結帳總指揮).
+test("takeover reports this session to herdr when herdr still names an older one", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.herdr, "state.json"), JSON.stringify({ ...f.state(), agents: [{ agent: "claude", pane_id: "w1:p1", agent_status: "idle", agent_session: { kind: "id", value: "session-old" } }] }));
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /身分核對：ok（登記檔 session-one、herdr session-one、本 session session-one）/);
+  assert.equal(f.state().agents[0].agent_session.value, "session-one");
+});
+test("an entry for the same task naming an older session is rebound", (t) => {
+  const f = fixture(t); success(f.run());
+  f.env.CLAUDE_CODE_SESSION_ID = "session-two"; success(f.run());
+  assert.equal(JSON.parse(fs.readFileSync(f.binding)).session_id, "session-two");
+});
+test("herdr that keeps the old session fails the identity step, prints the three ids and leaves the README alone", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.herdr, "state.json"), JSON.stringify({ ...f.state(), agents: [{ agent: "claude", pane_id: "w1:p1", agent_status: "idle", agent_session: { kind: "id", value: "session-old" } }] }));
+  f.env.FAKE_HERDR_STALE_SESSION = "1";
+  const file = path.join(f.notes, "README.md"); const text = "home: /x｜現任總指揮：舊｜總指揮 v59\n現任總指揮 session：舊\n"; fs.writeFileSync(file, text);
+  const result = f.run("--notes", f.notes);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /身分核對：失敗（身分不一致：登記檔 session-one、herdr session-old、本 session session-one）/);
+  assert.match(result.stdout, /筆記 README：略過（身分未核對，不宣告新任）/);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+});
+test("identity prints the three ids and --sync aligns them", (t) => {
+  const f = fixture(t); success(f.run());
+  f.env.CLAUDE_CODE_SESSION_ID = "session-new";
+  const identity = (...args) => spawnSync(process.execPath, [script, "identity", ...args], { env: f.env, encoding: "utf8" });
+  const check = identity();
+  assert.equal(check.status, 1);
+  assert.match(check.stdout, /現在：登記檔 session-one、herdr session-one、本 session session-new/);
+  assert.match(check.stdout, /identity --sync/);
+  const synced = identity("--sync"); success(synced);
+  assert.match(synced.stdout, /已同步：登記檔 session-new、herdr session-new、本 session session-new/);
+  assert.equal(identity().status, 0);
+});

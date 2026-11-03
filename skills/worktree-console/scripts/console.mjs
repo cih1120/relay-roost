@@ -192,6 +192,8 @@ const { values, positionals } = parseArgs({
     continue: { type: "boolean", default: false },
     out: { type: "string" },
     notes: { type: "string" },
+    launch: { type: "boolean", default: false },
+    sync: { type: "boolean", default: false },
     target: { type: "string" },
     nickname: { type: "string" },
     title: { type: "string" },
@@ -1508,6 +1510,8 @@ async function commanderOpenCommand() {
 
 const commands = {
   "commander-open": commanderOpenCommand,
+  takeover: async () => process.exit(await (await import("./takeover.mjs")).takeover(values)),
+  identity: async () => process.exit((await import("./takeover.mjs")).identityCommand({ sync: values.sync })),
   owner: async () => process.exit((await import("./presence.mjs")).presenceMain(positionals, values)),
   "task-new": taskHomeCommand,
   "task-bind": taskHomeCommand,
@@ -1553,7 +1557,7 @@ const commands = {
   nickname,
   prune,
 };
-const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune", "commander-open", "owner"]);
+const OFFLINE = new Set(["board", "task-todos", "task-new", "task-bind", "task-unbind", "task-archive", "task-gc", "task-ack", "report", "distilled", "herdr-report", "focus", "prompt", "prune", "commander-open", "takeover", "owner", "identity"]);
 if (!commands[command]) fail(`未知指令：${command ?? "（未指定）"}\n用法：console.mjs <${Object.keys(commands).join("|")}> ...`);
 if (!OFFLINE.has(command)) manager();
 await commands[command]();

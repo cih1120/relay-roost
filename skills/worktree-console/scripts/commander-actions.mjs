@@ -43,6 +43,8 @@ export function acquireCommanderActionLock(scope) {
   return { ok: false };
 }
 
+// The three ids differ in practice when one pane runs several Claude sessions in a row; naming them shows which one is stale.
+const identityChanged = (registered, live) => `總指揮 session 身分已變更：登記檔 ${registered || "（空）"}、herdr ${live || "（空）"}、本 session ${process.env.CLAUDE_CODE_SESSION_ID || "（未知）"}；本 session 確實是總指揮時執行 console.mjs identity --sync`;
 export function commanderContext(manager, snap = manager.snapshot()) {
   const handle = manager.selfHandle();
   const terminal = snap.terminals.find((t) => t.handle === handle);
@@ -53,7 +55,7 @@ export function commanderContext(manager, snap = manager.snapshot()) {
   const reason = scope.reason || (!scope.task || !identity || identity.selfHandle !== handle || !isConsole(handle)
     || identity.socketPath !== normalize(process.env.HERDR_SOCKET_PATH) || identity.socketSession !== (process.env.HERDR_SESSION ?? "")
     ? "只有綁定本任務的總指揮視窗可以操作"
-    : !sessionId || identity.sessionId !== sessionId ? "總指揮 session 身分已變更" : null);
+    : !sessionId || identity.sessionId !== sessionId ? identityChanged(identity.sessionId, sessionId) : null);
   return { scope, terminal, agent, sessionId, reason, target: terminal ? targetFromTerminal(terminal, agent) : null };
 }
 

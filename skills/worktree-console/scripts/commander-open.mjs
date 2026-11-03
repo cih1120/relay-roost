@@ -10,7 +10,7 @@ import { bindTask, hasOwnEntry, registryKey, taskFolderReason, unbindTask } from
 const NAME_CELLS = 12;
 const SUFFIX = "｜總指揮 v";
 
-function taskTitle(task) {
+export function taskTitle(task) {
   try {
     if (fs.existsSync(path.join(task, "task-state.json"))) return String(readTask(task).title ?? "").trim();
     return /^# +(.+)$/m.exec(fs.readFileSync(path.join(task, "README.md"), "utf8"))?.[1].trim() ?? "";
@@ -18,7 +18,7 @@ function taskTitle(task) {
 }
 
 // Relay launch names a task's tabs from the notes README's 任務／Task field, else the folder name.
-function notesLabel(notes) {
+export function notesLabel(notes) {
   let text = "";
   try { text = fs.readFileSync(path.join(notes, "README.md"), "utf8"); } catch {}
   const field = (key) => new RegExp(`^${key}[:：]\\s*(.+)$`, "m").exec(text)?.[1].trim();
@@ -26,7 +26,7 @@ function notesLabel(notes) {
 }
 
 // A title wider than the limit shows as 11 cells plus an ellipsis, the way the other tab labels are clipped.
-function shortName(text, cells) {
+export function shortName(text, cells = NAME_CELLS) {
   if (displayWidth(text) <= cells) return text;
   let out = "";
   for (const cluster of graphemes(text)) {
@@ -39,7 +39,7 @@ function shortName(text, cells) {
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Generations already open under this name, in any label shape the commanders have used (a handed-off tab counts).
-function openGenerations(snapshot, name) {
+export function openGenerations(snapshot, name) {
   const shape = new RegExp(`^${escapeRegExp(name)}｜?總指揮 ?v(\\d+)(（已交接）)?$`);
   return (snapshot?.tabs ?? []).flatMap((tab) => {
     const hit = typeof tab.label === "string" ? shape.exec(tab.label) : null;
@@ -47,7 +47,7 @@ function openGenerations(snapshot, name) {
   });
 }
 
-function takeoverText(task, tabName, notes) {
+export function takeoverText(task, tabName, notes) {
   const script = quote(CONSOLE_SCRIPT);
   const digest = `node ${script} task digest --dir ${quote(task)}`;
   const naming = notes ? `筆記資料夾是 ${notes}：照 Takeover 把 ${path.join(notes, "README.md")} 第 1 行改成你的分頁名「${tabName}」。` : "";
@@ -119,7 +119,17 @@ export async function commanderOpen({ dir, name, gen, notes, env = process.env, 
   const sent = herdr(["agent", "prompt", pane, instruction]);
   if (!sent.ok) return fail("送出接手指令", sent.error?.code ?? "not-accepted");
   const arrived = await until(() => received(paneTranscript(pane).entries, instruction), Number(env.AUTO_HANDOFF_DELIVER_MS || 60000));
-  if (!arrived) return fail("確認接手指令送達", "新 session 沒收到接手指令");
+  if (!arrived) {
+    const { entries } = paneTranscript(pane);
+    if (!entries.length) return fail("確認接手指令送達", `讀不到新 session 的 transcript，無法確認是否送達（分頁 ${pane} 留著，請直接看畫面）`);
+    const different = entries.some((entry) => {
+      if (entry.type !== "user" || entry.isMeta) return false;
+      const content = entry.message?.content;
+      const text = typeof content === "string" ? content : (content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("");
+      return text.trim().startsWith(TAKEOVER_HEAD) && text.trim() !== instruction.trim();
+    });
+    return fail("確認接手指令送達", different ? `新 session 收到的接手指令與送出內容不同（可能被截斷），請在分頁 ${pane} 核對` : "新 session 沒收到接手指令");
+  }
 
   console.log(`terminal: ${pane}`);
   console.log(`name: ${tabName}`);

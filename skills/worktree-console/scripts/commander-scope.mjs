@@ -236,7 +236,7 @@ export function checkMutation(manager, target, expected = null, actor = null) {
   if (target.handle) {
     const live = targets.find((t) => t.handle === target.handle);
     if (!live) return refused("session 已離線，無法確認歸屬");
-    if (expected?.sessionId && expected.sessionId !== live.sessionId) return refused("session 身分已變更");
+    if (expected?.sessionId && expected.sessionId !== live.sessionId) return refused(`session 身分已變更（預期 ${expected.sessionId}、herdr 回報 ${live.sessionId || "（空）"}）`);
     if (target.continuationOf) {
       const origin = targets.find((t) => t.handle === target.continuationOf);
       if (!origin || (expected?.sourceSessionId && origin.sessionId !== expected.sourceSessionId)) return refused("交棒來源的 session 身分已變更");

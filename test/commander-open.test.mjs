@@ -200,3 +200,32 @@ test("with --notes and no --name the base name is the notes README's 任務 fiel
   assert.equal(res.code, 0, res.out + res.err);
   assert.match(res.out, /name: acme-storef…｜總指揮 v43\n/);
 });
+
+test("unreadable transcript is reported as unconfirmed, not as not delivered", (t) => {
+  const f = fixture(t, { transcripts: false });
+  const result = f.run("--dir", f.task);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /讀不到新 session 的 transcript，無法確認是否送達/);
+  assert.ok(!result.out.includes("新 session 沒收到接手指令"));
+});
+
+test("a different takeover prompt is reported as delivered with different content", (t) => {
+  const f = fixture(t);
+  const wrapper = path.join(f.dir, "different-prompt.mjs");
+  fs.writeFileSync(wrapper, `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+if (args[0] === "agent" && args[1] === "prompt") args[3] = ${JSON.stringify(TAKEOVER_HEAD)} + "截斷的接手指令";
+const result = spawnSync(process.execPath, [${JSON.stringify(fakeHerdr)}, ...args], { encoding: "utf8" });
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exit(result.status);
+`);
+  fs.chmodSync(wrapper, 0o755);
+  f.env.HERDR_BIN = wrapper;
+  const result = f.run("--dir", f.task);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /新 session 收到的接手指令與送出內容不同（可能被截斷）/);
+  assert.ok(!result.out.includes("新 session 沒收到接手指令"));
+  assert.equal(newPanes(f).length, 1);
+});

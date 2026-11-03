@@ -30,6 +30,13 @@
 
 watcher 啟動與接手沿用 skill 的同範圍鎖：每個任務一支，未綁任務共用 global。`watch.mjs --takeover` 只停止本範圍且程序身分吻合的 watcher，未綁任務的 global 範圍會拒絕（要先 `task-bind`，或使用者明說要接手全機中控台才加 `--takeover-global`）；殘留鎖由腳本核對，不清理其他任務的程序。
 
+## 總指揮一次接手
+
+在新總指揮的 Herdr pane 執行 `node <base>/scripts/console.mjs takeover --dir <任務正本資料夾> [--notes <筆記資料夾>] [--name <名稱>]`：核對並綁定任務、鎖內分配代數、替獨占分頁改名、更新格式相符的筆記 README，最後列出 watcher、Claude 名稱與任務現況的逐步收據。前任分頁只列出保留，絕不關閉。同一 session 與 pane 重跑沿用代數；尚未有 session 身分時不判定為同一次接手。
+
+腳本不會自行啟動背景 watcher，也無法替已啟動的 Claude 改對話名稱；照收據執行 `watch.mjs --takeover` 與 `/rename`。Morgan 在尚未啟動 Claude 的普通 Herdr shell pane 可加 `--launch`，先完成綁定、代數、分頁與筆記，再以前景 `claude -n` 啟動接手指令，不必手打 `/rename`；此模式不讀任務摘要、不檢查 watcher，由新總指揮接續處理。
+
+
 ## 開工（取代 kickoff.md 的 orca 步驟）
 
 1. 讀票：`node <base>/scripts/linear.mjs issue <KEY-n>`。回傳已含母票（`母票：…`）與母票的 branch，不必另外反查；其餘對齊步驟照 `kickoff.md`。
