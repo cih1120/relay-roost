@@ -70,6 +70,12 @@ are English.
 - 離線或不交接時，自動交棒仍寫說明但不開接班對話；watcher 保留續命、暫停快取交棒，手動交棒照常。離線對所有 session 拒絕 AskUserQuestion，不登記選單；一般訊息先提醒本人執行 `owner online`，自動訊息維持離線。
 - 離線不是授權：推送、部署、合併、改設定仍等 Morgan 明確點頭。測試在 `test/presence.test.mjs` 與三個讀取入口原有測試檔。
 
+## Worker inbox (fork)
+
+- `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設是內容雜湊，同一份回報重送不會再送。
+- watcher 每輪先把綁定任務（經 `taskIdentity`）的 pending 訊息以 `[收件匣]` 印給總指揮、標 delivered 並結束；變化與未回答清單排除自己的分頁（paneKey 或 handle）。herdr 版「watcher 回報總指揮自己」的事故未能在測試夾具重現，排除是防禦性的。
+- auto-handoff：自動觸發（門檻或快取）時，本 session 已有成功的 `task run submit`／`report submit`（tool_result 非錯誤且含 `"revision"`）且之後沒有 Edit／Write／MultiEdit／NotebookEdit，就不換人、只提示；綁定任務的總指揮不適用，手動交棒照常。`waitForBackground` 開啟時交棒說明附「交棒時仍在跑的背景工作」。測試在 `test/task-inbox.test.mjs`、`test/auto-handoff-background.test.mjs`。
+
 ## Ask panel (fork)
 
 - `hooks/ask-panel.mjs` 讓總指揮問 Morgan 的題自己進任務「待回答」：設定 `${AUTO_HANDOFF_HOME}/config.json` 的 `askPanel.enabled`（`enable|disable|status`，預設關）；只在 herdr pane、`consoleRoleFor` 為 bound 時動作，正本是綁定資料夾或其 README 指向的狀態資料夾（`taskIdentity`），須有 `questions`。寫入一律經 `console.mjs task question ask|answer --dir`；任何失敗放行。

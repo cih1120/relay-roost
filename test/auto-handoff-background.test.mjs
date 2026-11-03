@@ -102,7 +102,7 @@ function rig(entries, { config = {}, env = {} } = {}) {
     for (let i = 0; i < 200 && !calls().some((c) => c[1] === "close"); i++) await new Promise((r) => setTimeout(r, 20));
     return { ask, res, closed: calls().some((c) => c[1] === "close") };
   };
-  return { run, handoff, event, state, hasState, calls, append };
+  return { run, handoff, event, state, hasState, calls, append, note };
 }
 
 const base = (...mid) => [user("做事"), ...mid, reply()];
@@ -206,4 +206,41 @@ test("status 在開啟時列出 waitForBackground，沒設時輸出不多一行"
   assert.ok(!off.out.includes("waitForBackground"), off.out);
   const on = rig(base(), { config: { ...ON, waitForBackgroundMax: 5 } }).run("status");
   assert.match(on.out, /waitForBackground：開啟（最多連續延後 5 次）/);
+});
+
+test("延後到上限仍有背景工作在跑：照常交棒，交棒說明列出還在跑的工作", async () => {
+  const s = rig(base(launch("Agent", "toolu_a")), { config: { ...ON, waitForBackgroundMax: 1 } });
+  assert.equal(s.run().json, null);
+  const { closed } = await s.handoff();
+  assert.ok(closed);
+  const note = fs.readFileSync(s.note, "utf8");
+  assert.match(note, /## 交棒時仍在跑的背景工作/);
+  assert.match(note, /- Agent：x（toolu_a）/);
+});
+
+// A worker that handed in its result: the transcript shows the submit and the task's reply.
+const submit = (id, command = "node /x/console.mjs task run submit --id r1 --outcome success --evidence /n/report.md") => assistant([{ type: "tool_use", id, name: "Bash", input: { command } }], 400_000);
+const submitted = (id, output = '{"result":{"id":"rep-1"},"revision":12,"viewErrors":[]}') => ({ type: "user", uuid: `u${++uuid}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
+
+test("已交出 run 結果的 worker 不自動換人", () => {
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s")));
+  const res = s.run();
+  assert.match(res.json?.systemMessage ?? "", /已交出成果/);
+  assert.equal(res.json?.decision, undefined);
+  assert.ok(!s.calls().some((c) => c[1] === "create" || c[1] === "start"));
+});
+
+test("交出後又改了檔案，自動交棒照常", () => {
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s"), assistant([{ type: "tool_use", id: "toolu_e", name: "Edit", input: { file_path: "/x", old_string: "a", new_string: "b" } }], 400_000)));
+  assert.ok(s.run().json?.reason?.includes("交棒說明"));
+});
+
+test("被拒的 submit（沒有 revision）不算交出", () => {
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s", '{"ok":false,"code":"RUN_FINISHED"}')));
+  assert.ok(s.run().json?.reason?.includes("交棒說明"));
+});
+
+test("交出成果後手動交棒照常", () => {
+  const s = rig([user("做事"), submit("toolu_s"), submitted("toolu_s"), user("<command-name>/worktree-console:handoff</command-name>"), reply(100_000)]);
+  assert.ok(s.run().json?.reason?.includes("交棒說明"));
 });

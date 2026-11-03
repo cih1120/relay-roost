@@ -1,0 +1,84 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { herdr } from "../../../hooks/auto-handoff.mjs";
+import { scopePaths, taskIdentity } from "./commander-scope.mjs";
+import { taskFolderReason } from "./task-home.mjs";
+
+// A worker's report is written into the task before anyone tries to deliver it, so a stale pane id,
+// a commander stuck in a menu or a handoff in progress can delay it but never lose it.
+const inboxDir = (task) => path.join(task, ".console", "inbox");
+const real = (file) => { try { return fs.realpathSync(file); } catch { return null; } };
+
+function writeAtomic(file, value) {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
+  try { fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { flag: "wx" }); fs.renameSync(tmp, file); }
+  finally { fs.rmSync(tmp, { force: true }); }
+}
+const readMessage = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+
+export function pendingInbox(task) {
+  let names = [];
+  try { names = fs.readdirSync(inboxDir(task)).filter((name) => name.endsWith(".json")); } catch { return []; }
+  return names.map((name) => readMessage(path.join(inboxDir(task), name))).filter((message) => message?.id && !message.delivered)
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+
+export function markDelivered(task, id, delivered) {
+  const file = path.join(inboxDir(task), `${id}.json`);
+  const message = readMessage(file);
+  if (!message || message.delivered) return false;
+  writeAtomic(file, { ...message, delivered: { at: new Date().toISOString(), ...delivered } });
+  return true;
+}
+
+export const messageText = (message) => `[${message.line}] ${message.text}${message.report ? `（回報：${message.report}）` : ""}`;
+
+/** The pane of this task's commander right now: a registry entry for the task whose pane is alive with the very session it registered. */
+export function currentCommanderPane(task, env = process.env) {
+  const registry = scopePaths(env).registry;
+  let names = [];
+  try { names = fs.readdirSync(registry).filter((name) => name.endsWith(".json")); } catch { return { reason: "讀不到總指揮登記" }; }
+  const root = real(task);
+  const entries = names.map((name) => readMessage(path.join(registry, name))).filter((entry) => entry && typeof entry.task === "string" && entry.session_id
+    && entry.scope?.socket_path === env.HERDR_SOCKET_PATH && (entry.scope?.session ?? "") === (env.HERDR_SESSION ?? "")
+    && (real(entry.task) === root || real(taskIdentity(entry.task, env)) === root));
+  if (!entries.length) return { reason: "這個任務沒有登記中的總指揮" };
+  const snapshot = herdr(["api", "snapshot"]);
+  if (!snapshot.ok) return { reason: `讀不到分頁清單（${snapshot.error?.code ?? "unreachable"}）` };
+  const { panes = [], agents = [] } = snapshot.result?.snapshot ?? {};
+  const live = entries.filter((entry) => panes.some((pane) => pane.pane_id === entry.handle)
+    && agents.some((agent) => agent.pane_id === entry.handle && agent.agent_session?.value === entry.session_id));
+  if (!live.length) return { reason: "登記的總指揮分頁已關閉或 session 已更換" };
+  if (live.length > 1) return { reason: `這個任務有 ${live.length} 個總指揮分頁，無法判斷送給誰` };
+  return { pane: live[0].handle };
+}
+
+/** `console.mjs notify`: store first, then deliver once; a resent report with the same content is the same message. */
+export function notify({ dir, line, text, report, id }, env = process.env) {
+  // A notes folder whose README points at the state folder stands for that state folder.
+  const task = dir ? real(taskIdentity(real(dir) ?? dir, env)) : null;
+  const reason = task ? taskFolderReason(task) : "找不到任務資料夾";
+  if (reason) { console.log(`notify 失敗：${reason}`); return 1; }
+  if (!line?.trim() || !text?.trim()) { console.log("用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>]"); return 1; }
+  const messageId = id ?? createHash("sha256").update(JSON.stringify([line, text, report ?? null])).digest("hex").slice(0, 16);
+  const file = path.join(inboxDir(task), `${messageId}.json`);
+  let message = readMessage(file);
+  if (message?.delivered) { console.log(`已送達過（${message.delivered.at}，${message.delivered.pane ?? message.delivered.via}）`); return 0; }
+  try {
+    fs.mkdirSync(inboxDir(task), { recursive: true });
+    message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null, attempts: [] };
+    writeAtomic(file, message);
+  } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
+  const target = currentCommanderPane(task, env);
+  const sent = target.pane ? herdr(["agent", "prompt", target.pane, messageText(message)]) : null;
+  if (sent?.ok) {
+    markDelivered(task, messageId, { pane: target.pane, via: "prompt" });
+    console.log(`已送達總指揮（${target.pane}）`);
+    return 0;
+  }
+  const why = target.reason ?? sent?.error?.code ?? "送出失敗";
+  writeAtomic(file, { ...readMessage(file), attempts: [...(readMessage(file)?.attempts ?? []), { at: new Date().toISOString(), reason: why }] });
+  console.log(`已存進任務收件匣，總指揮的 watcher 會轉交（${why}）`);
+  return 0;
+}

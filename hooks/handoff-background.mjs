@@ -24,13 +24,19 @@ export function backgroundConfig(c, env = process.env) {
 // set; its notification names the same tool_use id in <tool-use-id> and a final <status>. Notifications appear in
 // several record types (queue-operation, user, attachment), so the raw text of every line is scanned.
 export function backgroundRunning(file) {
+  const items = backgroundItems(file);
+  return items === null ? null : items.length;
+}
+
+/** The unfinished background launches themselves, each with what it was started to do; null as for backgroundRunning. */
+export function backgroundItems(file) {
   let lines;
   try {
     lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch {
     return null;
   }
-  const running = new Set();
+  const running = new Map();
   const finished = new Set();
   let parsed = 0;
   for (const line of lines) {
@@ -44,7 +50,9 @@ export function backgroundRunning(file) {
     const content = entry?.type === "assistant" ? entry.message?.content : null;
     if (Array.isArray(content)) {
       for (const b of content) {
-        if (b?.type === "tool_use" && b.id && STARTERS.has(b.name) && flag(b.input?.run_in_background)) running.add(b.id);
+        if (b?.type === "tool_use" && b.id && STARTERS.has(b.name) && flag(b.input?.run_in_background)) {
+          running.set(b.id, { id: b.id, tool: b.name, label: String(b.input?.description || b.input?.command || b.input?.prompt || "").replace(/\s+/g, " ").slice(0, 120) });
+        }
       }
     }
     if (!line.includes("<task-notification>")) continue;
@@ -56,7 +64,7 @@ export function backgroundRunning(file) {
     }
   }
   if (!parsed) return null;
-  return [...running].filter((id) => !finished.has(id)).length;
+  return [...running.values()].filter((item) => !finished.has(item.id));
 }
 
 // True when this Stop should end normally so the next one can re-check. `st` is the session state (the consecutive
@@ -84,5 +92,7 @@ export function waitForBackground(cfg, transcript, st, save, record) {
   record({ deferred: "background", background: count, deferrals: st.bgDeferrals });
   return true;
 }
+
+export const backgroundSection = (items) => `\n## 交棒時仍在跑的背景工作\n\n${items.map((item) => `- ${item.tool}：${item.label || "（沒有說明）"}（${item.id}）`).join("\n")}\n`;
 
 export const describeBackground = (cfg) => (cfg.waitForBackground ? `waitForBackground：開啟（最多連續延後 ${cfg.waitForBackgroundMax} 次）` : "");

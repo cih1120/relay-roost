@@ -65,3 +65,7 @@ herdr 自動交棒只在舊 session 已登記為中控台且綁定任務時，�
 ## 試跑與評估
 
 使用者要看 herdr 版準不準時跑 `console.mjs herdr-report`，把印出的路徑與結論段原樣貼出。結論只有兩種：「herdr 版可以放心用」（補判斷後 session 異常佔全部狀態讀取不到 5%，且人工誤判裡沒有任何一次「實際在等使用者回應或授權，看板卻顯示執行中或回覆完畢」），或「還不行＋原因」。
+
+## worker 回報：`console.mjs notify`
+
+worker 交回報用 `node <console.mjs> notify --dir <任務正本資料夾> --line <工作線> --text <一句話> --report <報告路徑>`，不要在交接文件寫總指揮的 pane 代號。指令先把回報存進任務收件匣，再找目前登記、session 對得上的總指揮分頁送出；送不到時印出原因，總指揮的 watcher 下一輪會轉交。同一份回報重送不會送第二次。

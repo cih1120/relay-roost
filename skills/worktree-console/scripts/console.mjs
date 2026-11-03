@@ -94,6 +94,12 @@ async function exitFlushed(code) {
 }
 // presence parses its own flags; the shared parser below would reject --no-handoff and --reason.
 if (command === "owner") await exitFlushed((await import("./presence.mjs")).presenceMain(rest));
+if (command === "notify") {
+  let parsed;
+  try { parsed = parseArgs({ args: rest, strict: true, options: { dir: { type: "string" }, line: { type: "string" }, text: { type: "string" }, report: { type: "string" }, id: { type: "string" } } }); }
+  catch (error) { console.log(`用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>]（${error.message}）`); process.exit(1); }
+  await exitFlushed((await import("./task-inbox.mjs")).notify(parsed.values));
+}
 if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");

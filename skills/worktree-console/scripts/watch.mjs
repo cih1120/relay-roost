@@ -27,7 +27,8 @@ import { sweepDisposable } from "./disposable.mjs";
 import { loadFocus, modsActive } from "./focus.mjs";
 import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, sessionFor } from "./log.mjs";
 import { gitScene } from "./git-scene.mjs";
-import { acquireWatcher, checkMutation } from "./commander-scope.mjs";
+import { acquireWatcher, checkMutation, taskIdentity } from "./commander-scope.mjs";
+import { markDelivered, messageText, pendingInbox } from "./task-inbox.mjs";
 import { consoleHome } from "./lib.mjs";
 import { unboundInTaskFolder } from "./task-home.mjs";
 import { acquireCommanderActionLock } from "./commander-actions.mjs";
@@ -111,10 +112,20 @@ for (;;) {
   commitLog(start ? { force: true, reason: "中控台啟動" } : {});
   first = false;
   const current = snapshot(data.rows);
+  // The console's own pane is not a child to report on, even when it sits in a watched worktree.
+  const isSelf = (x) => (data.self?.paneKey && x.paneKey === data.self.paneKey) || (data.self?.handle && x.handle === data.self.handle);
   const distill = distillReminder({ start });
   if (distill) {
     console.log(distill);
     console.log(`baseline: ${formatBaseline(baseline ?? current)}`);
+    process.exit(0);
+  }
+  // Worker reports that could not be typed into the commander's pane wait in the task inbox; this is where they reach it.
+  const inboxTask = scope.task ? taskIdentity(scope.task) : null;
+  const inbox = inboxTask ? pendingInbox(inboxTask) : [];
+  if (inbox.length > 0) {
+    for (const message of inbox) if (markDelivered(inboxTask, message.id, { via: "watcher" })) console.log(`[收件匣] ${messageText(message)}`);
+    console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }
   const handoffs = handoffLines(data.rows, handoffEvents(scope));
@@ -188,7 +199,7 @@ for (;;) {
   for (const row of data.rows) {
     for (const x of row.sessions) {
       const prev = x.handle ? answered.get(x.handle) : null;
-      if (!prev || !x.agent || !needsYou(x.status.kind) || (baseline && baseline.get(x.paneKey) !== x.status.kind)) continue;
+      if (!prev || !x.agent || isSelf(x) || !needsYou(x.status.kind) || (baseline && baseline.get(x.paneKey) !== x.status.kind)) continue;
       const fields = stopFields(row, x);
       if (fields.status !== prev.status || fields.question !== prev.question) logEvent("stop", stopEvent(row, x));
     }
@@ -198,7 +209,7 @@ for (;;) {
     const changed = [];
     for (const row of data.rows) {
       for (const x of row.sessions) {
-        if (x.agent && !x.archived && needsYou(x.status.kind) && baseline.get(x.paneKey) !== x.status.kind) changed.push({ row, x });
+        if (x.agent && !x.archived && !isSelf(x) && needsYou(x.status.kind) && baseline.get(x.paneKey) !== x.status.kind) changed.push({ row, x });
       }
     }
     for (const { row, x } of changed) logEvent("stop", stopEvent(row, x));
@@ -206,7 +217,7 @@ for (;;) {
       decorate(data, { withStage: true, withTitles: true });
       const fresh = new Set(changed.map(({ x }) => x));
       const unanswered = data.rows.flatMap((row) =>
-        row.sessions.filter((x) => x.agent && !x.archived && !fresh.has(x) && ["waiting", "permission"].includes(x.status.kind)).map((x) => ({ row, x })),
+        row.sessions.filter((x) => x.agent && !x.archived && !isSelf(x) && !fresh.has(x) && ["waiting", "permission"].includes(x.status.kind)).map((x) => ({ row, x })),
       );
       const reports = [
         ...changed.map(({ row, x }) => reportLines(row, x.status, x)),

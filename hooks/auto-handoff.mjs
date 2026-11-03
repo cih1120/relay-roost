@@ -10,7 +10,7 @@ import { beginSourceHandoff, handoffRole, recordTaskPane, markTaskHandoffUnknown
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { bindTask, hasOwnEntry, unbindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { GLOBAL_CONSOLE_TEXT, boundConsoleText, consoleRoleFor } from "./console-handoff-role.mjs";
-import { describeBackground, waitForBackground } from "./handoff-background.mjs";
+import { backgroundItems, backgroundSection, describeBackground, waitForBackground } from "./handoff-background.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
 import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
@@ -789,6 +789,31 @@ async function herdrHandoff(ctx) {
 // True while this session has live or unknown dispatches: the notice is printed and the caller ends the Stop without claiming,
 // consuming a trigger or starting anything. Automatic triggers repeat the same notice only once; a manual or cache one always speaks.
 // Only the dispatches decide: the waitForBackground deferral count never releases this.
+const SUBMIT = /console\.mjs['"]?\s+task\b[\s\S]*\b(?:run|report)\s+submit\b/;
+const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+/** The session handed in a run or report that the task accepted, and changed no file after it: a successor would have nothing to do. */
+export function deliveredWork(entries) {
+  const results = new Map();
+  for (const e of entries) {
+    if (e.type !== "user" || !Array.isArray(e.message?.content)) continue;
+    for (const part of e.message.content) if (part.type === "tool_result") results.set(part.tool_use_id, part);
+  }
+  let delivered = false;
+  for (const e of entries) {
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const part of e.message.content) {
+      if (part.type !== "tool_use") continue;
+      if (EDITS.has(part.name)) delivered = false;
+      else if (part.name === "Bash" && SUBMIT.test(String(part.input?.command ?? ""))) {
+        const result = results.get(part.id);
+        const output = typeof result?.content === "string" ? result.content : (result?.content ?? []).map((c) => c.text ?? "").join("");
+        if (result && !result.is_error && output.includes('"revision"')) delivered = true;
+      }
+    }
+  }
+  return delivered;
+}
+
 function holdForDispatch(session, st, quiet) {
   const notice = dispatchBlock(session);
   if (!notice) return false;
@@ -829,6 +854,13 @@ async function stop(input) {
     if (!manual && !cache) {
       if (optedOut() || cfg.enabled !== true || !m || throwaway(input.cwd)) return;
       if (m.used < cfg.ratio * m.window) return;
+    }
+    if (!manual) {
+      const term = terminalOf();
+      if (deliveredWork(entries) && !(term && continuesAsConsole(roleOf(term, session)))) {
+        if (fs.existsSync(eventFile(session))) updateEvent(session, { status: "held", held: "delivered" });
+        return tellUser("本 session 已交出成果（run／report submit），不自動換人；還要繼續做就用 /worktree-console:handoff 手動交棒。");
+      }
     }
     if (holdForDispatch(session, st, !manual && !cache)) return;
     delete st.dispatchNotice;
@@ -885,6 +917,9 @@ async function stop(input) {
   requireHandoff(input);
   if (!fs.readFileSync(note, "utf8").includes(APPENDIX)) {
     fs.appendFileSync(note, appendix({ reason, cwd: input.cwd, question: p.question, goal: p.goal }));
+    // With waitForBackground on, work still running when the deferrals ran out is named so the successor can look for its result.
+    const left = readConfig().waitForBackground ? backgroundItems(input.transcript_path) ?? [] : [];
+    if (left.length) fs.appendFileSync(note, backgroundSection(left));
   }
   const handoffNote = await runAfterNote(readConfig().afterNote, { note, session, cwd: input.cwd, task: currentScope().task ?? "" }, (afterNote) => updateEvent(session, { afterNote }));
   const presence = readPresence();
