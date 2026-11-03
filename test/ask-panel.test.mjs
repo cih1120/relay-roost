@@ -228,3 +228,32 @@ test("前幾輪已登記、這輪重提的問題 Stop 放行", (t) => {
   const plusNew = transcript(c, [prompt("嗯"), said("mod-polish 要不要併進整合分支？另外要不要今天部署？")]);
   assert.equal(c.run("stop", { transcript_path: plusNew }).out.decision, "block");
 });
+
+test("離線時任何 session 的選單都拒絕且不登記", (t) => {
+  for (const registered of [true, false]) {
+    const c = commander(t, { registered, enabled: registered, bound: registered });
+    fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true, since: "2026-11-03T23:10:00Z" }));
+    const output = c.run("pre-tool-use", menu()).out.hookSpecificOutput;
+    assert.equal(output.permissionDecision, "deny");
+    assert.match(output.permissionDecisionReason, /2026-11-03T23:10:00Z.*不開選單/);
+    assert.deepEqual(c.questions(), []);
+  }
+});
+
+test("使用者訊息先附離線提醒再附待回答提醒", (t) => {
+  const c = commander(t);
+  cli(c, ["question", "ask", "--text", "要選哪個", "--id", "q-offline"]);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
+  const text = c.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext;
+  assert.match(text, /^（中控台自動提醒）Morgan 目前標記離線/);
+  assert.ok(text.indexOf("owner online") < text.indexOf("任務待回答"));
+  const worker = commander(t, { registered: false, bound: false, enabled: false });
+  fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
+  assert.match(worker.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext, /owner online/);
+});
+
+test("自動訊息不附離線提醒", (t) => {
+  const c = commander(t);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
+  for (const prompt of ["（中控台自動提醒）繼續", "<worker>繼續</worker>"]) assert.equal(c.run("user-prompt", { prompt }).out, null);
+});

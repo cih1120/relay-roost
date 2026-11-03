@@ -467,3 +467,34 @@ test("headless（claude -p）session 不交棒", () => {
   const s = scenario([e], { config: ON });
   assert.equal(s.run("stop").out, "");
 });
+
+for (const [name, presence, cache] of [
+  ["離線時自動交棒寫完說明便暫停，不開接班對話", { offline: true }, false],
+  ["不交接也會暫停快取交棒", { noHandoff: true }, true],
+]) {
+  test(name, () => {
+    const entries = [user("做事"), reply(HAIKU, 150_000)];
+    if (cache) entries.push(user(CACHE_HANDOFF_TEXT), reply(HAIKU, 151_000));
+    const s = scenario(entries, { config: ON });
+    fs.mkdirSync(path.join(s.dir, "console"), { recursive: true });
+    fs.writeFileSync(path.join(s.dir, "console", "presence.json"), JSON.stringify(presence));
+    assert.equal(s.run("stop").json.decision, "block");
+    writeNote(s);
+    const result = s.run("stop");
+    assert.match(result.out, /不開接班對話/);
+    assert.deepEqual(s.calls(), []);
+    assert.equal(s.event().status, "held");
+    assert.equal(s.event().held, cache ? "no-handoff" : "offline");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.home, "sessions", `${s.session}.json`))).done, true);
+  });
+}
+
+test("離線仍允許手動交棒", async () => {
+  const s = scenario([user("<command-name>/worktree-console:handoff</command-name>"), reply(HAIKU, 10_000)]);
+  fs.mkdirSync(path.join(s.dir, "console"), { recursive: true });
+  fs.writeFileSync(path.join(s.dir, "console", "presence.json"), JSON.stringify({ offline: true }));
+  assert.equal(s.run("stop").json.decision, "block");
+  writeNote(s);
+  s.run("stop");
+  assert.ok(await closed(s));
+});

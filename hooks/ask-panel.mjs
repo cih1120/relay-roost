@@ -10,6 +10,7 @@ import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, writeJson } from ".
 import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
+import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const TEXT_MAX = 28;
@@ -100,6 +101,11 @@ function link(toolUseId, i, id) {
 }
 
 function preToolUse(input) {
+  const presence = readPresence();
+  if (presence.offline && input.tool_name === "AskUserQuestion") {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Morgan 離線（自 ${presence.since ?? "不明"}）：不開選單。照每題的建議做（推送、部署等對外動作仍等她），並用 task question ask 登記題目與建議，她回來再看。` } }));
+    return;
+  }
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
   menuEntries(input).forEach((q, i) => {
@@ -145,8 +151,12 @@ function userPrompt(input) {
   if (!prompt || prompt.startsWith("（中控台") || prompt.startsWith("<")) return;
   const target = askTarget(input.session_id);
   const open = target?.questions.filter((q) => q.status === "open") ?? [];
-  if (open.length === 0) return;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: reminderText(target.root, open) } }));
+  const presence = readPresence();
+  const context = [];
+  if (presence.offline) context.push(`（中控台自動提醒）Morgan 目前標記離線（自 ${presence.since ?? "不明"}）。如果這則訊息是她本人送的，先執行 \`node ${quote(CONSOLE_SCRIPT)} owner online\` 再回她；是 worker 或自動訊息就維持離線。`);
+  if (open.length) context.push(reminderText(target.root, open));
+  if (!context.length) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context.join("\n") } }));
 }
 
 function proseLines(text) {

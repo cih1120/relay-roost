@@ -588,3 +588,30 @@ test("keepaliveStep 預設查詢：用 session id 問 dispatch_runtime；沒設�
   delete noId[0].sessions[0].agent.sessionId;
   assert.deepEqual(run(noId, toolFile).actions.map((a) => a.type), ["handoff"], "no id to ask with: the Stop hook, which has one, decides");
 });
+
+test("離線抑制交棒但保留續命", () => {
+  const home = homes();
+  const dir = world([]);
+  inWorld(dir, home, () => {
+    const file = path.join(home.WORKTREE_CONSOLE_HOME, "presence.json");
+    for (const presence of [{ offline: true }, { noHandoff: true }]) {
+      fs.writeFileSync(file, JSON.stringify(presence));
+      const now = Date.now();
+      const since = now - KEEPALIVE_AFTER_MS;
+      const waiting = { id: "A", n: 1, text: QUESTION, since };
+      const rows = rowsOf([waiting]);
+      const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => null };
+      const ping = keepaliveStep(rows, {}, now, opts);
+      assert.deepEqual(ping.actions.map((a) => a.type), ["keepalive"]);
+      const replied = rowsOf([{ ...waiting, prompt: KEEPALIVE_TEXT, since: now }]);
+      const kept = keepaliveStep(replied, ping.state, now + MIN, opts);
+      assert.deepEqual(kept.actions.map((a) => a.type), ["kept"]);
+      const held = keepaliveStep(replied, kept.state, now + KEEPALIVE_AFTER_MS, opts);
+      assert.deepEqual(held.actions, []);
+      assert.equal(held.state[pane("A")].phase, "kept");
+      fs.writeFileSync(file, JSON.stringify({ offline: false, noHandoff: false }));
+      const resumed = keepaliveStep(replied, held.state, now + KEEPALIVE_AFTER_MS + MIN, opts);
+      assert.deepEqual(resumed.actions.map((a) => a.type), ["handoff"]);
+    }
+  });
+});

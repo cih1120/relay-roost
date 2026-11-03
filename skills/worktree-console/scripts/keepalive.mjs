@@ -3,6 +3,7 @@ import { CACHE_HANDOFF_TEXT } from "../../../hooks/auto-handoff.mjs";
 import { dispatchBlock } from "../../../hooks/handoff-dispatch.mjs";
 import { KEEPALIVE_REPLY, KEEPALIVE_TEXT, sessionTag, sessionTranscript, takeoverPrompt, watcherPrompt } from "./lib.mjs";
 import { readCommanderScope } from "./commander-scope.mjs";
+import { readPresence } from "./presence.mjs";
 
 // The prompt cache lives an hour from the last model call; 10 minutes are left for polling and writing the handoff note.
 export const KEEPALIVE_AFTER_MS = 50 * 60 * 1000;
@@ -93,6 +94,7 @@ export function keepaliveStep(
   const actions = [];
   const lines = [];
   const seen = new Set();
+  const presence = readPresence();
   for (const row of rows) {
     for (const session of row.sessions) {
       if (!scope.mutation({ handle: session.handle, cwd: row.path, agent: session.agent }).ok) continue;
@@ -125,7 +127,7 @@ export function keepaliveStep(
           if (blocked) {
             if (!rec.dispatchSince) lines.push(`[${tag}] 快取交棒暫緩：本 session 有外派在跑，跑完才會送出（快取可能先到期）\n${blocked}`);
             rec = { ...rec, sessionId: agent.sessionId ?? rec.sessionId ?? null, dispatchSince: rec.dispatchSince ?? now };
-          } else {
+          } else if (!presence.offline && !presence.noHandoff) {
             const { dispatchSince, ...open } = rec;
             rec = { ...open, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };
             actions.push({ type: "handoff", row, session, tag, text: CACHE_HANDOFF_TEXT, tokens });

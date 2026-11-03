@@ -14,6 +14,7 @@ import { describeBackground, waitForBackground } from "./handoff-background.mjs"
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "./handoff-dispatch.mjs";
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
 import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
+import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -886,6 +887,13 @@ async function stop(input) {
     fs.appendFileSync(note, appendix({ reason, cwd: input.cwd, question: p.question, goal: p.goal }));
   }
   const handoffNote = await runAfterNote(readConfig().afterNote, { note, session, cwd: input.cwd, task: currentScope().task ?? "" }, (afterNote) => updateEvent(session, { afterNote }));
+  const presence = readPresence();
+  if (!p.manual && (presence.offline || presence.noHandoff) && !resumeProtection) {
+    st.done = true;
+    writeJson(stateFile(session), st);
+    updateEvent(session, { status: "held", held: presence.offline ? "offline" : "no-handoff" });
+    return tellUser(`Morgan 離線／要求不交接：交棒說明已寫好 ${handoffNote}，不開接班對話。她回來後再決定。`);
+  }
   const term = terminalOf();
   const oldHandle = term?.handle;
   // The last chance to refuse: flag first so no dispatch can register, then the query. A resumed close starts no successor.
