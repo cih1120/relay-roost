@@ -199,6 +199,11 @@ function textOf(content) {
   return content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n");
 }
 
+/** A prompt a person sent: not meta, a sidechain, a tool result, or a system-sourced user entry such as a background task notification. */
+export const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && e.promptSource !== "system"
+  && (e.origin?.kind == null || e.origin.kind === "human") && textOf(e.message?.content).trim() !== ""
+  && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result"));
+
 // The last `/relay-roost:handoff` (or legacy `/worktree-console:handoff`) the user typed (a bare `/handoff` may be another doc-only skill; or this plugin's handoff skill the model loaded; a bare or other-plugin `handoff` skill is not a relay request), by entry uuid.
 export function manualTrigger(entries) {
   let hit = null;
@@ -791,23 +796,24 @@ async function herdrHandoff(ctx) {
 // Only the dispatches decide: the waitForBackground deferral count never releases this.
 const SUBMIT = /console\.mjs['"]?\s+task\b[\s\S]*\b(?:run|report)\s+submit\b/;
 const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
-/** The session handed in a run or report that the task accepted, and changed no file after it: a successor would have nothing to do. */
+/** The tool_use id of the run or report hand-in the task accepted, when no file change or new user prompt came after it; else null. */
 export function deliveredWork(entries) {
   const results = new Map();
   for (const e of entries) {
     if (e.type !== "user" || !Array.isArray(e.message?.content)) continue;
     for (const part of e.message.content) if (part.type === "tool_result") results.set(part.tool_use_id, part);
   }
-  let delivered = false;
+  let delivered = null;
   for (const e of entries) {
+    if (realPrompt(e)) delivered = null;
     if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
     for (const part of e.message.content) {
       if (part.type !== "tool_use") continue;
-      if (EDITS.has(part.name)) delivered = false;
+      if (EDITS.has(part.name)) delivered = null;
       else if (part.name === "Bash" && SUBMIT.test(String(part.input?.command ?? ""))) {
         const result = results.get(part.id);
         const output = typeof result?.content === "string" ? result.content : (result?.content ?? []).map((c) => c.text ?? "").join("");
-        if (result && !result.is_error && output.includes('"revision"')) delivered = true;
+        if (result && !result.is_error && output.includes('"revision"')) delivered = part.id;
       }
     }
   }
@@ -857,8 +863,11 @@ async function stop(input) {
     }
     if (!manual) {
       const term = terminalOf();
-      if (deliveredWork(entries) && !(term && continuesAsConsole(roleOf(term, session)))) {
+      const handIn = deliveredWork(entries);
+      if (handIn && !(term && continuesAsConsole(roleOf(term, session)))) {
         if (fs.existsSync(eventFile(session))) updateEvent(session, { status: "held", held: "delivered" });
+        if (st.deliveredNotice === handIn) return;
+        writeJson(stateFile(session), { ...st, deliveredNotice: handIn });
         return tellUser("本 session 已交出成果（run／report submit），不自動換人；還要繼續做就用 /worktree-console:handoff 手動交棒。");
       }
     }

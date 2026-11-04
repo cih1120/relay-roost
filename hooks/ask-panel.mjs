@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, writeJson } from "./auto-handoff.mjs";
+import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, realPrompt, writeJson } from "./auto-handoff.mjs";
 import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
@@ -242,8 +242,6 @@ const alreadyOpen = (questions, asked) => {
 };
 
 const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n") : "");
-const realPrompt = (e) => e.type === "user" && !e.isMeta && !e.isSidechain && textOf(e.message?.content).trim() !== ""
-  && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result"));
 
 const toolUses = (entries) => entries.flatMap((e) => (e.type === "assistant" && Array.isArray(e.message?.content) ? e.message.content.filter((p) => p.type === "tool_use") : []));
 const toolResults = (entries) => new Map(entries.flatMap((e) => (e.type === "user" && Array.isArray(e.message?.content) ? e.message.content.filter((p) => p.type === "tool_result").map((p) => [p.tool_use_id, p]) : [])));

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson } from "./auto-handoff.mjs";
+import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, realPrompt } from "./auto-handoff.mjs";
 import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { outwardEntries, recordOutward } from "../skills/worktree-console/scripts/task-outward.mjs";
@@ -55,9 +55,6 @@ function postToolUse(input) {
   recordOutward(target.root, { id, command: command.slice(0, COMMAND_MAX), at: new Date().toISOString(), session, settled: null });
 }
 
-const textOf = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") : "");
-const realPrompt = (entry) => entry.type === "user" && !entry.isMeta && !entry.isSidechain && textOf(entry.message?.content).trim() !== ""
-  && !(Array.isArray(entry.message?.content) && entry.message.content.some((part) => part.type === "tool_result"));
 
 /** When the last real user prompt of this transcript was; null for old transcripts with no timestamps. */
 export function lastPromptAt(entries) {

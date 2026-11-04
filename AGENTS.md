@@ -80,7 +80,7 @@ are English.
 
 - `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設每次新產生；只有明給 `--id`（限 `[A-Za-z0-9_-]`）才把重送當同一則、不再送。送出與改寫訊息檔前先以 O_EXCL 建 `<id>.sending` 認領，notify 與 watcher 只有持有者能送或標 delivered，30 秒以上的認領視為已死、可接手。
 - watcher 每輪先把綁定任務（經 `taskIdentity`）的 pending 訊息以 `[收件匣]` 印給總指揮、標 delivered 並結束；變化與未回答清單排除自己的分頁（paneKey 或 handle）。herdr 版「watcher 回報總指揮自己」的事故未能在測試夾具重現，排除是防禦性的。
-- auto-handoff：自動觸發（門檻或快取）時，本 session 已有成功的 `task run submit`／`report submit`（tool_result 非錯誤且含 `"revision"`）且之後沒有 Edit／Write／MultiEdit／NotebookEdit，就不換人、只提示；綁定任務的總指揮不適用，手動交棒照常。`waitForBackground` 開啟時交棒說明附「交棒時仍在跑的背景工作」。測試在 `test/task-inbox.test.mjs`、`test/auto-handoff-background.test.mjs`。
+- auto-handoff：自動觸發（門檻或快取）時，本 session 已有成功的 `task run submit`／`report submit`（tool_result 非錯誤且含 `"revision"`）且之後沒有 Edit／Write／MultiEdit／NotebookEdit 也沒有真人訊息，就不換人、只提示（同一次交出只提示一次）；綁定任務的總指揮不適用，手動交棒照常。`waitForBackground` 開啟時交棒說明附「交棒時仍在跑的背景工作」。測試在 `test/task-inbox.test.mjs`、`test/auto-handoff-background.test.mjs`。
 
 ## Ask panel (fork)
 
@@ -96,7 +96,7 @@ are English.
 - `hooks/outward-check.mjs` 在總指揮 push 或合併 PR 後留下待結案紀錄：設定 `${AUTO_HANDOFF_HOME}/config.json` 的 `outwardCheck.enabled`（`enable|disable|status`，預設關）；條件與 ask-panel 相同（herdr pane、`consoleRoleFor` bound、`taskIdentity`、有 `task-state.json`），任何失敗放行。
 - PostToolUse（matcher `Bash`）：命令含 `git push`（同段有 `--dry-run` 不算）或 `gh pr merge`／`glab mr merge`、且 `tool_response` 不是錯誤時，寫 `<task>/.console/outward/<id>.json`，`id` 為 sha256(session＋tool_use_id) 前 12 位十六進位，內容 `{id,command（前 300 字）,at,session,settled:null}`。
 - `console.mjs task outward list` 列未結案動作；`task outward settle --id <id> (--item|--report|--authorization <id>|--none <理由>)` 先純讀確認引用存在，再只把 `settled` 寫回該動作檔案，不改 `task-state.json`。
-- Stop：除非 `stop_hook_active`，同 session 有最後一則真人訊息之後（沒有時間就用全部）的未結案動作就擋一次，列出每筆與確切 settle 指令；面板其他寫入不結案。
+- Stop：除非 `stop_hook_active`，同 session 有最後一則真人訊息（`auto-handoff.mjs` 的 `realPrompt`，背景任務通知等 `promptSource: "system"` 不算，ask-panel 共用）之後（沒有時間就用全部）的未結案動作就擋一次，列出每筆與確切 settle 指令；面板其他寫入不結案。
 - 測試在 `test/outward-check.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
 
 ## Commander actions (fork)

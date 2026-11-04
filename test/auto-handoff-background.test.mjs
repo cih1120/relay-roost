@@ -244,3 +244,20 @@ test("交出成果後手動交棒照常", () => {
   const s = rig([user("做事"), submit("toolu_s"), submitted("toolu_s"), user("<command-name>/worktree-console:handoff</command-name>"), reply(100_000)]);
   assert.ok(s.run().json?.reason?.includes("交棒說明"));
 });
+
+test("交出後使用者又下新指令（之後用 Bash 繼續做）：自動交棒照常", () => {
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s"), user("再幫我修一下測試")));
+  assert.ok(s.run().json?.reason?.includes("交棒說明"));
+});
+
+test("交出後只來了背景任務通知：仍算已交出", () => {
+  const late = { ...notification("toolu_b", "completed"), origin: { kind: "task-notification" }, promptSource: "system" };
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s"), late));
+  assert.match(s.run().json?.systemMessage ?? "", /已交出成果/);
+});
+
+test("已交出的提示同一次交出只印一次", () => {
+  const s = rig(base(submit("toolu_s"), submitted("toolu_s")));
+  assert.match(s.run().json?.systemMessage ?? "", /已交出成果/);
+  assert.equal(s.run().json?.systemMessage, undefined);
+});

@@ -105,3 +105,11 @@ test("disabled means no hook output at all", (t) => {
   assert.equal(stop.out, null);
   assert.deepEqual(task.entries(), []);
 });
+
+test("a background task notification is not a user prompt", async () => {
+  const { lastPromptAt } = await import("../hooks/outward-check.mjs");
+  const prompt = { type: "user", timestamp: "2026-11-04T01:00:00Z", origin: { kind: "human" }, promptSource: "typed", message: { role: "user", content: "push 吧" } };
+  const notice = { type: "user", timestamp: "2026-11-04T01:05:00Z", origin: { kind: "task-notification" }, promptSource: "system", message: { role: "user", content: "<task-notification>done</task-notification>" } };
+  const peer = { type: "user", timestamp: "2026-11-04T01:06:00Z", origin: { kind: "peer" }, promptSource: "system", message: { role: "user", content: "FYI" } };
+  assert.equal(lastPromptAt([prompt, notice, peer]), Date.parse(prompt.timestamp));
+});
