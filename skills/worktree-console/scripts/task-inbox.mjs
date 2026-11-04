@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { herdr } from "../../../hooks/auto-handoff.mjs";
 import { scopePaths, taskIdentity } from "./commander-scope.mjs";
 import { taskFolderReason } from "./task-home.mjs";
@@ -24,12 +24,41 @@ export function pendingInbox(task) {
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
-export function markDelivered(task, id, delivered) {
+// Whoever holds `<id>.sending` is the only one who may send the message or rewrite its file; a claim older
+// than CLAIM_MS belongs to a sender that died and is taken over.
+const CLAIM_MS = 30_000;
+export function claimMessage(task, id) {
+  const claim = path.join(inboxDir(task), `${id}.sending`);
+  const take = () => { try { fs.writeFileSync(claim, `${process.pid}\n`, { flag: "wx" }); return true; } catch { return false; } };
+  if (!take()) {
+    try { if (Date.now() - fs.statSync(claim).mtimeMs < CLAIM_MS) return null; } catch {}
+    const stale = `${claim}.${randomUUID()}.stale`;
+    try { fs.renameSync(claim, stale); fs.rmSync(stale, { force: true }); } catch {}
+    if (!take()) return null;
+  }
+  return () => fs.rmSync(claim, { force: true });
+}
+
+function markDelivered(task, id, delivered) {
   const file = path.join(inboxDir(task), `${id}.json`);
   const message = readMessage(file);
   if (!message || message.delivered) return false;
   writeAtomic(file, { ...message, delivered: { at: new Date().toISOString(), ...delivered } });
   return true;
+}
+
+/** The watcher's turn: every pending message nobody else is sending is marked delivered and returned for printing. */
+export function handOverInbox(task) {
+  const handed = [];
+  for (const { id } of pendingInbox(task)) {
+    const release = claimMessage(task, id);
+    if (!release) continue;
+    try {
+      const message = readMessage(path.join(inboxDir(task), `${id}.json`));
+      if (markDelivered(task, id, { via: "watcher" })) handed.push(message);
+    } finally { release(); }
+  }
+  return handed;
 }
 
 export const messageText = (message) => `[${message.line}] ${message.text}${message.report ? `（回報：${message.report}）` : ""}`;
@@ -54,31 +83,39 @@ export function currentCommanderPane(task, env = process.env) {
   return { pane: live[0].handle };
 }
 
-/** `console.mjs notify`: store first, then deliver once; a resent report with the same content is the same message. */
+/** `console.mjs notify`: store first, then deliver once; only an explicit `--id` makes a resend the same message. */
 export function notify({ dir, line, text, report, id }, env = process.env) {
   // A notes folder whose README points at the state folder stands for that state folder.
   const task = dir ? real(taskIdentity(real(dir) ?? dir, env)) : null;
   const reason = task ? taskFolderReason(task) : "找不到任務資料夾";
   if (reason) { console.log(`notify 失敗：${reason}`); return 1; }
   if (!line?.trim() || !text?.trim()) { console.log("用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>]"); return 1; }
-  const messageId = id ?? createHash("sha256").update(JSON.stringify([line, text, report ?? null])).digest("hex").slice(0, 16);
+  if (id !== undefined && !/^[\w-]+$/.test(id)) { console.log("notify 失敗：--id 只能用英數字、底線與連字號"); return 1; }
+  const messageId = id ?? `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
   const file = path.join(inboxDir(task), `${messageId}.json`);
-  let message = readMessage(file);
-  if (message?.delivered) { console.log(`已送達過（${message.delivered.at}，${message.delivered.pane ?? message.delivered.via}）`); return 0; }
+  if (readMessage(file)?.delivered) { const { delivered } = readMessage(file); console.log(`已送達過（${delivered.at}，${delivered.pane ?? delivered.via}）`); return 0; }
   try {
     fs.mkdirSync(inboxDir(task), { recursive: true });
-    message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null, attempts: [] };
-    writeAtomic(file, message);
   } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
-  const target = currentCommanderPane(task, env);
-  const sent = target.pane ? herdr(["agent", "prompt", target.pane, messageText(message)]) : null;
-  if (sent?.ok) {
-    markDelivered(task, messageId, { pane: target.pane, via: "prompt" });
-    console.log(`已送達總指揮（${target.pane}）`);
+  const release = claimMessage(task, messageId);
+  if (!release) { console.log("這則回報正在送出，已在任務收件匣，不重送"); return 0; }
+  try {
+    let message = readMessage(file);
+    if (message?.delivered) { console.log(`已送達過（${message.delivered.at}，${message.delivered.pane ?? message.delivered.via}）`); return 0; }
+    try {
+      message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null, attempts: [] };
+      writeAtomic(file, message);
+    } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
+    const target = currentCommanderPane(task, env);
+    const sent = target.pane ? herdr(["agent", "prompt", target.pane, messageText(message)]) : null;
+    if (sent?.ok) {
+      markDelivered(task, messageId, { pane: target.pane, via: "prompt" });
+      console.log(`已送達總指揮（${target.pane}）`);
+      return 0;
+    }
+    const why = target.reason ?? sent?.error?.code ?? "送出失敗";
+    writeAtomic(file, { ...message, attempts: [...message.attempts, { at: new Date().toISOString(), reason: why }] });
+    console.log(`已存進任務收件匣，總指揮的 watcher 會轉交（${why}）`);
     return 0;
-  }
-  const why = target.reason ?? sent?.error?.code ?? "送出失敗";
-  writeAtomic(file, { ...readMessage(file), attempts: [...(readMessage(file)?.attempts ?? []), { at: new Date().toISOString(), reason: why }] });
-  console.log(`已存進任務收件匣，總指揮的 watcher 會轉交（${why}）`);
-  return 0;
+  } finally { release(); }
 }

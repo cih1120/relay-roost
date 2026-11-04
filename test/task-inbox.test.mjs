@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { makeTask, consoleScript } from "./fixtures/task-cli.mjs";
-import { markDelivered, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+import { claimMessage, handOverInbox, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
 
 const fakeHerdr = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "worktree-console", "fake-herdr.mjs");
 
@@ -58,10 +58,10 @@ test("a stale pane from an older commander is never used", (t) => {
   assert.deepEqual(w.sends(), []);
 });
 
-test("resending the same report does not send twice", (t) => {
+test("resending a report under the same --id does not send twice", (t) => {
   const w = world(t);
-  assert.equal(w.notify(...REPORT).status, 0);
-  const again = w.notify(...REPORT);
+  assert.equal(w.notify(...REPORT, "--id", "r1").status, 0);
+  const again = w.notify(...REPORT, "--id", "r1");
   assert.equal(again.status, 0);
   assert.match(again.stdout, /已送達過/);
   assert.equal(w.sends().length, 1);
@@ -72,8 +72,55 @@ test("the watcher's inbox helpers hand each pending message over once", (t) => {
   const w = world(t, { status: "blocked" });
   w.notify(...REPORT);
   const [message] = pendingInbox(w.task.root);
-  assert.equal(markDelivered(w.task.root, message.id, { via: "watcher" }), true);
-  assert.equal(markDelivered(w.task.root, message.id, { via: "watcher" }), false);
+  assert.deepEqual(handOverInbox(w.task.root).map((entry) => entry.id), [message.id]);
+  assert.deepEqual(handOverInbox(w.task.root), []);
   assert.deepEqual(pendingInbox(w.task.root), []);
   assert.equal(w.messages()[0].delivered.via, "watcher");
+});
+
+test("the same sentence sent again after a redo is a new message unless --id names it", (t) => {
+  const w = world(t);
+  assert.equal(w.notify(...REPORT).status, 0);
+  const again = w.notify(...REPORT);
+  assert.match(again.stdout, /已送達總指揮/);
+  assert.equal(w.sends().length, 2);
+  assert.equal(w.messages().length, 2);
+});
+
+test("an --id that is not a plain name is refused before anything is written", (t) => {
+  const w = world(t);
+  const result = w.notify(...REPORT, "--id", "../escape");
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /--id/);
+  assert.equal(fs.existsSync(path.join(w.task.root, ".console", "escape.json")), false);
+  assert.equal(fs.existsSync(path.join(w.task.root, ".console", "inbox")), false);
+});
+
+test("a message another sender is delivering is neither sent by notify nor handed over by the watcher", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  const release = claimMessage(w.task.root, "r1");
+  assert.ok(release);
+  assert.equal(claimMessage(w.task.root, "r1"), null);
+  assert.deepEqual(handOverInbox(w.task.root), []);
+  fs.writeFileSync(path.join(w.task.home, "herdr", "state.json"), JSON.stringify({
+    panes: [{ pane_id: "w1:p9", tab_id: "w1:t9" }],
+    agents: [{ pane_id: "w1:p9", agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: "cmd-s" } }],
+  }));
+  const resent = w.notify(...REPORT, "--id", "r1");
+  assert.match(resent.stdout, /正在送/);
+  assert.deepEqual(w.sends(), []);
+  release();
+  assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
+  assert.deepEqual(handOverInbox(w.task.root), []);
+  assert.equal(w.messages()[0].delivered.via, "watcher");
+});
+
+test("a claim left behind by a crashed sender expires after 30 seconds", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  assert.ok(claimMessage(w.task.root, "r1"));
+  const old = new Date(Date.now() - 31_000);
+  fs.utimesSync(path.join(w.task.root, ".console", "inbox", "r1.sending"), old, old);
+  assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
 });

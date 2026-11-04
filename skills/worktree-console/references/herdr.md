@@ -70,4 +70,4 @@ herdr 自動交棒只在舊 session 已登記為中控台且綁定任務時，�
 
 ## worker 回報：`console.mjs notify`
 
-worker 交回報用 `node <console.mjs> notify --dir <任務正本資料夾> --line <工作線> --text <一句話> --report <報告路徑>`，不要在交接文件寫總指揮的 pane 代號。指令先把回報存進任務收件匣，再找目前登記、session 對得上的總指揮分頁送出；送不到時印出原因，總指揮的 watcher 下一輪會轉交。同一份回報重送不會送第二次。
+worker 交回報用 `node <console.mjs> notify --dir <任務正本資料夾> --line <工作線> --text <一句話> --report <報告路徑>`，不要在交接文件寫總指揮的 pane 代號。指令先把回報存進任務收件匣，再找目前登記、session 對得上的總指揮分頁送出；送不到時印出原因，總指揮的 watcher 下一輪會轉交。要讓重送不重複，給 `--id <名稱>`（英數字、底線、連字號）；不給 id 時每次都是新的一則。
