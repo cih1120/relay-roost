@@ -89,7 +89,10 @@ function pruneBackups(root, previousRevision) {
   }
 }
 function lock(root, fault = () => {}) {
-  const file = taskPath(root, ".console/transaction.lock", true);
+  return holdFile(taskPath(root, ".console/transaction.lock", true), { fault });
+}
+/** Holds `file` for this process until the returned release runs; a holder is replaced only once its process is gone. */
+export function holdFile(file, { fault = () => {} } = {}) {
   const owner = { pid: process.pid, start: processStart(), token: randomUUID() };
   if (!owner.start) fail("LOCK_IDENTITY", "無法核對程序啟動身分");
   const candidate = `${file}.${owner.token}.owner`;

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { herdr } from "../../../hooks/auto-handoff.mjs";
 import { scopePaths, taskIdentity } from "./commander-scope.mjs";
 import { taskFolderReason } from "./task-home.mjs";
+import { holdFile } from "./task-store.mjs";
 
 // A worker's report is written into the task before anyone tries to deliver it, so a stale pane id,
 // a commander stuck in a menu or a handoff in progress can delay it but never lose it.
@@ -24,26 +25,14 @@ export function pendingInbox(task) {
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
-// Whoever holds `<id>.sending` is the only one who may send the message or rewrite its file. The claim carries a
-// token so a sender releases only its own claim; one older than CLAIM_MS belongs to a sender that died and is taken over.
-const CLAIM_MS = 30_000;
+// Whoever holds `<id>.sending` is the only one who may send the message or rewrite its file. The claim is the task
+// transaction lock's kind: a sender releases only its own, and one is taken over only once its process is gone.
 export const SEND_TIMEOUT_MS = 20_000;
-export function claimMessage(task, id) {
-  const claim = path.join(inboxDir(task), `${id}.sending`);
-  const token = randomUUID();
-  const read = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return null; } };
-  const take = () => { try { fs.writeFileSync(claim, token, { flag: "wx" }); return true; } catch { return false; } };
-  if (!take()) {
-    const seen = read(claim);
-    try { if (Date.now() - fs.statSync(claim).mtimeMs < CLAIM_MS) return null; } catch {}
-    const stale = `${claim}.${token}.stale`;
-    try { fs.renameSync(claim, stale); } catch { return null; }
-    // Another taker replaced the stale claim between our read and rename: put its live claim back.
-    if (read(stale) !== seen) { try { fs.linkSync(stale, claim); } catch {} fs.rmSync(stale, { force: true }); return null; }
-    fs.rmSync(stale, { force: true });
-    if (!take()) return null;
-  }
-  return () => { if (read(claim) === token) fs.rmSync(claim, { force: true }); };
+export function claimMessage(task, id, fault) {
+  let release;
+  try { release = holdFile(path.join(inboxDir(task), `${id}.sending`), { fault }); }
+  catch (error) { if (error.code === "LOCKED") return null; throw error; }
+  return () => { try { release(); } catch (error) { if (error.code !== "ENOENT") throw error; } };
 }
 
 function markDelivered(task, id, delivered) {

@@ -113,6 +113,20 @@ test("identity prints the three ids and --sync aligns them", (t) => {
   assert.equal(identity().status, 0);
 });
 
+test("an older commander rerunning takeover does not announce itself over a newer one", (t) => {
+  const f = fixture(t); const file = path.join(f.notes, "README.md");
+  fs.writeFileSync(file, "home: /x｜現任總指揮：舊｜總指揮 v59\n現任總指揮 session：舊\n");
+  success(f.run("--notes", f.notes));
+  f.env.CLAUDE_CODE_SESSION_ID = "session-two";
+  success(f.run("--notes", f.notes));
+  const newer = fs.readFileSync(file, "utf8");
+  assert.match(newer, /總指揮 v61\n現任總指揮 session：session-two/);
+  f.env.CLAUDE_CODE_SESSION_ID = "session-one";
+  const older = f.run("--notes", f.notes);
+  assert.equal(older.status, 1, older.stdout);
+  assert.match(older.stdout, /筆記 README：失敗（已有較新的總指揮 v61，不改 README）/);
+  assert.equal(fs.readFileSync(file, "utf8"), newer);
+});
 test("--launch leaves the notes README to the new session", (t) => {
   const f = fixture(t); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
   fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, "[]");\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
@@ -129,9 +143,9 @@ test("a rerun with a new --name keeps the generation and renames", (t) => {
 });
 test("a Markdown task's generation lock left by a killed run is reclaimed", (t) => {
   const f = fixture(t);
-  const md = path.join(f.dir, "md-task"); fs.mkdirSync(path.join(md, ".console", "takeover.lock"), { recursive: true });
+  const md = path.join(f.dir, "md-task"); fs.mkdirSync(path.join(md, ".console"), { recursive: true });
   fs.writeFileSync(path.join(md, "board.md"), "## 待辦\n"); fs.writeFileSync(path.join(md, "README.md"), "# md\n");
-  fs.writeFileSync(path.join(md, ".console", "takeover.lock", "owner.json"), JSON.stringify({ pid: 999999, stamp: "gone" }));
+  fs.writeFileSync(path.join(md, ".console", "takeover.lock"), JSON.stringify({ pid: 999999, start: "gone", token: "dead" }));
   const result = spawnSync(process.execPath, [script, "takeover", "--dir", md, "--name", "md"], { env: f.env, encoding: "utf8" });
   assert.match(result.stdout, /代數：ok/, result.stdout);
   assert.equal(fs.existsSync(path.join(md, ".console", "takeover.lock")), false);
@@ -157,9 +171,9 @@ test("--launch names the new session with the generation its own takeover then t
 });
 test("two takeovers reclaiming the same dead Markdown lock never both hold it", (t) => {
   const f = fixture(t);
-  const md = path.join(f.dir, "md-race"); fs.mkdirSync(path.join(md, ".console", "takeover.lock"), { recursive: true });
+  const md = path.join(f.dir, "md-race"); fs.mkdirSync(path.join(md, ".console"), { recursive: true });
   fs.writeFileSync(path.join(md, "board.md"), "## 待辦\n"); fs.writeFileSync(path.join(md, "README.md"), "# md\n");
-  fs.writeFileSync(path.join(md, ".console", "takeover.lock", "owner.json"), JSON.stringify({ pid: 999999, stamp: "gone", token: "dead" }));
+  fs.writeFileSync(path.join(md, ".console", "takeover.lock"), JSON.stringify({ pid: 999999, start: "gone", token: "dead" }));
   const runs = ["s-a", "s-b"].map((session) => spawn(process.execPath, [script, "takeover", "--dir", md, "--name", "md"], { env: { ...f.env, CLAUDE_CODE_SESSION_ID: session } }));
   return Promise.all(runs.map((child) => new Promise((resolve) => child.on("exit", resolve)))).then(() => {
     const gens = JSON.parse(fs.readFileSync(path.join(md, ".console", "takeovers.json"), "utf8")).map((r) => r.gen).sort();

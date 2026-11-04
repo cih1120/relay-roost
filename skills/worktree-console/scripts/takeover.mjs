@@ -8,7 +8,7 @@ import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
 import { processStamp, readCommanderScope, scopePaths, scopeStatePath } from "./commander-scope.mjs";
-import { withTaskLock } from "./task-store.mjs";
+import { holdFile, withTaskLock } from "./task-store.mjs";
 import { consoleHome } from "./lib.mjs";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
@@ -94,37 +94,27 @@ export function identityCommand({ sync = false }, env = process.env) {
   catch (error) { console.log(`同步失敗：${error.message}`); return 1; }
 }
 
-// Markdown tasks have no transaction lock. The owner file names this run; a dead owner's lock is taken over by renaming it
-// away first, so of two runs reclaiming the same lock only one wins, and a run removes the lock only while it is still its own.
-function ownerAlive(owner) {
-  if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 1) return false;
-  const stamp = processStamp(owner.pid);
-  if (stamp) return stamp === owner.stamp;
-  try { process.kill(owner.pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+// Allocating a generation and announcing it in the README share one lock: the task transaction lock, or for a Markdown
+// task a file lock of the same kind, taken over only once its holder's process is gone.
+function underGenerationLock(task, action) {
+  if (fs.existsSync(path.join(task, "task-state.json"))) return withTaskLock(task, () => action());
+  const lock = path.join(task, ".console", "takeover.lock");
+  let release;
+  try { release = holdFile(lock); }
+  catch (error) { throw error.code === "LOCKED" ? new Error(`另一個 takeover 正在分配代數（${error.message}）；確定沒有在跑就 rm ${lock}`) : error; }
+  try { return action(); } finally { release(); }
 }
-function takeLock(lock) {
-  const token = randomUUID();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      fs.mkdirSync(lock);
-      fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid), token }));
-      return () => {
-        try { if (JSON.parse(fs.readFileSync(path.join(lock, "owner.json"), "utf8")).token !== token) return; } catch { return; }
-        fs.rmSync(lock, { recursive: true, force: true });
-      };
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      let owner = null;
-      try { owner = JSON.parse(fs.readFileSync(path.join(lock, "owner.json"), "utf8")); } catch {}
-      let young = false;
-      try { young = !owner && Date.now() - fs.statSync(lock).mtimeMs < 30_000; } catch (stat) { if (stat.code === "ENOENT") continue; throw stat; }
-      if (ownerAlive(owner) || young) throw new Error(`另一個 takeover 正在分配代數（${owner ? `pid ${owner.pid}` : "剛建立"}）；確定沒有在跑就 rm -r ${lock}`);
-      const stale = `${lock}.stale-${randomUUID()}`;
-      try { fs.renameSync(lock, stale); } catch (taken) { if (taken.code === "ENOENT") continue; throw taken; }
-      fs.rmSync(stale, { recursive: true, force: true });
-    }
-  }
-  throw new Error(`無法取得代數鎖 ${lock}`);
+const receiptsFile = (task) => path.join(task, ".console", "takeovers.json");
+function readReceipts(task) {
+  const file = receiptsFile(task);
+  const receipts = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+  if (!Array.isArray(receipts) || receipts.some((r) => !Number.isSafeInteger(r.gen) || r.gen < 1)) throw new Error("takeovers.json 格式不符");
+  return receipts;
+}
+function notedGeneration(notes) {
+  if (!notes) return 0;
+  try { return Number(/總指揮 v(\d+)/.exec(fs.readFileSync(path.join(notes, "README.md"), "utf8").split("\n")[0])?.[1] || 0); }
+  catch (error) { if (error.code !== "ENOENT") throw error; return 0; }
 }
 
 export async function takeover({ dir, notes, name, launch = false }, env = process.env) {
@@ -165,37 +155,23 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
     step("代數", () => {
       base = (name ?? shortName(notes ? notesLabel(notes) : taskTitle(task) || path.basename(task))).trim();
       if (!base) throw new Error("名稱是空的");
-      const folder = path.join(task, ".console");
-      fs.mkdirSync(folder, { recursive: true });
-      const allocate = () => {
-        const file = path.join(folder, "takeovers.json");
-        const receipts = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-        if (!Array.isArray(receipts) || receipts.some((r) => !Number.isSafeInteger(r.gen) || r.gen < 1)) throw new Error("takeovers.json 格式不符");
+      fs.mkdirSync(path.join(task, ".console"), { recursive: true });
+      underGenerationLock(task, () => {
+        const receipts = readReceipts(task);
         const existing = session && receipts.find((r) => r.session === session && r.pane === pane && r.socket === env.HERDR_SOCKET_PATH && r.scope === (env.HERDR_SESSION ?? ""));
         if (existing) {
           gen = existing.gen;
           tabName = name === undefined ? existing.name : `${base}｜總指揮 v${gen}`;
-          if (tabName !== existing.name) { existing.name = tabName; atomic(file, JSON.stringify(receipts, null, 2) + "\n"); }
+          if (tabName !== existing.name) { existing.name = tabName; atomic(receiptsFile(task), JSON.stringify(receipts, null, 2) + "\n"); }
           return;
         }
-        let noted = 0;
-        if (notes) {
-          try { noted = Number(/總指揮 v(\d+)/.exec(fs.readFileSync(path.join(notes, "README.md"), "utf8").split("\n")[0])?.[1] || 0); }
-          catch (error) { if (error.code !== "ENOENT") throw error; }
-        }
-        gen = 1 + Math.max(0, noted, ...receipts.map((r) => r.gen), ...openGenerations(snapshot(), base));
+        gen = 1 + Math.max(0, notedGeneration(notes), ...receipts.map((r) => r.gen), ...openGenerations(snapshot(), base));
         tabName = `${base}｜總指揮 v${gen}`;
         // The launched session runs takeover itself and arrives at this same number; the launcher only names it.
         if (launch) return;
         receipts.push({ gen, session, pane, socket: env.HERDR_SOCKET_PATH, scope: env.HERDR_SESSION ?? "", at: new Date().toISOString(), name: tabName });
-        atomic(file, JSON.stringify(receipts, null, 2) + "\n");
-      };
-      if (fs.existsSync(path.join(task, "task-state.json"))) withTaskLock(task, allocate);
-      else {
-        const lock = path.join(folder, "takeover.lock");
-        const release = takeLock(lock);
-        try { allocate(); } finally { release(); }
-      }
+        atomic(receiptsFile(task), JSON.stringify(receipts, null, 2) + "\n");
+      });
     });
     if (tabName && !launch) step("分頁名稱", () => {
       const fresh = snapshot();
@@ -207,7 +183,12 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
       if (!result.ok) throw new Error(result.error?.code ?? "分頁改名失敗");
     });
     step("筆記 README", () => !notes ? "略過（未指定 --notes）" : !tabName ? "略過（代數未確認）" : launch ? "略過（新 session 接手時由它的 takeover 寫入）"
-      : !verified ? "略過（身分未核對，不宣告新任）" : updateNotes(notes, tabName, gen, session, pane));
+      : !verified ? "略過（身分未核對，不宣告新任）" : underGenerationLock(task, () => {
+        // A rerun keeps its old receipt, so an older commander could otherwise announce itself over a newer one.
+        const newest = Math.max(notedGeneration(notes), ...readReceipts(task).map((r) => r.gen));
+        if (newest > gen) throw new Error(`已有較新的總指揮 v${newest}，不改 README`);
+        return updateNotes(notes, tabName, gen, session, pane);
+      }));
     if (!launch) step("watcher", () => {
       const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
       const file = scopeStatePath(consoleHome(), "watcher.json", scope);

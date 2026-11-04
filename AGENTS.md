@@ -72,13 +72,13 @@ are English.
 
 ## Takeover (fork)
 
-- `console.mjs takeover --dir <任務> [--notes] [--name] [--launch]`（`takeover.mjs`）逐步印收據、最後一行 `takeover-receipt`，可重跑：同 session＋pane 沿用代數（換 `--name` 只改名）；代數在任務交易鎖（Markdown 任務用帶 owner token 的 `.console/takeover.lock`，死掉的擁有者以改名搶占回收）內取 max(分頁、筆記 README、`.console/takeovers.json`)+1。只改沒有其他 pane 的本分頁；前任分頁只列出，絕不關閉。
+- `console.mjs takeover --dir <任務> [--notes] [--name] [--launch]`（`takeover.mjs`）逐步印收據、最後一行 `takeover-receipt`，可重跑：同 session＋pane 沿用代數（換 `--name` 只改名）；代數在任務交易鎖（Markdown 任務用同一種檔案鎖 `.console/takeover.lock`，`task-store.mjs` 的 `holdFile`：擁有者程序確定不在才回收，回收在該 inode 專屬仲裁下重驗身分）內取 max(分頁、筆記 README、`.console/takeovers.json`)+1；寫筆記 README 也在同一把鎖內，鎖內重讀收據與 README，已有較新代數就拒寫（沿用舊收據重跑的前任也一樣）。只改沒有其他 pane 的本分頁；前任分頁只列出，絕不關閉。
 - 綁定比對任務與 session id；「身分核對」要求登記檔、herdr agent session、本 session 三者一致，herdr 落後時送 `pane report-agent-session`（pane id 在前），仍不一致就失敗並印三個值，筆記 README 第 1、2 行只在核對通過後改（只改固定格式）。`--launch` 不寫收據、不改分頁與筆記，交給被啟動的 session 自己的 takeover。`console.mjs identity [--sync]` 單獨核對／修復；`checkMutation` 與總指揮動作的身分拒絕訊息附三個值。
 - 測試在 `test/takeover.test.mjs`（fake herdr 的 `pane report-agent-session`，`FAKE_HERDR_STALE_SESSION` 模擬 herdr 不跟上）。
 
 ## Worker inbox (fork)
 
-- `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設每次新產生；只有明給 `--id`（限 `[A-Za-z0-9_-]`）才把重送當同一則、不再送。送出與改寫訊息檔前先以 O_EXCL 建 `<id>.sending` 認領，notify 與 watcher 只有持有者能送或標 delivered，認領檔存一次性 token，只刪自己的認領；30 秒以上的認領視為已死、可接手（改名後內容不符就放回）；送進 herdr 限 20 秒。
+- `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設每次新產生；只有明給 `--id`（限 `[A-Za-z0-9_-]`）才把重送當同一則、不再送。送出與改寫訊息檔前先取得 `<id>.sending` 認領（與任務交易鎖同一個 `holdFile`），notify 與 watcher 只有持有者能送或標 delivered，只釋放自己的認領；認領只在持有程序確定不在時接手，不依逾時；送進 herdr 限 20 秒。
 - watcher 每輪先把綁定任務（經 `taskIdentity`）的 pending 訊息以 `[收件匣]` 印給總指揮、標 delivered 並結束；變化與未回答清單排除自己的分頁（paneKey 或 handle）；沒綁任務時自己的分頁本來就藏起來，綁定任務時才靠這個排除（`test/commander-scope.test.mjs` 以綁定總指揮在 main checkout 變異常重現）。
 - auto-handoff：自動觸發（門檻或快取）時，本 session 已有成功的 `task run submit`／`report submit`（tool_result 非錯誤且含 `"revision"`）且之後沒有 Edit／Write／MultiEdit／NotebookEdit 也沒有真人訊息，就不換人、只提示（同一次交出只提示一次）；綁定任務的總指揮不適用，手動交棒照常。`waitForBackground` 開啟時交棒說明附「交棒時仍在跑的背景工作」。測試在 `test/task-inbox.test.mjs`、`test/auto-handoff-background.test.mjs`。
 

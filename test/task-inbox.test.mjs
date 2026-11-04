@@ -116,25 +116,35 @@ test("a message another sender is delivering is neither sent by notify nor hande
   assert.equal(w.messages()[0].delivered.via, "watcher");
 });
 
-test("a claim left behind by a crashed sender expires after 30 seconds", (t) => {
+// What a sender killed mid-send leaves: a claim naming a process that no longer exists.
+const deadClaim = (w, id) => fs.writeFileSync(path.join(w.task.root, ".console", "inbox", `${id}.sending`), JSON.stringify({ pid: 999999, start: "gone", token: "dead" }));
+
+test("a claim left behind by a crashed sender is taken over", (t) => {
   const w = world(t, { status: "blocked" });
   w.notify(...REPORT, "--id", "r1");
-  assert.ok(claimMessage(w.task.root, "r1"));
-  const old = new Date(Date.now() - 31_000);
-  fs.utimesSync(path.join(w.task.root, ".console", "inbox", "r1.sending"), old, old);
+  deadClaim(w, "r1");
   assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
 });
 
-test("a sender whose expired claim was taken over does not release the new holder's claim", (t) => {
+test("a live sender's claim is never taken over, however old", (t) => {
   const w = world(t, { status: "blocked" });
   w.notify(...REPORT, "--id", "r1");
-  const late = claimMessage(w.task.root, "r1");
-  const old = new Date(Date.now() - 31_000);
+  const live = claimMessage(w.task.root, "r1");
+  const old = new Date(Date.now() - 3_600_000);
   fs.utimesSync(path.join(w.task.root, ".console", "inbox", "r1.sending"), old, old);
-  const current = claimMessage(w.task.root, "r1");
-  assert.ok(current);
-  late();
+  assert.deepEqual(handOverInbox(w.task.root), []);
+  live();
+});
+
+test("of two senders reclaiming the same dead claim only one holds it, and a third cannot slip in", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  deadClaim(w, "r1");
+  let first;
+  const second = claimMessage(w.task.root, "r1", (point) => { if (point === "beforeReclaim" && !first) first = claimMessage(w.task.root, "r1"); });
+  assert.ok(first);
+  assert.equal(second, null);
   assert.equal(claimMessage(w.task.root, "r1"), null);
-  current();
+  first();
   assert.ok(claimMessage(w.task.root, "r1"));
 });
