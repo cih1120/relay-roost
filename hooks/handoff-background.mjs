@@ -51,7 +51,7 @@ export function backgroundItems(file) {
     if (Array.isArray(content)) {
       for (const b of content) {
         if (b?.type === "tool_use" && b.id && STARTERS.has(b.name) && flag(b.input?.run_in_background)) {
-          running.set(b.id, { id: b.id, tool: b.name, label: String(b.input?.description || b.input?.command || b.input?.prompt || "").replace(/\s+/g, " ").slice(0, 120) });
+          running.set(b.id, { id: b.id, tool: b.name, label: String(b.input?.description ?? "").replace(/\s+/g, " ").slice(0, 120) });
         }
       }
     }

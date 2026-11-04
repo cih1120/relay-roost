@@ -261,3 +261,11 @@ test("已交出的提示同一次交出只印一次", () => {
   assert.match(s.run().json?.systemMessage ?? "", /已交出成果/);
   assert.equal(s.run().json?.systemMessage, undefined);
 });
+
+test("背景工作清單只用 description，不把 command 或 prompt 抄進交棒說明", async () => {
+  const { backgroundItems } = await import("../hooks/handoff-background.mjs");
+  const file = path.join(tmp, `items-${++seq}.jsonl`);
+  const bare = assistant([{ type: "tool_use", id: "toolu_k", name: "Bash", input: { command: "TOKEN=sk-secret curl x", run_in_background: true } }], 400_000);
+  fs.writeFileSync(file, [user("做事"), bare].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  assert.deepEqual(backgroundItems(file).map((item) => item.label), [""]);
+});
