@@ -56,11 +56,14 @@ test("README and decision-notes are never touched", (t) => {
   assert.deepEqual(fs.readdirSync(notes).sort(), ["README.md", "decision-notes.md", "panel-status.md"]);
 });
 
-test("notes-sync clears temp files a killed run left behind", (t) => {
+test("notes-sync clears temp files a killed run left behind and keeps a running writer's", (t) => {
   const task = makeTask(t);
   const notes = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-notes-tmp-"));
   t.after(() => fs.rmSync(notes, { recursive: true, force: true }));
   fs.writeFileSync(path.join(notes, ".panel-status-dead.tmp"), "half");
+  const old = new Date(Date.now() - 11 * 60_000);
+  fs.utimesSync(path.join(notes, ".panel-status-dead.tmp"), old, old);
+  fs.writeFileSync(path.join(notes, ".panel-status-writing.tmp"), "half");
   assert.equal(cli(task, ["notes-sync", "--notes", notes]).status, 0);
-  assert.deepEqual(fs.readdirSync(notes).filter((name) => name.endsWith(".tmp")), []);
+  assert.deepEqual(fs.readdirSync(notes).filter((name) => name.endsWith(".tmp")), [".panel-status-writing.tmp"]);
 });

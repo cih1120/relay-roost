@@ -81,6 +81,7 @@ export function reconcileNotes(root, state, notes, env = process.env) {
   return { findings, notes: notices };
 }
 const findingText = (finding) => `- ${finding.message}（${finding.ref}）`;
+const ORPHAN_TMP_MS = 10 * 60_000;
 
 export const RECONCILE_COMMANDS = Object.freeze({
   snapshot({ root, values }) {
@@ -113,8 +114,12 @@ export const RECONCILE_COMMANDS = Object.freeze({
     const content = rows.join("\n");
     const changed = old !== content;
     if (changed) {
-      // A run killed between write and rename leaves its temp file behind; the next run clears them.
-      for (const name of fs.readdirSync(notes)) if (/^\.panel-status-.*\.tmp$/.test(name)) fs.rmSync(path.join(notes, name), { force: true });
+      // A run killed between write and rename leaves its temp file behind; a live run holds its own for milliseconds, so only old ones are cleared.
+      for (const name of fs.readdirSync(notes)) {
+        if (!/^\.panel-status-.*\.tmp$/.test(name)) continue;
+        const orphan = path.join(notes, name);
+        try { if (Date.now() - fs.statSync(orphan).mtimeMs > ORPHAN_TMP_MS) fs.rmSync(orphan, { force: true }); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      }
       const tmp = path.join(notes, `.panel-status-${randomUUID()}.tmp`);
       try { fs.writeFileSync(tmp, content, { flag: "wx" }); fs.renameSync(tmp, file); }
       finally { fs.rmSync(tmp, { force: true }); }
