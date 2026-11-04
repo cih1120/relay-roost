@@ -3130,14 +3130,3 @@ test("Orca open：--continue 時 --command 是 claude --continue，不帶時是 
     assert.equal(args[args.indexOf("--command") + 1], command);
   }
 });
-
-test("watcher 不把自己的分頁當成子 session 回報", () => {
-  const dir = fake({
-    sequence: [
-      () => {},
-      (ps) => Object.assign(agentIn(ps, "app").find((a) => a.paneKey === "00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002"), { state: "done", lastAssistantMessage: "總指揮自己問：要繼續嗎？選 A 還是 B？" }),
-    ],
-  });
-  const { out } = run("watch.mjs", ["--baseline", baselineWith()], { dir, env: { WATCH_TIMEOUT_MS: "1500", WATCH_INTERVAL_MS: "200" } });
-  assert.doesNotMatch(out, /總指揮自己問/);
-});

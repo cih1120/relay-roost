@@ -17,7 +17,8 @@ const fakeHerdr = path.resolve("test/fixtures/worktree-console/fake-herdr.mjs");
 
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-ownership-")));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Detached handoff children can still be writing when the test ends; rmSync retries ENOTEMPTY until they finish.
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const registry = path.join(root, "registry");
   const receipts = path.join(root, "receipts");
   fs.mkdirSync(registry);
@@ -1059,4 +1060,17 @@ test("範圍讀不到時 --takeover 重試後退出，訊息說明無法確認�
   assert.equal(res.status, 1, res.stdout + res.stderr);
   assert.match(res.stdout, /\[watch\] 任務範圍無法確認：.*ENOTDIR/);
   assert.doesNotMatch(res.stdout, /沒有綁定任務/);
+});
+
+test("綁定任務的 watcher 不把自己的分頁當成子 session 回報", (t) => {
+  const f = fixture(t);
+  const w = world(f, { consoleSkill: true });
+  const state = JSON.parse(fs.readFileSync(w.stateFile, "utf8"));
+  for (const agent of state.agents) agent.agent_status = agent.pane_id === "w1:p1" ? "blocked" : "working";
+  fs.writeFileSync(w.stateFile, JSON.stringify(state));
+  f.env.WATCH_TIMEOUT_MS = "300";
+  const result = w.run(path.join(scripts, "watch.mjs"), ["--baseline", "w1:p1=idle,w1:p2=busy"], { timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^baseline: w1:p1=anomaly,w1:p2=busy$/m);
+  assert.doesNotMatch(result.stdout, /異常|w1:p1 看畫面/);
 });
