@@ -90,6 +90,7 @@ function fitInput(command, data) {
 /** Unread reports that need no decision any more: history, superseded, already accepted or rejected, or no longer current. */
 export const settledReports = (state) => state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
   || !currentReport(find(state, "items", report.itemId), report)));
+const operationsDigest = (operations = []) => createHash("sha256").update(JSON.stringify(operations)).digest("hex");
 function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
   const input = fitInput(command, data);
   const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering);
@@ -111,6 +112,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
         results.push(typedOperation(root, state, op.command, op.data, now, actor, fault));
       }
       if (results.length) question.applied = data.operations.map((op, i) => ({ command: op.command, id: results[i]?.id }));
+      question.appliedDigest = operationsDigest(data.operations);
       return { id: question.id, operations: results };
     }
     case "decision record": {
@@ -285,8 +287,9 @@ const PREVIEW_COMMANDS = Object.freeze({
       const question = state.questions.find((entry) => entry.id === values.id);
       if (question?.status === "answered" && question.answer === values.answer) {
         // A replay only when the resend asks for the same changes; different item flags are a new request, not a lost reply.
-        const asked = (forkFlagEnvelope("question answer", values, state).data.operations ?? []).map((op) => op.command);
-        if (JSON.stringify(asked) !== JSON.stringify((question.applied ?? []).map((entry) => entry.command))) {
+        const asked = operationsDigest(forkFlagEnvelope("question answer", values, state).data.operations);
+        // Answers recorded before the digest existed can be matched only when neither side changed anything.
+        if (asked !== (question.appliedDigest ?? (question.applied?.length ? null : operationsDigest()))) {
           fail("QUESTION_CLOSED", "這題已用同一答案回答過，但這次要求的項目變更不同；改用 task item 指令直接改項目");
         }
         console.log(JSON.stringify({ ok: true, replay: true, id: question.id, applied: question.applied ?? [], revision: state.revision }));
