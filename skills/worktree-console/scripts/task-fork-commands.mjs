@@ -234,8 +234,9 @@ function resumeItem(state, data) {
   const paused = item.paused?.attemptId === item.attemptId ? item.paused : null;
   item.status = paused?.previousStatus ?? "queued";
   putDisplay(item, "nextAction", data.next === undefined ? paused?.previousNextAction ?? "依完成條件執行" : text(data.next, "next"), DISPLAY_LIMITS.nextAction);
-  // Only the reminder this pause set goes; a revisitAt from a review or a later update stays.
-  if (paused?.until && item.revisitAt === paused.until) delete item.revisitAt;
+  // Only the reminder this pause set goes; a revisitAt from a review or a later update stays. Pauses saved
+  // before `until` held the timestamp recorded `true`.
+  if (paused?.until === true || (paused?.until && item.revisitAt === paused.until)) delete item.revisitAt;
   for (const key of ["waitingOn", "waitingOnFull", "parkedReason", "paused"]) delete item[key];
   return { id: item.id, status: item.status };
 }
