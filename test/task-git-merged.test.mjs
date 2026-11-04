@@ -118,3 +118,30 @@ test("accept re-checks: a branch reset after submit blocks acceptance", (t) => {
   assert.equal(state.items[0].status, "review");
   assert.equal(state.reports[0].acceptance.status, "pending");
 });
+
+test("a squash merge onto an integ that moved on after the fork point still completes", (t) => {
+  const task = setup(t);
+  const r = repo(t);
+  git(r.dir, "checkout", "integ");
+  fs.writeFileSync(path.join(r.dir, "other.txt"), "other\n");
+  git(r.dir, "add", ".");
+  git(r.dir, "commit", "-m", "other work on integ");
+  const squash = squashIntoInteg(r);
+  task.leaf(policy(r, { strategy: "squash" }));
+  task.submit("r1", [`git:${squash}`]);
+  assert.equal(readTask(task.root, validateTaskState).items[0].status, "done");
+});
+
+test("a named squash commit that is not on the branch stays unmet even when its patch matches", (t) => {
+  const task = setup(t);
+  const r = repo(t);
+  git(r.dir, "checkout", "-b", "elsewhere", "main");
+  git(r.dir, "merge", "--squash", "feature");
+  git(r.dir, "commit", "-m", "squash feature elsewhere");
+  const squash = git(r.dir, "rev-parse", "HEAD");
+  task.leaf(policy(r, { strategy: "squash" }));
+  task.submit("r1", [`git:${squash}`]);
+  const state = readTask(task.root, validateTaskState);
+  assert.equal(state.items[0].status, "blocked");
+  assert.deepEqual(state.reports[0].unmetCriteria, ["feature 已進 integ"]);
+});

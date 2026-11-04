@@ -38,8 +38,8 @@ function squashMet(repo, branch, expectedCommit, evidence) {
     const match = /^git:([0-9a-f]{7,40})$/.exec(entry);
     if (!match) continue;
     const squash = match[1];
-    if (gitRun(repo, ["merge-base", "--is-ancestor", squash, branch]) === null) continue;
-    const base = gitRun(repo, ["merge-base", expectedCommit, `${squash}^`]);
+    if (gitRun(repo, ["merge-base", "--is-ancestor", "--end-of-options", squash, branch]) === null) continue;
+    const base = gitRun(repo, ["merge-base", "--end-of-options", expectedCommit, `${squash}^`]);
     if (base === null) continue;
     const expected = patchId(gitRun(repo, ["diff", base.trim(), expectedCommit]));
     const actual = patchId(gitRun(repo, ["show", "--format=", squash]));
@@ -50,7 +50,7 @@ function squashMet(repo, branch, expectedCommit, evidence) {
 function gitMergedUnmet(policy, report) {
   const { repo, branch, expectedCommit, strategy } = gitMergedPolicy(policy);
   if (strategy === "squash") return !squashMet(repo, branch, expectedCommit, report.evidence);
-  return gitRun(repo, ["merge-base", "--is-ancestor", expectedCommit, branch]) === null;
+  return gitRun(repo, ["merge-base", "--is-ancestor", "--end-of-options", expectedCommit, branch]) === null;
 }
 
 // Only explicit URI authorities are remote; a colon alone can belong to a local filename.
