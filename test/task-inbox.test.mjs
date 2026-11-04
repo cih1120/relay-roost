@@ -124,3 +124,17 @@ test("a claim left behind by a crashed sender expires after 30 seconds", (t) => 
   fs.utimesSync(path.join(w.task.root, ".console", "inbox", "r1.sending"), old, old);
   assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
 });
+
+test("a sender whose expired claim was taken over does not release the new holder's claim", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  const late = claimMessage(w.task.root, "r1");
+  const old = new Date(Date.now() - 31_000);
+  fs.utimesSync(path.join(w.task.root, ".console", "inbox", "r1.sending"), old, old);
+  const current = claimMessage(w.task.root, "r1");
+  assert.ok(current);
+  late();
+  assert.equal(claimMessage(w.task.root, "r1"), null);
+  current();
+  assert.ok(claimMessage(w.task.root, "r1"));
+});

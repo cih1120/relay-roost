@@ -78,7 +78,7 @@ are English.
 
 ## Worker inbox (fork)
 
-- `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設每次新產生；只有明給 `--id`（限 `[A-Za-z0-9_-]`）才把重送當同一則、不再送。送出與改寫訊息檔前先以 O_EXCL 建 `<id>.sending` 認領，notify 與 watcher 只有持有者能送或標 delivered，30 秒以上的認領視為已死、可接手。
+- `console.mjs notify --dir <任務> --line <線> --text <訊息> [--report <路徑>] [--id]`（`task-inbox.mjs`）先把回報寫進 `<任務>/.console/inbox/<id>.json`，再找現任總指揮投遞：registry 裡指向本任務、同 herdr scope、session 有值，且 pane 存活、live agent session 等於登記值的唯一一筆；不收呼叫者給的 pane。送不到（選單中、session 已換、多個總指揮）留 pending 與原因，結束碼仍 0。id 預設每次新產生；只有明給 `--id`（限 `[A-Za-z0-9_-]`）才把重送當同一則、不再送。送出與改寫訊息檔前先以 O_EXCL 建 `<id>.sending` 認領，notify 與 watcher 只有持有者能送或標 delivered，認領檔存一次性 token，只刪自己的認領；30 秒以上的認領視為已死、可接手（改名後內容不符就放回）；送進 herdr 限 20 秒。
 - watcher 每輪先把綁定任務（經 `taskIdentity`）的 pending 訊息以 `[收件匣]` 印給總指揮、標 delivered 並結束；變化與未回答清單排除自己的分頁（paneKey 或 handle）；沒綁任務時自己的分頁本來就藏起來，綁定任務時才靠這個排除（`test/commander-scope.test.mjs` 以綁定總指揮在 main checkout 變異常重現）。
 - auto-handoff：自動觸發（門檻或快取）時，本 session 已有成功的 `task run submit`／`report submit`（tool_result 非錯誤且含 `"revision"`）且之後沒有 Edit／Write／MultiEdit／NotebookEdit 也沒有真人訊息，就不換人、只提示（同一次交出只提示一次）；綁定任務的總指揮不適用，手動交棒照常。`waitForBackground` 開啟時交棒說明附「交棒時仍在跑的背景工作」。測試在 `test/task-inbox.test.mjs`、`test/auto-handoff-background.test.mjs`。
 

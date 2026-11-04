@@ -589,8 +589,8 @@ function herdrBin() {
   return process.env.HERDR_BIN || "herdr";
 }
 
-export function herdr(args, { raw = false } = {}) {
-  const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export function herdr(args, { raw = false, timeout } = {}) {
+  const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout });
   if (res.error) return { ok: false, error: { code: "unreachable", message: res.error.message } };
   const parse = (t) => {
     try {
