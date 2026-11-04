@@ -1,6 +1,8 @@
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { makeTask, cli } from "./fixtures/task-cli.mjs";
 
 function asked(t) {
@@ -78,4 +80,14 @@ test("a resend of the same answer that changes another item or another value is 
     assert.equal(resent.json.code, "QUESTION_CLOSED", resent.stdout);
     assert.deepEqual(task.state(), before);
   }
+});
+
+test("an answer given as JSON is replayed by the equivalent flags whatever its key order", (t) => {
+  const task = asked(t);
+  const file = path.join(task.home, "answer.json");
+  fs.writeFileSync(file, JSON.stringify({ commandId: "c-json", expectedRevision: task.state().revision, actor: { host: "local", id: "task-cli" },
+    data: { operations: [{ data: { changes: { nextAction: "改作品頁版面" }, id: "leaf-a" }, command: "item update" }], answer: "先做作品頁", id: "q1" } }));
+  assert.equal(cli(task, ["question", "answer", "--file", file]).status, 0);
+  const again = cli(task, ["question", "answer", "--id", "q1", "--answer", "先做作品頁", "--item", "leaf-a", "--next", "改作品頁版面"]);
+  assert.equal(again.json.replay, true, again.stdout);
 });

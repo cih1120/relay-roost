@@ -90,7 +90,7 @@ function fitInput(command, data) {
 /** Unread reports that need no decision any more: history, superseded, already accepted or rejected, or no longer current. */
 export const settledReports = (state) => state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
   || !currentReport(find(state, "items", report.itemId), report)));
-const operationsDigest = (operations = []) => createHash("sha256").update(JSON.stringify(operations)).digest("hex");
+const operationsDigest = (operations = []) => createHash("sha256").update(JSON.stringify(canonical(operations))).digest("hex");
 function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
   const input = fitInput(command, data);
   const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering);

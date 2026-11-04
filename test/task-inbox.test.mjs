@@ -148,3 +148,14 @@ test("of two senders reclaiming the same dead claim only one holds it, and a thi
   first();
   assert.ok(claimMessage(w.task.root, "r1"));
 });
+
+test("a reclaimer whose dead claim another sender took and already released loses the round quietly", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  deadClaim(w, "r1");
+  let raced = false;
+  const late = claimMessage(w.task.root, "r1", (point) => { if (point === "beforeReclaim" && !raced) { raced = true; claimMessage(w.task.root, "r1")(); } });
+  assert.equal(raced, true);
+  assert.equal(late, null);
+  assert.ok(claimMessage(w.task.root, "r1"));
+});

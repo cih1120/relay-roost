@@ -130,8 +130,10 @@ export function holdFile(file, { fault = () => {} } = {}) {
           // UUID names are never reused; only remove our empty arbitration directories.
           fs.rmdirSync(path.join(path.dirname(file), name));
         }
-        const fresh = fs.lstatSync(file);
-        const freshOwner = JSON.parse(fs.readFileSync(file, "utf8"));
+        let fresh, freshOwner;
+        // Gone means another reclaimer took it and already let go: this round lost, like any other replacement.
+        try { fresh = fs.lstatSync(file); freshOwner = JSON.parse(fs.readFileSync(file, "utf8")); }
+        catch (gone) { if (gone.code === "ENOENT") fail("LOCKED", "交易鎖已換代，拒絕回收"); throw gone; }
         if (fresh.dev !== stat.dev || fresh.ino !== stat.ino || freshOwner.token !== previous.token) fail("LOCKED", "交易鎖已換代，拒絕回收");
         fs.unlinkSync(file);
         try { fs.linkSync(candidate, file); } catch { fail("LOCKED", "另一個交易已取得鎖"); }
