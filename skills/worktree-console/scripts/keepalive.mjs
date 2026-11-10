@@ -1,8 +1,9 @@
 import fs from "node:fs";
-import { CACHE_HANDOFF_TEXT } from "../../../hooks/auto-handoff.mjs";
+import path from "node:path";
+import { CACHE_HANDOFF_TEXT, deliveredWork } from "../../../hooks/auto-handoff.mjs";
 import { dispatchBlock } from "../../../hooks/handoff-dispatch.mjs";
 import { KEEPALIVE_REPLY, KEEPALIVE_TEXT, sessionTag, sessionTranscript, takeoverPrompt, watcherPrompt } from "./lib.mjs";
-import { readCommanderScope } from "./commander-scope.mjs";
+import { readCommanderScope, scopePaths } from "./commander-scope.mjs";
 import { readPresence } from "./presence.mjs";
 
 // The prompt cache lives an hour from the last model call; 10 minutes are left for polling and writing the handoff note.
@@ -12,6 +13,9 @@ const PRUNE_MS = 24 * 60 * 60 * 1000;
 const MENU_TOOL = "AskUserQuestion";
 
 const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+
+// A session that wrote a handoff has a successor (or one on the way); keeping the old one warm only pays for it.
+const handedOff = (sessionId) => !!sessionId && fs.existsSync(path.join(scopePaths().receipts, `${sessionId}.handed-off`));
 
 // ⏸ or a 💬 asked in plain text; 🔐, an open menu, 💤, archived and throwaway sessions are never touched.
 function keepable(session, status) {
@@ -88,7 +92,7 @@ export function keepaliveStep(
   rows,
   prev,
   now = Date.now(),
-  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)), scope = readCommanderScope(), blockedOf = (row, s) => (s.agent?.sessionId ? dispatchBlock(s.agent.sessionId) : null) } = {},
+  { contextOf = (row, s) => contextTokens(sessionEntries(row, s)), replyOf = (row, s) => keepaliveReply(sessionEntries(row, s)), scope = readCommanderScope(), blockedOf = (row, s) => (s.agent?.sessionId ? dispatchBlock(s.agent.sessionId) : null), deliveredOf = (row, s) => deliveredWork(sessionEntries(row, s)) } = {},
 ) {
   const state = {};
   const actions = [];
@@ -110,7 +114,9 @@ export function keepaliveStep(
       }
       const tag = sessionTag(row, session);
       if (!rec) {
-        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS) {
+        // Nobody answers while she is offline, and a session that handed in its run or handed off is finished with.
+        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS
+          && !presence.offline && !handedOff(agent?.sessionId) && !deliveredOf(row, session)) {
           rec = { phase: "sent", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt, sentAt: now, status: { kind: status.kind, text: status.text ?? "" } };
           actions.push({ type: "keepalive", row, session, tag, text: KEEPALIVE_TEXT });
         }

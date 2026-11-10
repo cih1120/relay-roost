@@ -68,7 +68,7 @@ are English.
 ## Presence (fork)
 
 - `presence.mjs` 共用 `${WORKTREE_CONSOLE_HOME:-~/.config/worktree-console}/presence.json`；離線只由明確 `owner online` 清除，該指令也清除不交接。檔案遺失或損壞視為在線。
-- 離線或不交接時，自動交棒仍寫說明但不開接班對話；watcher 保留續命、暫停快取交棒，手動交棒照常。離線對所有 session 拒絕 AskUserQuestion，不登記選單；一般訊息先提醒本人執行 `owner online`，自動訊息維持離線。
+- 離線或不交接時，自動交棒仍寫說明但不開接班對話；watcher 暫停快取交棒（不交接時保留續命，離線時連第一次續命也不送），手動交棒照常。離線對所有 session 拒絕 AskUserQuestion，不登記選單；一般訊息先提醒本人執行 `owner online`，自動訊息維持離線。
 - 離線不是授權：推送、部署、合併、改設定仍等 Morgan 明確點頭。測試在 `test/presence.test.mjs` 與三個讀取入口原有測試檔。
 
 ## Takeover (fork)

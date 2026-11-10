@@ -84,6 +84,16 @@ function alertRows(state, now, presence) {
   return rows;
 }
 
+/** The current attempt's reports still waiting for acceptance. */
+export function pendingReports(state) {
+  const items = list(state.items);
+  return list(state.reports).filter((report) => {
+    const item = items.find((entry) => entry.id === report.itemId);
+    return item && !report.history && !superseded(state, report) && currentReport(item, report) && report.acceptance?.status === "pending"
+      && (!report.ack || item.review?.reportId === report.id);
+  });
+}
+
 /** Sections of one-line rows, built from the state alone; a reduced state simply has no data for the fork collections. */
 function buildSections(state, now, presence) {
   const items = list(state.items);
@@ -108,11 +118,7 @@ function buildSections(state, now, presence) {
   put("runs", "runs not finished", list(state.runs).filter(activeRun).map((run) => row(short(run.id), `${titleOf(run.itemId)} · ${run.status} ${age(run.startedAt, now)}${run.nextAction ? ` → ${run.nextAction}` : ""}`)));
 
   // Only the current attempt's pending reports are rows; every other unacknowledged one is a single count.
-  const pending = list(state.reports).filter((report) => {
-    const item = items.find((entry) => entry.id === report.itemId);
-    return item && !report.history && !superseded(state, report) && currentReport(item, report) && report.acceptance?.status === "pending"
-      && (!report.ack || item.review?.reportId === report.id);
-  });
+  const pending = pendingReports(state);
   const history = list(state.reports).filter((report) => !report.ack && !pending.includes(report)).length;
   put("reports", "reports pending", pending.map((report) => row(short(report.id), `${titleOf(report.itemId)} · ${report.outcome}${report.summary ? ` ${report.summaryFull ?? report.summary}` : ""}, ${report.ack ? "acked" : "not acked"}`)),
     history ? `+${history} history → report ack --settled` : undefined);

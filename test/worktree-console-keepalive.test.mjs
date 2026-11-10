@@ -589,12 +589,12 @@ test("keepaliveStep 預設查詢：用 session id 問 dispatch_runtime；沒設�
   assert.deepEqual(run(noId, toolFile).actions.map((a) => a.type), ["handoff"], "no id to ask with: the Stop hook, which has one, decides");
 });
 
-test("離線抑制交棒但保留續命；回到在線也不補送已過期的快取交棒", () => {
+test("不交接時抑制交棒但保留續命；回到在線也不補送已過期的快取交棒", () => {
   const home = homes();
   const dir = world([]);
   inWorld(dir, home, () => {
     const file = path.join(home.WORKTREE_CONSOLE_HOME, "presence.json");
-    for (const presence of [{ offline: true }, { noHandoff: true }]) {
+    for (const presence of [{ noHandoff: true }]) {
       fs.writeFileSync(file, JSON.stringify(presence));
       const now = Date.now();
       const since = now - KEEPALIVE_AFTER_MS;
@@ -614,5 +614,43 @@ test("離線抑制交棒但保留續命；回到在線也不補送已過期的�
       const after = keepaliveStep(replied, held.state, now + KEEPALIVE_AFTER_MS + MIN, opts);
       assert.deepEqual(after.actions, []);
     }
+  });
+});
+
+test("離線時不送第一次續命：她不在，沒有人會回這題", () => {
+  const home = homes();
+  const dir = world([]);
+  inWorld(dir, home, () => {
+    fs.writeFileSync(path.join(home.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
+    const now = Date.now();
+    const rows = rowsOf([{ id: "A", n: 1, text: QUESTION, since: now - KEEPALIVE_AFTER_MS }]);
+    const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf: () => null });
+    assert.deepEqual([step.actions, step.state], [[], {}]);
+  });
+});
+
+test("已交出成果（run／report submit 之後沒再動）的 session 不續命；一般完成的照舊續命", () => {
+  const now = Date.now();
+  const rows = rowsOf([{ id: "A", n: 1, text: "做完了，已交出報告。", since: now - KEEPALIVE_AFTER_MS }, { id: "B", n: 2, text: "登入頁改好了。", since: now - KEEPALIVE_AFTER_MS }]);
+  const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf: (row) => (row.label === "PROJ-1" ? "toolu_submit" : null) });
+  assert.deepEqual(step.actions.map((a) => [a.type, a.tag]), [["keepalive", "PROJ-2"]]);
+});
+
+test("已交接（有 <session>.handed-off 回條）的 session 不續命", () => {
+  const home = homes();
+  const dir = world([]);
+  const receipts = fs.mkdtempSync(path.join(tmp, "receipts-"));
+  fs.writeFileSync(path.join(receipts, "sess-old.handed-off"), "handoff-receipt mode=doc doc=/x/handoff-v2.md\n");
+  inWorld(dir, home, () => {
+    const saved = process.env.COMMANDER_RECEIPTS_DIR;
+    process.env.COMMANDER_RECEIPTS_DIR = receipts;
+    try {
+      const now = Date.now();
+      const rows = rowsOf([{ id: "A", n: 1, text: "交接文件寫好了。", since: now - KEEPALIVE_AFTER_MS }, { id: "B", n: 2, text: "登入頁改好了。", since: now - KEEPALIVE_AFTER_MS }]);
+      rows[0].sessions[0].agent.sessionId = "sess-old";
+      rows[1].sessions[0].agent.sessionId = "sess-live";
+      const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf: () => null });
+      assert.deepEqual(step.actions.map((a) => a.tag), ["PROJ-2"]);
+    } finally { process.env.COMMANDER_RECEIPTS_DIR = saved; }
   });
 });

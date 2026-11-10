@@ -29,6 +29,7 @@ import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, s
 import { gitScene } from "./git-scene.mjs";
 import { acquireWatcher, checkMutation, taskIdentity } from "./commander-scope.mjs";
 import { ackInbox, claimInbox, messageText } from "./task-inbox.mjs";
+import { nothingToWatch } from "./watch-rearm.mjs";
 import { consoleHome } from "./lib.mjs";
 import { unboundInTaskFolder } from "./task-home.mjs";
 import { acquireCommanderActionLock } from "./commander-actions.mjs";
@@ -233,7 +234,9 @@ for (;;) {
   }
   baseline = current;
   if (Date.now() - started >= TIMEOUT) {
-    console.log("[watch] timeout");
+    console.log(nothingToWatch(inboxTask, data.rows, isSelf)
+      ? "[watch] idle-stop：任務沒有在跑的 run、待驗收的回報或收件匣訊息，也沒有在動的 session；不再監看，開線、派工或等回報時再掛"
+      : "[watch] timeout");
     console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }
