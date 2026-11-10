@@ -85,14 +85,14 @@ for (const [index, name] of cases.entries()) test(`M3b CLI ${name}`, async t => 
   assert.match(s.board, new RegExp(`revision ${read.revision}`));
   assert.equal(graph.taskId, s.after.taskBoard.taskId);
   assert.equal(s.after.taskBoard.key, fs.realpathSync(s.root));
-  assert.deepEqual(s.again.taskBoard.timeline, s.after.taskBoard.timeline);
+  assert.deepEqual(s.again.taskBoard.timelineRows, s.after.taskBoard.timelineRows);
 });
 test('M3b 兩任務綁定隔離項目異常與 committed 時間線', t => {
   const a = scenario(5), b = scenario(4); t.after(a.cleanup); t.after(b.cleanup);
   a.cli('task-bind', b.root);
   const payload = JSON.parse(a.cli('focus')).taskBoard;
   assert.equal(payload.key, b.after.taskBoard.key);
-  assert.deepEqual(payload.timeline, b.after.taskBoard.timeline);
+  assert.deepEqual(payload.timelineRows, b.after.taskBoard.timelineRows);
   assert.doesNotMatch(a.cli('task-todos', '--timeline'), /明確重開/);
   b.cli('task-bind', a.root);
   assert.equal(JSON.parse(b.cli('focus')).taskBoard.key, a.after.taskBoard.key);
@@ -139,8 +139,8 @@ test('M3b 同宿主兩 pane 的 task-todos 與 task read 不被全域綁定污�
   assert.equal(focusB.key, fs.realpathSync(b.root));
   assert.equal(focusA.taskId, a.after.taskBoard.taskId);
   assert.equal(focusB.taskId, b.after.taskBoard.taskId);
-  assert.deepEqual(focusA.timeline, a.after.taskBoard.timeline);
-  assert.deepEqual(focusB.timeline, b.after.taskBoard.timeline);
+  assert.deepEqual(focusA.timelineRows, a.after.taskBoard.timelineRows);
+  assert.deepEqual(focusB.timelineRows, b.after.taskBoard.timelineRows);
   assert.deepEqual(focusB.problems, []);
 });
 

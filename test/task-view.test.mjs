@@ -696,3 +696,45 @@ test("a lineless session card counts a leaf unbound with --no-line the same as a
   const card = model.sections.flatMap((section) => section.cards).find((candidate) => candidate.session === lonely);
   assert.equal(card.lineState, "unknown");
 });
+
+test("項目的變動時間取時間線上最後一筆影響它的事件：群組含子項，略過核對與歷史報告", () => {
+  const folder = canonical([
+    { id: "g", status: "doing", children: [{ id: "a", status: "doing" }, { id: "b", status: "queued" }] },
+    { id: "c", status: "queued" },
+  ]);
+  folder.view.reports = [{ id: "r1", itemId: "a" }, { id: "r0", itemId: "c", historical: true }];
+  const at = (minute) => new Date(now + minute * 60000).toISOString();
+  folder.view.timeline = [
+    { id: "e1", command: "item add", result: { id: "g" }, occurredAt: at(1) },
+    { id: "e2", command: "report submit", result: { id: "r1" }, occurredAt: at(2) },
+    { id: "e3", command: "item update", entity: { id: "c" }, occurredAt: at(3) },
+    { id: "e4", command: "report ack", result: { id: "r1" }, occurredAt: at(4) },
+    { id: "e5", command: "report submit", result: { id: "r0" }, occurredAt: at(5) },
+  ];
+  const model = taskBoardModel({ folder, now });
+  const cardAt = Object.fromEntries(model.sections.flatMap((section) => section.cards).map((card) => [card.name, card.at]));
+  assert.deepEqual(cardAt, { g: Date.parse(at(2)), a: Date.parse(at(2)), b: now, c: Date.parse(at(3)) });
+  assert.deepEqual(model.todos.map((todo) => todo.at), [Date.parse(at(2)), Date.parse(at(3))]);
+});
+
+test("大型任務（數百項、數千筆事件）在數秒內建好看板資料，Focus 輪詢不逾時", () => {
+  const groups = Array.from({ length: 40 }, (_, g) => ({ id: `g${g}`, status: "doing", children: Array.from({ length: 15 }, (_, i) => ({ id: `g${g}-${i}`, status: i % 3 ? "queued" : "done" })) }));
+  const folder = canonical(groups);
+  const leaves = folder.state.items.filter((item) => item.kind === "leaf");
+  folder.view.reports = leaves.map((item, i) => ({ id: `r${i}`, itemId: item.id, unread: i % 7 === 0 }));
+  // Most items were last touched long ago and the recent events all land on a few, so every old item's last event lies deep in the timeline.
+  const touched = (i) => i < leaves.length ? leaves[i] : leaves[i % 5];
+  folder.view.timeline = Array.from({ length: 5000 }, (_, i) => ({ id: `e${i}`, command: i % 2 ? "report submit" : "item update", result: { id: i % 2 ? `r${leaves.indexOf(touched(i))}` : touched(i).id }, occurredAt: new Date(now + i * 1000).toISOString() }));
+  const started = performance.now();
+  const model = taskBoardModel({ folder, now });
+  assert.ok(performance.now() - started < 3000, `建模花了 ${Math.round(performance.now() - started)} ms`);
+  assert.equal(model.sections.flatMap((section) => section.cards).length, folder.state.items.length);
+});
+
+test("看板資料不帶原始時間線，只帶畫面用的時間線列", () => {
+  const folder = canonical([{ id: "a", status: "doing" }]);
+  folder.view.timeline = [{ id: "e1", command: "item add", result: { id: "a" }, occurredAt: new Date(now).toISOString() }];
+  const model = taskBoardModel({ folder, now });
+  assert.equal("timeline" in model, false);
+  assert.ok(Array.isArray(model.timelineRows));
+});

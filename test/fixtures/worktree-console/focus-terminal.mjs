@@ -197,7 +197,7 @@ export function uiBoard({ commander = true } = {}) {
     taskBoard: {
       key: "ui-board", name: "acme-storefront│魔改版收尾與最終 retro", current: "總指揮", now, workers: 0, unacked: 0, orphanReports: [], pending: [], problems: [], notice: "",
       sections: [{ key: "idle", symbol: "◦", label: "待辦", stars: 0, cards }, { key: "done", symbol: "✓", label: "已完成", stars: 0, cards: done }],
-      todos, timeline: [],
+      todos,
     },
     ...(commander ? { commander: { pin: false, pingUntil: "15:01", pingBlocked: null, handoffBlocked: "這輪結束後可操作", handoff: null, lastAction: null } } : {}),
   };

@@ -1687,7 +1687,7 @@ async function openTaskPane($: Engine, columns: number, rows: number) {
 
 
 
-const todoBoard = (extra: object = {}) => ({ ...taskBoard(), todos: todos(), timeline: Array.from({ length: 22 }, (_, i) => ({ id: `e${i}`, revision: i, occurredAt: `2026-10-08T05:${String(i).padStart(2, '0')}:00Z`, command: 'item add', result: { id: `i${i}` } })), ...extra })
+const todoBoard = (extra: object = {}) => ({ ...taskBoard(), todos: todos(), ...extra })
 // The Text elements drawn inside one keyed row, each with its own shown text, so bold and colour can be read per run.
 const boldParts = async (ui: Mounted, key: string) => {
   const row = await ui.find({ key })
@@ -2645,7 +2645,7 @@ function treeBoard(sizes: number[], extra: object = {}) {
     for (let i = 0; i < n; i++) cards.push({ key: `t:g${g}i${i}`, name: `項目${g}-${i}`, line: null, detail: i === 0 ? 'Sonnet 施工中，等回報' : '', star: 0, at, rails: i === n - 1 ? '╰─ ' : '├─ ', status: 'queued', state: 'idle' })
     nodes.push(node(`群組${g}`, 'queued', { progress: { done: 0, total: n }, at, children: Array.from({ length: n }, (_, i) => node(`項目${g}-${i}`, 'queued')) }))
   })
-  return { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [{ key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards }], todos: nodes, timeline: [], ...extra }
+  return { ...taskBoard(), pending: [], unacked: 0, orphanReports: [], notice: '', problems: [], sections: [{ key: 'idle', symbol: '◦', label: '待辦', stars: 0, cards }], todos: nodes, ...extra }
 }
 const cardKeys = (board: any) => board.sections.flatMap((section: any) => section.cards.map((c: any) => c.key))
 const cardRow = (board: any, key: string) => `task-row:idle:${cardKeys(board).indexOf(key)}`
@@ -3895,6 +3895,25 @@ test('the next tick after a slow poll resolves polls again', async ($, on) => {
   expect(focusSpawns(w) - before).toBe(2)
 })
 
+test('herdr 開的新 session（自動交棒的接手者）一啟動就輪詢並畫出專注帶，之後每 15 秒再輪詢', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w, { HERDR_ENV: '1' })
+  expect(w.calls.filter(c => c[0] === 'focus')[0]).toEqual(['focus', '--session', 'console-session'])
+  const ui = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  expect(await ui.find({ key: 'pane' })).toBeDefined()
+  await ui.unmount()
+  const first = focusSpawns(w)
+  await clock.advance(POLL_MS)
+  expect(focusSpawns(w)).toBe(first + 1)
+})
+
+test('不在 herdr 或 Orca 的 session 不輪詢', async ($, on) => {
+  const w = world(pending())
+  const clock = await start($, on, w, {})
+  await clock.advance(POLL_MS * 4)
+  expect(focusSpawns(w)).toBe(0)
+})
+
 test('active polls every 15 s and idle every 60 s', async ($, on) => {
   const active = world(pending())
   const clockA = await start($, on, active)
@@ -3953,6 +3972,26 @@ test('未綁任務：成功的輪詢讓失敗計數歸零，提示消失', async
   await clock.advance(POLL_MS)
   await clock.advance(POLL_MS)
   expect(await panelHasCard(ui)).toBe(true)
+  await ui.unmount()
+})
+
+test('綁定任務：focus 輪詢失敗或逾時保留看板，標頭、控制列與專注帶都標出資料過期，成功後消失', async ($, on) => {
+  const { w, ui, clock } = await demoUi($, on, 46, 40)
+  const header = await rowText(ui, 'task-header')
+  w.failFocus = true
+  await clock.advance(POLL_MS)
+  expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/v 操作 · 更新失敗/)
+  expect(await rowText(ui, 'task-header')).toMatch(/更新失敗$/)
+  for (let i = 0; i < 4; i++) await clock.advance(POLL_MS)
+  expect(await rowText(ui, 'task-header')).toMatch(/^▐✷ acme-tools▌ +~ 資料 1 分前$/)
+  expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/~ 資料 1 分前/)
+  const strip = await $.ui.mount({ ...band(80), surface: 'terminal' })
+  expect((await strip.find({ key: 'keys' }))?.text).toMatch(/面板 *~ 資料 1 分前/)
+  await strip.unmount()
+  w.failFocus = false
+  await clock.advance(POLL_MS)
+  expect(await rowText(ui, 'task-header')).toBe(header)
+  expect((await ui.find({ key: 'task-keys' }))!.text).not.toMatch(/更新失敗|資料 \d+ 分前/)
   await ui.unmount()
 })
 

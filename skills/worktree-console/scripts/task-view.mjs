@@ -28,6 +28,12 @@ const isSelf = (session, self) => !!session && !!self && (session.handle === sel
 
 
 const list = (value) => Array.isArray(value) ? value : [];
+// Keyed the way Array#find resolves an id: the first record wins.
+const firstById = (records) => {
+  const byId = new Map();
+  for (const record of list(records)) if (!byId.has(record.id)) byId.set(record.id, record);
+  return byId;
+};
 // task-core writes the first three onto a group (they restate the criterion or the n/m the row already shows); `run start` writes the last onto a leaf.
 const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成", RUN_START_NEXT]);
 const LINE_STATE = { doing: "working", review: "review", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
@@ -71,9 +77,15 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     };
   };
   const stateLines = list(state.lines);
-  const itemOf = (node) => items.find((item) => item.id === node.id) ?? node;
+  const itemById = firstById(items);
+  const itemOf = (node) => itemById.get(node.id) ?? node;
+  const lineIds = new Map();
+  const lineIdOf = (item) => {
+    if (!lineIds.has(item)) lineIds.set(item, effectiveLineId(state, item));
+    return lineIds.get(item);
+  };
   const onLine = (node, lineId) => {
-    if (effectiveLineId(state, itemOf(node)) !== lineId) return null;
+    if (lineIdOf(itemOf(node)) !== lineId) return null;
     return { ...node, children: node.children.flatMap((child) => {
       const bound = onLine(child, lineId);
       return bound ? [bound] : [];
@@ -83,8 +95,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     ? stateLines.flatMap((line) => {
       const bound = view.tree.flatMap(nodesOf).filter((node) => {
         const item = itemOf(node);
-        const parent = items.find((entry) => entry.id === item.parentId);
-        return effectiveLineId(state, item) === line.id && effectiveLineId(state, parent) !== line.id;
+        return lineIdOf(item) === line.id && lineIdOf(itemById.get(item.parentId)) !== line.id;
       });
       return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound.map((node) => onLine(node, line.id)), line: { line: line.id } }] : [];
     })
@@ -133,12 +144,12 @@ export function rekeyBuckets(buckets, sessionKeys) {
 const TIMELINE_VERB = { "report submit": "交付", "report accept": "驗收通過", "report reject": "退回", "run start": "開始", "item cancel": "取消", "item reopen": "重開" };
 // 「HH:MM 項目名 · 動作」 for the events a reader cares about; add, update and move are bookkeeping and stay out.
 function timelineRows(state, events) {
-  const items = list(state?.items);
+  const items = firstById(state?.items);
+  const reports = firstById(state?.reports);
+  const runs = firstById(state?.runs);
   const itemOf = (event) => {
     const id = event.result?.id;
-    const report = list(state?.reports).find((candidate) => candidate.id === id);
-    const run = list(state?.runs).find((candidate) => candidate.id === id);
-    return items.find((item) => item.id === (report?.itemId ?? run?.itemId ?? id));
+    return items.get(reports.get(id)?.itemId ?? runs.get(id)?.itemId ?? id);
   };
   return list(events).flatMap((event) => {
     const verb = TIMELINE_VERB[event.command];
@@ -167,15 +178,23 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     const view = folder.view;
     const sections = [];
     const unreadOf = item => view.reports.filter(report => report.itemId === item.id && report.unread).length;
+    const itemById = firstById(folder.state.items);
+    // One pass over the timeline: the last event touching each item, and the last touching each item's children.
+    const reportById = firstById(view.reports);
+    const lastOwn = new Map();
+    const lastChild = new Map();
+    view.timeline.forEach((event, index) => {
+      if (event.command === "report ack") return;
+      const report = reportById.get(event.result?.id);
+      if (report?.historical) return;
+      const affected = itemById.get(report?.itemId ?? event.result?.id ?? event.entity?.id);
+      if (!affected) return;
+      lastOwn.set(affected.id, index);
+      lastChild.set(affected.parentId, index);
+    });
     function changedAt(item) {
-      const event = view.timeline.findLast(event => {
-        if (event.command === "report ack") return false;
-        const report = view.reports.find(report => report.id === event.result?.id);
-        if (report?.historical) return false;
-        const affected = folder.state.items.find(candidate => candidate.id === (report?.itemId ?? event.result?.id ?? event.entity?.id));
-        return affected?.id === item.id || item.kind === "group" && affected?.parentId === item.id;
-      });
-      return Date.parse(event?.occurredAt ?? folder.state.createdAt);
+      const index = Math.max(lastOwn.get(item.id) ?? -1, item.kind === "group" ? lastChild.get(item.id) ?? -1 : -1);
+      return Date.parse(view.timeline[index]?.occurredAt ?? folder.state.createdAt);
     }
     // Rails grow by one column group per depth, so a grandchild keeps its parent's trunk instead of restarting at ├─.
     function addItem(section, item, rails = "", continuation = "") {
@@ -197,7 +216,6 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       }
       addItem(section, item);
     }
-    const itemById = new Map(folder.state.items.map(item => [item.id, item]));
     const todoOf = item => ({
       id: item.id, title: item.title, status: item.status, tone: treeStatus(item), stars: unreadOf(item),
       progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
@@ -236,7 +254,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       run.status === "running" && run.mode === "independent" &&
       !(run.hostIds?.ownerPane && run.hostIds.pane && run.hostIds.pane !== run.hostIds.ownerPane && sessionHandles.has(run.hostIds.pane))).length;
     return {
-      key: physical(folder.dir), taskId: view.taskId, revision: view.revision, timeline: view.timeline,
+      key: physical(folder.dir), taskId: view.taskId, revision: view.revision,
       commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: countedSessions.length + independentWorkers,

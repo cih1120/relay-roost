@@ -52,6 +52,7 @@ are English.
 - 面板卡片無框與空白分隔，一般有問題兩列、無問題一列；選中 SEL＋self 左緣 `▌` 才展開完整詳情。選取與翻頁不投遞，查看問題與既有操作保持明確按鈕。
 - 清單模式 ↑↓ 只換項目；`v 操作` 進入選中項目的詳情操作，person 焦點導覽僅在該項目的查看、取消封存、上段／下段間循環，Enter 執行；`v 回清單` 或 Esc 返回清單並聚焦原項目。宿主沒有 pane ←／→ 事件，沿用字母 hotkey。操作模式的 person 關閉事件先返回清單，再按才關面板，提示同時說明此規則。
 - 可見性依宿主回傳的 bodyRows／offset 與程式列高模型計算，不讀取終端畫格幾何。session 清單（只在沒有綁定任務時出現）共同配置固定詳情、操作提示、控制列、尾頁 footer 及可見圖例高度，清單禁止 flexShrink；任務頁扣除固定詳情、操作提示與控制列。只有模型內可見符號能佔動畫名額或列進圖例。測試共用 `inViewport()` 與掛載列高，不宣稱已驗真實終端裁切；測試工具的 Pane 沒有 Client，`Mounted.key()` 無法投遞 Esc。無問題的一列保留最後動態，與 ★／時間共用欄寬，選中詳情保留完整摘要。
+- `console.mjs focus` 失敗或逾時（mod 的 60 秒）時保留畫面並計數；綁定任務不清空，標頭時間、任務按鍵列、控制列與專注帶顯示「更新失敗」，滿一分鐘改「~ 資料 N 分前」（最後成功到最後失敗，用 `$.clock.now()`）；未綁任務維持第 3 次才清空。
 - `d` 切換密集一列清單；底部共用詳情固定高度，長內容可用上段／下段讀完。密度與首次圖例／收合狀態存 plugin `panel-v2`，不寫任務資料夾。完成分區預設收合、可展開，未核對數仍留在標題。
 - 圖例只列目前可見狀態族，靜態列出影格，不消耗第四個動畫名額。底部 `l 圖例` 可點擊，`l` 切換圖例；宿主 hotkey 只接受 0–9／a–z，因此不用 `?`，不能宣稱支援真正 `?` 鍵。
 - board 任一格 `lines/<name>/` 或 `<!-- line=<name> -->` 才明示關聯，未歸線報告另列全部數量。`lineState` 與即時 `sessionState` 分開，工作／等你／授權／異常優先於舊卡點與完成報告；卡點保留摘要，線完成附加 ✓。完成事件以實體 task＋line 身分比較，新到以 session 身分比較。task key 用實體路徑，commander 只信同 socket/session 範圍核實的存活 session id，README 只當標籤。
@@ -111,6 +112,7 @@ are English.
 
 ## Task board (fork)
 
+- 看板資料（board 與 Focus 的 `taskBoard`）不帶原始 timeline，只帶畫面用的 `timelineRows`；`taskBoardModel` 對 timeline 只掃一遍建「每項最後事件」索引，item／report／line 查詢一律用 Map，不在逐項迴圈裡線性搜尋（一個 745 項、5694 事件的任務曾因此 171 秒）。
 - 讀取路徑生成 board／pending-owner（舊任務的 pending-hannah 照用）／decisions 與 `.console/events.json` 時內容相同不重寫，標頭 generatedAt 取正本 updatedAt；遺失或損壞照常補寫。
 - 有 `task-state.json` 時，board／todos／Focus 先以對應核心或 fork executor 補收，再由 `taskStateView` 消費同 revision 的 tree、reports、pending 與 committed timeline。正本模式不解析生成 Markdown、不靠標題雜湊或 mtime 判 done；report ID 為核對入口，ack 不代替 accept，歷史報告不占目前 ★。unknown／interrupted 與下一步分列首屏。以下 Markdown-only 規則只供尚未遷移的任務，M4／M5 切換後清退。
 - `task-board.mjs` 讀取任務的 README.md、board.md、pending-owner.md（缺少時讀 pending-hannah.md）與 lines/*/report*.md，輸出原文欄位、巢狀待辦、最新報告與新鮮度；缺少檔案回傳空值，壞表格附繁體中文 problems。

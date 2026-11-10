@@ -39,7 +39,6 @@ type TaskBoard = {
   key?: string
   commander?: { label: string | null; sessionId: string | null; offline: boolean }
   revision?: number
-  timeline?: { id: string; revision: number; occurredAt: string; command?: string; result?: { id?: string } }[]
   runAlerts?: { status: 'unknown' | 'interrupted' }[]
   name: string
   pending: string[]
@@ -221,6 +220,16 @@ let userScrolled = false
 const STANDALONE_FAILURES = 3
 let failedPolls = 0
 let lastGoodAt = 0
+let lastFailedAt = 0
+// While polls fail the screen keeps the last good data: how many minutes old it was at the last failed poll, null while polls succeed.
+function staleMinutes(): number | null {
+  if (failedPolls === 0) return null
+  return lastGoodAt ? Math.floor((lastFailedAt - lastGoodAt) / 60000) : 0
+}
+function staleHint() {
+  const minutes = staleMinutes()
+  return minutes === null ? '' : minutes >= 1 ? `~ 資料 ${minutes} 分前` : '更新失敗，保留上次資料'
+}
 let frame: { cols: number; avail: number; listAvail?: number } | null = null
 // The task tabs keep their tab row and action rows in place and window the content between, so the host never scrolls them.
 // `span` is the selected 工作線 card's blocks, which ↑↓ read through before leaving a card taller than the window.
@@ -742,11 +751,12 @@ async function poll($: EngineInterface) {
   try {
     next = JSON.parse((await run($, ['focus', ...(sessionId ? ['--session', sessionId] : [])])).stdout)
     failedPolls = 0
-    lastGoodAt = Date.now()
+    lastGoodAt = await $.clock.now()
   } catch {
-    // A command that failed says nothing about the console; only an answer of {active:false} may blank a bound task panel.
-    if (focus.taskBoard) return
-    if (focus.active && ++failedPolls < STANDALONE_FAILURES) {
+    lastFailedAt = await $.clock.now()
+    // A command that failed or timed out says nothing about the console; only an answer of {active:false} may blank a bound task panel.
+    if (focus.taskBoard || (focus.active && failedPolls + 1 < STANDALONE_FAILURES)) {
+      failedPolls += 1
       $.ui.invalidate('ui.render')
       return
     }
@@ -870,6 +880,7 @@ export const register: Register = on => {
     userScrolled = false
     failedPolls = 0
     lastGoodAt = 0
+    lastFailedAt = 0
     timelineOpen = false
     taskSel = null
     todoSel = null
@@ -1377,9 +1388,8 @@ export const register: Register = on => {
         if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
       }} />,
     ]
-    const staleMinutes = lastGoodAt ? Math.floor((Date.now() - lastGoodAt) / 60000) : 0
-    const staleHint = failedPolls === 0 ? '' : staleMinutes >= 1 ? `~ 資料 ${staleMinutes} 分前` : '更新失敗，保留上次資料'
-    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleHint && <Text color={BOARD_THEME.blocked}>{staleHint}</Text>}</Box>
+    const staleNote = staleHint()
+    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleNote && <Text color={BOARD_THEME.blocked}>{staleNote}</Text>}</Box>
     const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
       <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
         ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
@@ -1554,14 +1564,15 @@ export const register: Register = on => {
       type Block = { rows: number; draw: () => unknown; select?: string; buttons?: { key: string; press: () => void }[]; seen?: () => void; extent?: number; counted?: boolean }
       const blocks: Block[] = []
       const put = (rows: number, draw: () => unknown, extra: Omit<Block, 'rows' | 'draw'> = {}) => blocks.push({ rows, draw, ...extra })
-      const clock = model.freshness?.stale ? `~ 資料 ${Math.max(0, Math.floor((model.freshness?.observedAgoMs ?? 0) / 60000))} 分前` : `更新 ${new Date(model.now).toTimeString().slice(0, 5)}`
+      const failing = staleMinutes()
+      const clock = failing !== null ? (failing >= 1 ? `~ 資料 ${failing} 分前` : '更新失敗') : model.freshness?.stale ? `~ 資料 ${Math.max(0, Math.floor((model.freshness?.observedAgoMs ?? 0) / 60000))} 分前` : `更新 ${new Date(model.now).toTimeString().slice(0, 5)}`
       const pill = cut((model.name.split(/[｜|│]/)[0] ?? '').trim(), Math.max(1, cols - width(clock) - 6))
       const header = <Box key="task-header" flexDirection="row" height={1} width={cols} flexShrink={0}>
         <Text color={PILL}>▐</Text>
         <Text color={BOARD_THEME.pillText} backgroundColor={PILL}>{`✷ ${pill}`}</Text>
         <Text color={PILL}>▌</Text>
         <Text>{' '.repeat(Math.max(1, cols - 2 - width(`✷ ${pill}`) - width(clock)))}</Text>
-        <Text color={BOARD_THEME.text3}>{clock}</Text>
+        <Text color={failing !== null ? BOARD_THEME.blocked : BOARD_THEME.text3}>{clock}</Text>
       </Box>
       const now = model.now
       const stateSegment = (state: string) => {
@@ -1668,6 +1679,7 @@ export const register: Register = on => {
           {rowLabel('legend', 'l 圖例', BOARD_THEME.text3, false, () => toggle('legend'))}
           {quiet('sep2', ' · ')}
           {rowLabel('detail-mode', 'v 操作', BOARD_THEME.text3, false, () => toggleActions())}
+          {!!staleNote && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{cut(` · ${staleNote}`, Math.max(0, cols - width('d 密集 · l 圖例 · v 操作')))}</Text>}
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>
@@ -2079,7 +2091,7 @@ export const register: Register = on => {
     if (tooShort) return (
       <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={bodyRows} overflow="hidden">
         {tabs}
-        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`${tallerNotice(neededRows - (frame?.listAvail ?? 0), cols)}${staleHint ? `　${staleHint}` : ''}`, cols)}</Text></Box>
+        <Box key="short-notice" height={1} flexShrink={0}><Text color={BOARD_THEME.blocked} wrap="truncate-end">{cut(`${tallerNotice(neededRows - (frame?.listAvail ?? 0), cols)}${staleNote ? `　${staleNote}` : ''}`, cols)}</Text></Box>
         {commanderStrip()}
       </Box>
     )
@@ -2191,6 +2203,7 @@ export const register: Register = on => {
     const icon = cur ? iconFor(cur.status, cur.key) : null
     const statusLabel = cur?.status === '等待回應' ? '待回答' : cur?.status === '等待授權' ? '待授權' : cur?.status ?? ''
     const newCount = queued.filter(q => q.isNew).length
+    const stale = staleHint()
     const prefix = newCount ? `新 ${newCount} ` : ''
     const chips: { q: typeof queue[number]; i: number; label: string }[] = []
     let used = width(prefix + '其他 ')
@@ -2228,6 +2241,7 @@ export const register: Register = on => {
             {cur && action('show', '9', cols <= 36 ? '查看' : '查看問題', () => void show($, cur.tag), true)}
             {cur && action('later', '8', '延後', () => void act($, ['focus-later']))}
             {action('pane', '0', '面板', () => void openPane($))}
+            {!!stale && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{stale}</Text>}
           </Box>
           {showQueue && <Box key="queue" flexDirection="row" height={1}>
             {newCount > 0 && <Text color={BOARD_THEME.waiting}>{prefix}</Text>}
