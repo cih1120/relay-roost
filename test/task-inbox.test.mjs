@@ -6,7 +6,15 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { makeTask, consoleScript } from "./fixtures/task-cli.mjs";
-import { claimMessage, handOverInbox, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+import { ackInbox, claimInbox, claimMessage, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+
+const inboxModule = fileURLToPath(new URL("../skills/worktree-console/scripts/task-inbox.mjs", import.meta.url));
+// What the watcher does: claim, print, then mark.
+function handOverInbox(task) {
+  const claimed = claimInbox(task);
+  ackInbox(task, claimed);
+  return claimed.map(({ message }) => message);
+}
 
 const fakeHerdr = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "worktree-console", "fake-herdr.mjs");
 
@@ -243,4 +251,36 @@ test("a prompt herdr accepted but the session never took in stays submitted unti
   assert.match(again.stdout, /已送達總指揮（w1:p9）/);
   assert.equal(w.sends().length, 1);
   assert.equal(w.messages()[0].delivered.via, "prompt");
+});
+
+test("a watcher that dies after claiming but before printing leaves every message pending", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  const crashed = spawnSync(process.execPath, ["--input-type=module", "-e", `import { claimInbox } from ${JSON.stringify(inboxModule)}; claimInbox(${JSON.stringify(w.task.root)}); process.exit(0);`], { encoding: "utf8" });
+  assert.equal(crashed.status, 0, crashed.stderr);
+  assert.equal(w.messages()[0].delivered, null);
+  assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
+  assert.equal(w.messages()[0].delivered.via, "watcher");
+});
+
+test("claimed messages are marked only by the ack that follows printing", (t) => {
+  const w = world(t, { status: "blocked" });
+  w.notify(...REPORT, "--id", "r1");
+  const claimed = claimInbox(w.task.root);
+  assert.deepEqual(claimed.map(({ message }) => message.id), ["r1"]);
+  assert.equal(w.messages()[0].delivered, null);
+  assert.deepEqual(claimInbox(w.task.root), [], "a held claim is not handed out twice");
+  ackInbox(w.task.root, claimed);
+  assert.equal(w.messages()[0].delivered.via, "watcher");
+  assert.ok(claimMessage(w.task.root, "r1"), "the ack released the claim");
+});
+
+test("a submitted message the commander already took in is closed without printing it again", (t) => {
+  const w = world(t);
+  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "" };
+  w.notify(...REPORT, "--id", "r1");
+  fs.mkdirSync(path.dirname(w.transcript), { recursive: true });
+  fs.appendFileSync(w.transcript, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" } }) + "\n");
+  assert.deepEqual(claimInbox(w.task.root, { env: { ...process.env, CLAUDE_PROJECTS_DIR: path.join(w.task.home, "projects") } }), []);
+  assert.deepEqual([w.messages()[0].delivered.via, w.messages()[0].delivered.pane], ["prompt", "w1:p9"]);
 });

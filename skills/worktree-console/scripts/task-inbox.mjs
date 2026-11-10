@@ -45,18 +45,27 @@ function markDelivered(task, id, delivered) {
   return true;
 }
 
-/** The watcher's turn: every pending message nobody else is sending is marked delivered and returned for printing. */
-export function handOverInbox(task) {
-  const handed = [];
+/**
+ * The watcher's turn: every pending message nobody else is sending comes back with its claim held. A submitted one the
+ * commander's transcript already shows is closed here instead. Nothing is marked delivered until `ackInbox`, which the
+ * watcher calls only after printing; a watcher that dies first leaves its claims to be taken over and the messages pending.
+ */
+export function claimInbox(task, { env = process.env } = {}) {
+  const claimed = [];
   for (const { id } of pendingInbox(task)) {
     const release = claimMessage(task, id);
     if (!release) continue;
-    try {
-      const message = readMessage(path.join(inboxDir(task), `${id}.json`));
-      if (markDelivered(task, id, { via: "watcher" })) handed.push(message);
-    } finally { release(); }
+    const message = readMessage(path.join(inboxDir(task), `${id}.json`));
+    if (message && !message.delivered && !(message.submitted && received(message.submitted.session, messageText(message), env))) { claimed.push({ message, release }); continue; }
+    try { if (message?.submitted) markDelivered(task, id, { pane: message.submitted.pane, via: "prompt" }); }
+    finally { release(); }
   }
-  return handed;
+  return claimed;
+}
+export function ackInbox(task, claimed) {
+  for (const { message, release } of claimed) {
+    try { markDelivered(task, message.id, { via: "watcher" }); } finally { release(); }
+  }
 }
 
 export const messageText = (message) => `[${message.line}] ${message.text}${message.report ? `（回報：${message.report}）` : ""}`;
