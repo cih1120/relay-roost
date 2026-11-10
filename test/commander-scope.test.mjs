@@ -1074,3 +1074,14 @@ test("綁定任務的 watcher 不把自己的分頁當成子 session 回報", (t
   assert.match(result.stdout, /^baseline: w1:p1=anomaly,w1:p2=busy$/m);
   assert.doesNotMatch(result.stdout, /異常|w1:p1 看畫面/);
 });
+
+test("an unclaimed target's refusal says how to fix the binding; another task's does not", (t) => {
+  const f = fixture(t);
+  const unclaimed = f.scope().mutation(target("w9:p8", "/unclaimed")).reason;
+  assert.match(unclaimed, /不在本任務內/);
+  assert.match(unclaimed, /task-bind/);
+  assert.match(unclaimed, /先問 Morgan/);
+  const foreign = f.scope().mutation(target("w2:p1", f.workB)).reason;
+  assert.match(foreign, /其他已登記任務/);
+  assert.doesNotMatch(foreign, /task-bind/);
+});

@@ -5,6 +5,7 @@ import { herdr } from "../../../hooks/auto-handoff.mjs";
 import { scopePaths, taskIdentity } from "./commander-scope.mjs";
 import { taskFolderReason } from "./task-home.mjs";
 import { holdFile } from "./task-store.mjs";
+import { isConsole } from "./lib.mjs";
 
 // A worker's report is written into the task before anyone tries to deliver it, so a stale pane id,
 // a commander stuck in a menu or a handoff in progress can delay it but never lose it.
@@ -59,7 +60,21 @@ export function handOverInbox(task) {
 
 export const messageText = (message) => `[${message.line}] ${message.text}${message.report ? `（回報：${message.report}）` : ""}`;
 
-/** The pane of this task's commander right now: a registry entry for the task whose pane is alive with the very session it registered. */
+// Whoever took over last, among the candidates: `.console/takeovers.json` names each generation's pane and session.
+function newestTakeover(task, candidates) {
+  let receipts = [];
+  try { receipts = JSON.parse(fs.readFileSync(path.join(task, ".console", "takeovers.json"), "utf8")); } catch {}
+  if (!Array.isArray(receipts)) return null;
+  const gens = candidates.map((entry) => Math.max(0, ...receipts.filter((r) => r?.pane === entry.handle && r.session === entry.session_id && Number.isSafeInteger(r.gen)).map((r) => r.gen)));
+  const top = Math.max(...gens);
+  return top > 0 && gens.filter((gen) => gen === top).length === 1 ? candidates[gens.indexOf(top)] : null;
+}
+
+/**
+ * The pane of this task's commander right now. Every live registry entry for the task is a member (workers bind too,
+ * predecessors keep theirs); command goes to a member that runs the console (the watcher registers it), and among
+ * several of those to the newest takeover. The sender's own pane is never the recipient.
+ */
 export function currentCommanderPane(task, env = process.env) {
   const registry = scopePaths(env).registry;
   let names = [];
@@ -67,6 +82,7 @@ export function currentCommanderPane(task, env = process.env) {
   const root = real(task);
   const entries = names.map((name) => readMessage(path.join(registry, name))).filter((entry) => entry && typeof entry.task === "string" && entry.session_id
     && entry.scope?.socket_path === env.HERDR_SOCKET_PATH && (entry.scope?.session ?? "") === (env.HERDR_SESSION ?? "")
+    && entry.handle !== env.HERDR_PANE_ID
     && (real(entry.task) === root || real(taskIdentity(entry.task, env)) === root));
   if (!entries.length) return { reason: "這個任務沒有登記中的總指揮" };
   const snapshot = herdr(["api", "snapshot"]);
@@ -75,8 +91,11 @@ export function currentCommanderPane(task, env = process.env) {
   const live = entries.filter((entry) => panes.some((pane) => pane.pane_id === entry.handle)
     && agents.some((agent) => agent.pane_id === entry.handle && agent.agent_session?.value === entry.session_id));
   if (!live.length) return { reason: "登記的總指揮分頁已關閉或 session 已更換" };
-  if (live.length > 1) return { reason: `這個任務有 ${live.length} 個總指揮分頁，無法判斷送給誰` };
-  return { pane: live[0].handle };
+  const consoles = live.filter((entry) => isConsole(entry.handle));
+  const candidates = consoles.length ? consoles : live;
+  const chosen = candidates.length === 1 ? candidates[0] : newestTakeover(root, candidates);
+  if (!chosen) return { reason: `這個任務有 ${candidates.length} 個總指揮分頁，無法判斷送給誰` };
+  return { pane: chosen.handle };
 }
 
 /** `console.mjs notify`: store first, then deliver once; only an explicit `--id` makes a resend the same message. */

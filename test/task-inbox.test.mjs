@@ -159,3 +159,50 @@ test("a reclaimer whose dead claim another sender took and already released lose
   assert.equal(late, null);
   assert.ok(claimMessage(w.task.root, "r1"));
 });
+
+// Task membership is not command: a worker bound to the task, the sender's own pane and a predecessor commander are all live registry entries.
+function crowd(t, { consoles = [], takeovers = null, extra = [] } = {}) {
+  const w = world(t);
+  const herdrDir = path.join(w.task.home, "herdr");
+  const state = JSON.parse(fs.readFileSync(path.join(herdrDir, "state.json"), "utf8"));
+  for (const [pane, session] of extra) {
+    state.panes.push({ pane_id: pane, tab_id: pane.replace(":p", ":t") });
+    state.agents.push({ pane_id: pane, agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: session } });
+    fs.writeFileSync(path.join(w.task.home, "registry", `${pane.replace(":", "-")}.json`), JSON.stringify({ host: "herdr", handle: pane, scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, task: w.task.root, session_id: session }));
+  }
+  fs.writeFileSync(path.join(herdrDir, "state.json"), JSON.stringify(state));
+  if (consoles.length) { fs.mkdirSync(w.task.env.WORKTREE_CONSOLE_HOME, { recursive: true }); fs.writeFileSync(path.join(w.task.env.WORKTREE_CONSOLE_HOME, "consoles.json"), JSON.stringify(consoles)); }
+  if (takeovers) { fs.mkdirSync(path.join(w.task.root, ".console"), { recursive: true }); fs.writeFileSync(path.join(w.task.root, ".console", "takeovers.json"), JSON.stringify(takeovers)); }
+  return w;
+}
+
+test("a worker bound to the task is not mistaken for its commander", (t) => {
+  const w = crowd(t, { consoles: ["w1:p9"], extra: [["w1:p3", "other-worker-s"]] });
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
+  assert.deepEqual(w.sends().map((send) => send.pane), ["w1:p9"]);
+});
+
+test("the sender's own bound pane is never the recipient", (t) => {
+  const w = crowd(t, { extra: [["w1:p2", "worker-s"]] });
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
+});
+
+test("of two live commanders the newer takeover wins and the predecessor keeps its binding", (t) => {
+  const w = crowd(t, { consoles: ["w1:p9", "w1:p8"], extra: [["w1:p8", "old-cmd-s"]], takeovers: [
+    { gen: 5, session: "old-cmd-s", pane: "w1:p8", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-01T00:00:00Z", name: "x｜總指揮 v5" },
+    { gen: 6, session: "cmd-s", pane: "w1:p9", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-02T00:00:00Z", name: "x｜總指揮 v6" },
+  ] });
+  const before = fs.readFileSync(path.join(w.task.home, "registry", "w1-p8.json"), "utf8");
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
+  assert.equal(fs.readFileSync(path.join(w.task.home, "registry", "w1-p8.json"), "utf8"), before);
+});
+
+test("two live commanders with no takeover to tell them apart still leave the report pending", (t) => {
+  const w = crowd(t, { consoles: ["w1:p9", "w1:p8"], extra: [["w1:p8", "old-cmd-s"]] });
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /已存進任務收件匣.*2 個總指揮分頁/, result.stdout);
+  assert.deepEqual(w.sends(), []);
+});

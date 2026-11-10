@@ -172,7 +172,7 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
     if ((target.handle === selfHandle && (target.alive ?? !!target.agent)) || claimed.has(self)) return { ok: true };
     // Path-only checks also protect a worktree after its last agent has exited.
     if (!target.handle && receiptsByTask.get(self)?.has(normalize(target.path || target.cwd))) return { ok: true };
-    return refused("這個 session 不在本任務內");
+    return refused("這個 session 不在本任務內：它若是本任務的工作線，請它執行 console.mjs task-bind <任務資料夾> 後再送；要改用 herdr agent prompt 等方式繞過，先問 Morgan");
   }
   function visible(target) {
     if (reason) return false;
