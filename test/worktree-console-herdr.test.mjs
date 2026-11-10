@@ -96,6 +96,8 @@ function world(agents, { transcripts = {}, screens = {}, extraPanes = [], worksp
     AWAIT_INTERVAL_MS: "20",
     SEND_CHECK_MS: "0",
     SEND_CHECK_TRIES: "1",
+    // Fixture transcripts are dated 2026-10-05; the cache-idle check before sending has its own test.
+    CLAUDE_CACHE_IDLE_MINUTES: "100000000",
     ...env,
   };
   const run = (args, extra = {}) => {
@@ -285,6 +287,16 @@ test("指揮：選單代按送數字鍵、授權允許送 1 拒絕送 Esc、文�
   const blocked = w2.run(["send", "--terminal", "w1:p4", "--tag", "PROJ-203", "--", "hi"]);
   assert.equal(blocked.code, 1);
   assert.match(blocked.out, /\[PROJ-203\] 未送達：送出失敗：agent_blocked/);
+});
+
+test("送訊前對方已閒置超過快取時限：不送，叫總指揮改開新 session 接手並帶上這則訊息", () => {
+  const w = standard();
+  const cold = w.run(["send", "--terminal", "w1:p6", "--tag", "PROJ-205", "--", "繼續"], { CLAUDE_CACHE_IDLE_MINUTES: "55" });
+  assert.equal(cold.code, 1);
+  assert.match(cold.out, /^\[PROJ-205\] 未送出：對方已閒置 \d+ 分鐘，快取多半過期.*handoff.*繼續$/);
+  assert.equal(w.sends().length, 0);
+  const unknown = w.run(["send", "--terminal", "w1:p4", "--tag", "PROJ-203", "--", "hi"], { CLAUDE_CACHE_IDLE_MINUTES: "55" });
+  assert.match(unknown.out, /未送達：送出失敗：agent_blocked/, "沒有 transcript 的 session 照舊送，不因缺資料而擋");
 });
 
 test("關閉：關掉 worktree 內的 herdr 分頁、git worktree remove、清掉自記紀錄，branch 保留", () => {

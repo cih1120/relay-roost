@@ -65,6 +65,7 @@ import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
+import { coldMinutes } from "./cache-idle.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
 function requireMutation(target, expected = null) {
@@ -925,7 +926,16 @@ async function send() {
   const handle = values.terminal;
   const text = positionals.join(" ");
   if (!handle || !text.trim()) fail("用法：console.mjs send --terminal <handle> --tag <代號> -- <文字>");
-  return sendText(handle, values.tag ?? handle, text);
+  const tag = values.tag ?? handle;
+  // The recipient's cache guard would refuse it on its own screen, where the sender never looks.
+  requireMutation({ handle });
+  const m = manager();
+  const cold = coldMinutes((m.sessionOf ? m.sessionOf(handle) : m.agentOf?.(handle)?.sessionId) ?? null);
+  if (cold != null) {
+    console.log(`[${tag}] 未送出：對方已閒置 ${cold} 分鐘，快取多半過期（送了會被擋下或整段重讀）。改開新 session 接手（handoff），brief 帶上這則訊息：${text}`);
+    process.exit(1);
+  }
+  return sendText(handle, tag, text);
 }
 
 const IDLE_STATES = new Set(["done", "idle"]);

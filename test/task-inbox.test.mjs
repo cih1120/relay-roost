@@ -22,11 +22,14 @@ function world(t, { registered = "cmd-s", live = "cmd-s", status = "idle" } = {}
     agents: [{ pane_id: "w1:p9", agent: "claude", agent_status: status, agent_session: { kind: "id", value: live } }],
   }));
   fs.writeFileSync(path.join(registry, "commander.json"), JSON.stringify({ host: "herdr", handle: "w1:p9", scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, task: task.root, session_id: registered }));
-  const env = { ...task.env, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: fakeHerdr, FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, CLAUDE_CODE_SESSION_ID: "worker-s" };
-  const notify = (...args) => spawnSync(process.execPath, [consoleScript, "notify", "--dir", task.root, ...args], { env, encoding: "utf8" });
+  const env = { ...task.env, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: fakeHerdr, FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, CLAUDE_CODE_SESSION_ID: "worker-s", CLAUDE_PROJECTS_DIR: path.join(task.home, "projects"), FAKE_HERDR_TRANSCRIPTS: path.join(task.home, "projects"), NOTIFY_ACK_MS: "300" };
+  const notify = (...args) => spawnSync(process.execPath, [consoleScript, "notify", "--dir", task.root, ...args], { env: { ...env, ...notify.env }, encoding: "utf8" });
   const sends = () => { try { return fs.readFileSync(path.join(herdr, "sends.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
   const messages = () => fs.readdirSync(path.join(task.root, ".console", "inbox")).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(task.root, ".console", "inbox", name), "utf8")));
-  return { task, notify, sends, messages };
+  // The commander's transcript as the fake herdr writes it when a prompt lands.
+  const transcript = path.join(task.home, "projects", "fake-project", `${live}.jsonl`);
+  const said = (minutesAgo) => { fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.appendFileSync(transcript, JSON.stringify({ type: "assistant", timestamp: new Date(Date.now() - minutesAgo * 60_000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "好" }] } }) + "\n"); };
+  return { task, notify, sends, messages, transcript, said };
 }
 const REPORT = ["--line", "takeover-panel", "--text", "好了", "--report", "/notes/lines/takeover-panel/report.md"];
 
@@ -205,4 +208,39 @@ test("two live commanders with no takeover to tell them apart still leave the re
   const result = w.notify(...REPORT);
   assert.match(result.stdout, /已存進任務收件匣.*2 個總指揮分頁/, result.stdout);
   assert.deepEqual(w.sends(), []);
+});
+
+test("a commander idle past the cache limit is not prompted; the report waits in the inbox and the sender is told", (t) => {
+  const w = world(t);
+  w.said(61);
+  const result = w.notify(...REPORT);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /沒有直接送：總指揮已閒置 61 分鐘/);
+  assert.deepEqual(w.sends(), []);
+  const [message] = w.messages();
+  assert.equal(message.delivered, null);
+  assert.equal(message.attempts[0].reason, "cold:61");
+});
+
+test("a commander still inside the cache window is prompted as before", (t) => {
+  const w = world(t);
+  w.said(20);
+  assert.match(w.notify(...REPORT).stdout, /已送達總指揮（w1:p9）/);
+});
+
+test("a prompt herdr accepted but the session never took in stays submitted until it shows up", (t) => {
+  const w = world(t);
+  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "" };
+  const first = w.notify(...REPORT, "--id", "r1");
+  assert.match(first.stdout, /已送進總指揮分頁（w1:p9），但還沒看到它收下/);
+  const [message] = w.messages();
+  assert.equal(message.delivered, null);
+  assert.equal(message.submitted.pane, "w1:p9");
+  assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), ["r1"]);
+  fs.mkdirSync(path.dirname(w.transcript), { recursive: true });
+  fs.appendFileSync(w.transcript, JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString(), content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" }) + "\n");
+  const again = w.notify(...REPORT, "--id", "r1");
+  assert.match(again.stdout, /已送達總指揮（w1:p9）/);
+  assert.equal(w.sends().length, 1);
+  assert.equal(w.messages()[0].delivered.via, "prompt");
 });
