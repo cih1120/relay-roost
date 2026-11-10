@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { CONSOLE_SCRIPT, handoffHome, readEntries, readJson, realPrompt, writeJson } from "./auto-handoff.mjs";
 import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { wordingWarnings } from "../skills/worktree-console/scripts/question-wording.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
 import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
 import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
@@ -141,10 +142,18 @@ function preToolUse(input) {
   trackMenu(input.tool_use_id, menuEntries(input).map((_, i) => linkedId(input.tool_use_id, i)).filter(Boolean));
 }
 
+// The same wording warnings the CLI prints, for the menu just closed: it is already answered, so they shape the next one.
+function wordingContext(input) {
+  const warnings = menuEntries(input).flatMap((q) => wordingWarnings({ text: oneLine(q?.question), options: (Array.isArray(q?.options) ? q.options : []).map((o) => plainLabel(o?.label)) }));
+  if (!warnings.length) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: `（中控台提醒）剛才的選單有 ${warnings.length} 處 Morgan 單獨看會看不懂：${warnings.join("；")}。下一題讓題目與每個選項各自讀得懂。` } }));
+}
+
 function postToolUse(input) {
   if (input.tool_use_id) settleMenu(input.tool_use_id);
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
+  wordingContext(input);
   const answers = input.tool_response?.answers;
   if (!answers || typeof answers !== "object") return;
   menuEntries(input).forEach((q, i) => {

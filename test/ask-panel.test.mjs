@@ -309,3 +309,17 @@ test("選單題的完整選項與建議存進面板，面板列是截短版", (t
   assert.deepEqual(question.optionsFull, ["先改作品集 zoom-out-ux 展示頁的全部文字", "面板"]);
   assert.equal(question.recommendation, "先改作品集 zoom-out-ux 展示頁的全部文字");
 });
+
+test("選單裡指向別處的題目或選項，關閉後以 PostToolUse 提醒下一題要各自讀得懂；看得懂的選單不出聲", (t) => {
+  const c = commander(t);
+  const pointing = [{ header: "版本", question: "三版的全文在上一則，要用哪一版？", multiSelect: false, options: [{ label: "第 2 版 (Recommended)", description: "" }, { label: "只差 push ->", description: "" }] }];
+  const input = { tool_name: "AskUserQuestion", tool_use_id: "toolu_w", tool_input: { questions: pointing }, tool_response: { questions: pointing, answers: { [pointing[0].question]: "第 2 版" } } };
+  c.run("pre-tool-use", input);
+  const { out } = c.run("post-tool-use", input);
+  assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUse");
+  assert.match(out.hookSpecificOutput.additionalContext, /2 處 Morgan 單獨看會看不懂/);
+  assert.match(out.hookSpecificOutput.additionalContext, /上一則/);
+  assert.equal(c.questions()[0].status, "answered", "the answer is still recorded");
+  c.run("pre-tool-use", menu());
+  assert.equal(c.run("post-tool-use", menu({ [MENU[0].question]: "先不要" })).out, null);
+});

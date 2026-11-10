@@ -90,7 +90,8 @@ are English.
 - 寬度上限讀 `task-schema.mjs` 的 `DISPLAY_LIMITS`；登記時把完整題目、選項與建議交給 CLI，CLI 存截短版與 `textFull`／`optionsFull`。PreToolUse 登記後把該選單記進 `${AUTO_HANDOFF_HOME}/ask-panel-menus.json`，PostToolUse 收到回應才移除；沒完成（取消或失敗）的選單題在提醒裡標「選單沒有完成」，記錄一天後清掉。
 - UserPromptSubmit：有 open 題就列最多 5 題與確切的 `question answer` 指令；「（中控台」或 `<` 開頭的自動訊息不提醒。
 - Stop：`stop_hook_active`、本 session 本回合真的有題目寫進面板（本回合 Bash `question ask` 的 tool_result 印出的 id 是面板上的題目，或本回合選單任一題被 PreToolUse 登記／對到既有題；別的 session 的登記不算），或每個問句都與某題 open 題目互相包含（≥6 字，前幾輪已登記後重提）時放行；有一句是新題就擋。失敗或沒有結果的 `question ask` 與沒登記到的選單不算。PostToolUse 收到回應就先清掉選單紀錄，即使當時任務讀不到。偵測只看最後 3 段（純選項段不算數），先剝連結、URL、inline code；以 ?／？ 結尾的句子或「請你選／決定」才算，排除「要繼續嗎」（先於「請你選／決定」判斷）、未對 Morgan 的等待句、下一句「因為…」自答、註明面板上已有的段落。真實紀錄（2026-10-26 兩任總指揮 42 回合）命中 11 次、白擋 1 次；只看最後一段會漏掉問題後面接建議段的真問題。
-- 測試在 `test/ask-panel.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
+- 用字提醒（`question-wording.mjs`，只警告不拒收）：題目或選項含「上面／上一則／上述／表格／第 N 題／見 report」等回指，或以箭頭結尾沒有內容時，`task question ask` 照樣登記並在 stderr 印「提醒（照樣登記）」，選單在 PostToolUse 以 additionalContext 提醒下一題；不把 ASCII 代號當術語、不要求 `--gloss`、不計數。
+- 測試在 `test/ask-panel.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）與 `test/question-wording.test.mjs`。
 
 ## Outward check (fork)
 

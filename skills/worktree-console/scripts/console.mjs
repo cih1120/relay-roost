@@ -140,6 +140,10 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
     const { FORK_FLAG_OPTIONS, needsUpgrade, upgradeMessage } = await import("./task-fork-commands.mjs");
     try { parsed = parseCoreTaskArgs(rest, FORK_FLAG_OPTIONS); }
     catch { await exitFlushed(await coreTaskMain(command, rest)); }
+    if (command === "task" && parsed.positionals.join(" ") === "question ask") {
+      const { wordingWarnings } = await import("./question-wording.mjs");
+      for (const warning of wordingWarnings({ text: parsed.values.text, options: parsed.values.option ?? [] })) console.error(`提醒（照樣登記）：${warning}`);
+    }
     // A Herdr pane acts only on its own binding; the global selection belongs to whichever pane chose last.
     if (process.env.HERDR_PANE_ID && !parsed.values.dir) {
       if (!scope.task) {
