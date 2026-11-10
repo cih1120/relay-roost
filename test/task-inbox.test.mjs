@@ -172,14 +172,14 @@ test("a reclaimer whose dead claim another sender took and already released lose
 });
 
 // Task membership is not command: a worker bound to the task, the sender's own pane and a predecessor commander are all live registry entries.
-function crowd(t, { consoles = [], takeovers = null, extra = [] } = {}) {
+function crowd(t, { consoles = [], takeovers = null, extra = [], at = {} } = {}) {
   const w = world(t);
   const herdrDir = path.join(w.task.home, "herdr");
   const state = JSON.parse(fs.readFileSync(path.join(herdrDir, "state.json"), "utf8"));
   for (const [pane, session] of extra) {
     state.panes.push({ pane_id: pane, tab_id: pane.replace(":p", ":t") });
     state.agents.push({ pane_id: pane, agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: session } });
-    fs.writeFileSync(path.join(w.task.home, "registry", `${pane.replace(":", "-")}.json`), JSON.stringify({ host: "herdr", handle: pane, scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, task: w.task.root, session_id: session }));
+    fs.writeFileSync(path.join(w.task.home, "registry", `${pane.replace(":", "-")}.json`), JSON.stringify({ host: "herdr", handle: pane, scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, task: w.task.root, session_id: session, ...(at[pane] !== undefined ? { at: at[pane] } : {}) }));
   }
   fs.writeFileSync(path.join(herdrDir, "state.json"), JSON.stringify(state));
   if (consoles.length) { fs.mkdirSync(w.task.env.WORKTREE_CONSOLE_HOME, { recursive: true }); fs.writeFileSync(path.join(w.task.env.WORKTREE_CONSOLE_HOME, "consoles.json"), JSON.stringify(consoles)); }
@@ -245,6 +245,9 @@ test("a prompt herdr accepted but the session never took in stays submitted unti
   assert.equal(message.delivered, null);
   assert.equal(message.submitted.pane, "w1:p9");
   assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), ["r1"]);
+  const early = w.notify(...REPORT, "--id", "r1");
+  assert.match(early.stdout, /還沒看到它收下；不重送/);
+  assert.equal(w.sends().length, 1, "a rerun before it shows up does not prompt again");
   fs.mkdirSync(path.dirname(w.transcript), { recursive: true });
   fs.appendFileSync(w.transcript, JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString(), content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" }) + "\n");
   const again = w.notify(...REPORT, "--id", "r1");
@@ -283,4 +286,30 @@ test("a submitted message the commander already took in is closed without printi
   fs.appendFileSync(w.transcript, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" } }) + "\n");
   assert.deepEqual(claimInbox(w.task.root, { env: { ...process.env, CLAUDE_PROJECTS_DIR: path.join(w.task.home, "projects") } }), []);
   assert.deepEqual([w.messages()[0].delivered.via, w.messages()[0].delivered.pane], ["prompt", "w1:p9"]);
+});
+
+test("a commander that just took over is chosen before its watcher registers it, over the retired console", (t) => {
+  const w = crowd(t, { consoles: ["w1:p8"], extra: [["w1:p8", "old-cmd-s"]], takeovers: [
+    { gen: 5, session: "old-cmd-s", pane: "w1:p8", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-01T00:00:00Z", name: "x｜總指揮 v5" },
+    { gen: 6, session: "cmd-s", pane: "w1:p9", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-02T00:00:00Z", name: "x｜總指揮 v6" },
+  ] });
+  assert.match(w.notify(...REPORT).stdout, /已送達總指揮（w1:p9）/);
+});
+
+test("a console bound by hand after the last takeover makes the takeover receipt doubtful, so the report waits", (t) => {
+  const w = crowd(t, { consoles: ["w1:p9", "w1:p8"], extra: [["w1:p8", "old-cmd-s"]], at: { "w1:p8": Date.parse("2026-11-01T00:00:00Z") / 1000 },
+    takeovers: [{ gen: 5, session: "old-cmd-s", pane: "w1:p8", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-10-30T00:00:00Z", name: "x｜總指揮 v5" }] });
+  const registry = path.join(w.task.home, "registry", "commander.json");
+  fs.writeFileSync(registry, JSON.stringify({ ...JSON.parse(fs.readFileSync(registry, "utf8")), at: Date.parse("2026-11-03T00:00:00Z") / 1000 }));
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /已存進任務收件匣.*2 個總指揮分頁/, result.stdout);
+});
+
+test("a malformed NOTIFY_ACK_MS falls back to the default wait instead of waiting forever", (t) => {
+  const w = world(t);
+  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "", NOTIFY_ACK_MS: "abc" };
+  const started = Date.now();
+  const result = w.notify(...REPORT);
+  assert.match(result.stdout, /還沒看到它收下/);
+  assert.ok(Date.now() - started < 20_000);
 });

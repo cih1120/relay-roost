@@ -185,7 +185,9 @@ test("two takeovers reclaiming the same dead Markdown lock never both hold it", 
 // What makes a takeover complete beyond the script's own steps: the watcher, the Claude session name and the panel.
 function finish(f, { panel = true, title = "測試｜總指揮 v1" } = {}) {
   const scope = readCommanderScope({ env: f.env, selfHandle: "w1:p1", sessionId: "session-one" });
-  if (panel) { const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "focus.json", scope); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ modsAt: Date.now() })); }
+  const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "focus.json", scope);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ modsAt: Date.now(), modsPanes: { [panel === true ? "w1:p1" : panel || "w1:p77"]: Date.now() } }));
   const watcher = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", scope);
   fs.mkdirSync(path.dirname(watcher), { recursive: true });
   fs.writeFileSync(watcher, JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid) }));
@@ -195,16 +197,16 @@ function finish(f, { panel = true, title = "測試｜總指揮 v1" } = {}) {
 }
 test("the receipt says the panel is not open until the mod has polled, and the takeover stays incomplete", (t) => {
   const f = fixture(t); success(f.run());
-  finish(f, { panel: false });
+  finish(f, { panel: "w1:p8" });
   const result = f.run(); success(result);
-  assert.match(result.stdout, /- 面板：要你做：/);
+  assert.match(result.stdout, /- 面板：要你做：.*目前在輪詢的是同任務的別的分頁/);
   assert.match(result.stdout, /status=incomplete/);
 });
 test("watcher running, session renamed and the panel polled make a complete takeover", (t) => {
   const f = fixture(t); success(f.run());
   finish(f);
   const result = f.run(); success(result);
-  assert.match(result.stdout, /- 面板：ok（最近有面板輪詢/);
+  assert.match(result.stdout, /- 面板：ok（本分頁最近有面板輪詢/);
   assert.match(result.stdout, /- Claude session 名稱：ok/);
   assert.match(result.stdout, /- watcher：ok/);
   assert.match(result.stdout, /ok=11\/11 status=complete/);
@@ -216,7 +218,7 @@ test("a session renamed to something else still has /rename to do", (t) => {
 });
 test("--locate lists notes folders whose home is here, with their state folder and newest handoff, and changes nothing", (t) => {
   const f = fixture(t);
-  const home = path.join(f.dir, "repo");
+  const home = path.join(f.dir, "my repo");
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(f.notes, "README.md"), `home: ${home}｜現任總指揮：測試｜總指揮 v4\n待辦正本：魔改版任務 ${f.task}（說明）\n`);
   for (const n of [2, 3]) fs.writeFileSync(path.join(f.notes, `handoff-v${n}.md`), "x");

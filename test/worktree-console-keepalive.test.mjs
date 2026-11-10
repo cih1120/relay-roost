@@ -632,8 +632,14 @@ test("離線時不送第一次續命：她不在，沒有人會回這題", () =>
 test("已交出成果（run／report submit 之後沒再動）的 session 不續命；一般完成的照舊續命", () => {
   const now = Date.now();
   const rows = rowsOf([{ id: "A", n: 1, text: "做完了，已交出報告。", since: now - KEEPALIVE_AFTER_MS }, { id: "B", n: 2, text: "登入頁改好了。", since: now - KEEPALIVE_AFTER_MS }]);
-  const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf: (row) => (row.label === "PROJ-1" ? "toolu_submit" : null) });
+  let reads = 0;
+  const deliveredOf = (row) => { reads++; return row.label === "PROJ-1" ? "toolu_submit" : null; };
+  const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf });
   assert.deepEqual(step.actions.map((a) => [a.type, a.tag]), [["keepalive", "PROJ-2"]]);
+  assert.equal(step.state[pane("A")].held, "delivered");
+  reads = 0;
+  assert.deepEqual(keepaliveStep(rows, step.state, now + 10_000, { blockedOf: () => null, deliveredOf }).actions, []);
+  assert.equal(reads, 0, "the transcript is not read again for the same stop");
 });
 
 test("已交接（有 <session>.handed-off 回條）的 session 不續命", () => {

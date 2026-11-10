@@ -1537,7 +1537,7 @@ async function commanderOpenCommand() {
 
 const commands = {
   "commander-open": commanderOpenCommand,
-  takeover: async () => process.exit(await (await import("./takeover.mjs")).takeover(values)),
+  takeover: async () => exitFlushed(await (await import("./takeover.mjs")).takeover(values)),
   identity: async () => process.exit((await import("./takeover.mjs")).identityCommand({ sync: values.sync })),
   "task-new": taskHomeCommand,
   "task-bind": taskHomeCommand,

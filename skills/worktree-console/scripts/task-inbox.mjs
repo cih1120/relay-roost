@@ -70,20 +70,25 @@ export function ackInbox(task, claimed) {
 
 export const messageText = (message) => `[${message.line}] ${message.text}${message.report ? `（回報：${message.report}）` : ""}`;
 
-// Whoever took over last, among the candidates: `.console/takeovers.json` names each generation's pane and session.
-function newestTakeover(task, candidates) {
+// The live member that took over last: `.console/takeovers.json` names each generation's pane and session. It stands only
+// if no other live console bound the task after that takeover (a manual task-bind leaves no receipt).
+function newestTakeover(task, live) {
   let receipts = [];
   try { receipts = JSON.parse(fs.readFileSync(path.join(task, ".console", "takeovers.json"), "utf8")); } catch {}
   if (!Array.isArray(receipts)) return null;
-  const gens = candidates.map((entry) => Math.max(0, ...receipts.filter((r) => r?.pane === entry.handle && r.session === entry.session_id && Number.isSafeInteger(r.gen)).map((r) => r.gen)));
-  const top = Math.max(...gens);
-  return top > 0 && gens.filter((gen) => gen === top).length === 1 ? candidates[gens.indexOf(top)] : null;
+  const mine = (entry) => receipts.filter((r) => r?.pane === entry.handle && r.session === entry.session_id && Number.isSafeInteger(r.gen));
+  const gens = live.map((entry) => Math.max(0, ...mine(entry).map((r) => r.gen)));
+  const top = Math.max(0, ...gens);
+  if (top === 0 || gens.filter((gen) => gen === top).length !== 1) return null;
+  const winner = live[gens.indexOf(top)];
+  const since = Date.parse(mine(winner).find((r) => r.gen === top).at) / 1000;
+  return live.some((entry) => entry !== winner && isConsole(entry.handle) && Number(entry.at) > since) ? null : winner;
 }
 
 /**
  * The pane of this task's commander right now. Every live registry entry for the task is a member (workers bind too,
- * predecessors keep theirs); command goes to a member that runs the console (the watcher registers it), and among
- * several of those to the newest takeover. The sender's own pane is never the recipient.
+ * predecessors keep theirs). The newest takeover among them is the commander, even before its own watcher registers
+ * it as a console; without one, the only member running the console. The sender's own pane is never the recipient.
  */
 export function currentCommanderPane(task, env = process.env) {
   const registry = scopePaths(env).registry;
@@ -103,14 +108,15 @@ export function currentCommanderPane(task, env = process.env) {
   if (!live.length) return { reason: "登記的總指揮分頁已關閉或 session 已更換" };
   const consoles = live.filter((entry) => isConsole(entry.handle));
   const candidates = consoles.length ? consoles : live;
-  const chosen = candidates.length === 1 ? candidates[0] : newestTakeover(root, candidates);
+  const chosen = newestTakeover(root, live) ?? (candidates.length === 1 ? candidates[0] : null);
   if (!chosen) return { reason: `這個任務有 ${candidates.length} 個總指揮分頁，無法判斷送給誰` };
   return { pane: chosen.handle, session: chosen.session_id };
 }
 
 const ACK_STEP_MS = 250;
 function awaitReceipt(session, text, env) {
-  const deadline = Date.now() + Number(env.NOTIFY_ACK_MS ?? 8000);
+  const wait = Number(env.NOTIFY_ACK_MS);
+  const deadline = Date.now() + (Number.isFinite(wait) && wait >= 0 ? wait : 8000);
   for (;;) {
     if (received(session, text, env)) return true;
     if (Date.now() >= deadline) return false;
@@ -140,9 +146,12 @@ export function notify({ dir, line, text, report, id }, env = process.env) {
       message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null, attempts: [] };
       writeAtomic(file, message);
     } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
-    if (message.submitted && received(message.submitted.session, messageText(message), env)) {
-      markDelivered(task, messageId, { pane: message.submitted.pane, via: "prompt" });
-      console.log(`已送達總指揮（${message.submitted.pane}）`);
+    // Once typed in, a rerun only confirms: the first prompt may still be queued, and the watcher hands over the rest.
+    if (message.submitted) {
+      if (received(message.submitted.session, messageText(message), env)) {
+        markDelivered(task, messageId, { pane: message.submitted.pane, via: "prompt" });
+        console.log(`已送達總指揮（${message.submitted.pane}）`);
+      } else console.log(`已送進總指揮分頁（${message.submitted.pane}，${message.submitted.at}），還沒看到它收下；不重送，watcher 會確認或轉交`);
       return 0;
     }
     const target = currentCommanderPane(task, env);

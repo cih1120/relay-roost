@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -10,8 +11,8 @@ import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
 import { parseReceipt, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { holdFile, withTaskLock } from "./task-store.mjs";
 import { consoleHome } from "./lib.mjs";
-import { loadFocus, modsActive } from "./focus.mjs";
-import { tailEntries, transcriptOf } from "./cache-idle.mjs";
+import { loadFocus, modsActive, modsActiveIn } from "./focus.mjs";
+import { transcriptOf } from "./cache-idle.mjs";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 function atomic(file, text) {
@@ -120,12 +121,16 @@ function notedGeneration(notes) {
 }
 
 // The name /rename gave this Claude session, as its transcript recorded it.
+// The whole file: a /rename near the start of a long session would be outside any tail.
 function sessionTitle(session, env) {
   const file = transcriptOf(session, env);
-  return file ? tailEntries(file).findLast((e) => e?.type === "custom-title" && (!e.sessionId || e.sessionId === session))?.customTitle ?? null : null;
+  let text = "";
+  try { text = file ? fs.readFileSync(file, "utf8") : ""; } catch {}
+  const entries = text.split("\n").filter((line) => line.includes('"custom-title"')).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  return entries.findLast((e) => e?.type === "custom-title" && (!e.sessionId || e.sessionId === session))?.customTitle ?? null;
 }
 
-const HOME_LINE = /^home:[ \t]*([^｜\s]+)/;
+const HOME_LINE = /^home:[ \t]*([^｜\r\n]+?)[ \t]*(?:｜|$)/;
 const within = (dir, root) => dir === root || dir.startsWith(root + path.sep);
 /**
  * `takeover --locate`: task notes folders whose README line 1 names this directory (or one above it) as `home:`, found
@@ -151,7 +156,7 @@ export function locate(env = process.env, cwd = process.cwd()) {
   for (const folder of folders) {
     let first, mtime;
     try { first = fs.readFileSync(path.join(folder, "README.md"), "utf8").split("\n")[0]; mtime = fs.statSync(path.join(folder, "README.md")).mtimeMs; } catch { continue; }
-    const home = HOME_LINE.exec(first)?.[1];
+    const home = HOME_LINE.exec(first)?.[1].replace(/^~(?=\/)/, env.HOME || os.homedir());
     let root;
     try { root = home && fs.realpathSync(home); } catch { continue; }
     if (!root || !within(here, root)) continue;
@@ -254,8 +259,9 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
     if (!launch) step("面板", () => {
       const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
       // A poll is the mod asking for data; it does not prove the band was drawn.
-      return modsActive(loadFocus(scope)) ? "ok（最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）"
-        : "要你做：載入 worktree-console skill 讓面板開始輪詢（mod 只在載入過它的 session 畫面板），幾秒後重跑 takeover 確認";
+      const focus = loadFocus(scope);
+      if (modsActiveIn(focus, pane)) return "ok（本分頁最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）";
+      return `要你做：載入 worktree-console skill 讓面板開始輪詢（mod 只在載入過它的 session 畫面板），幾秒後重跑 takeover 確認${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
     });
     if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `要你做：/rename ${tabName}`);
     step("前任", () => {

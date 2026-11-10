@@ -44,6 +44,7 @@ export function saveTitles(titles, firsts, scope = null) {
 export function modsActive(state, now = Date.now()) {
   return now - (state.modsAt ?? 0) < MODS_TTL_MS;
 }
+export const modsActiveIn = (state, pane, now = Date.now()) => now - (state.modsPanes?.[pane] ?? 0) < MODS_TTL_MS;
 
 // Only a session that loaded the console skill gets the band, not a spare session sharing its tab; a hit is kept so the long transcript is read once.
 export function consoleSessionOk(sessionId, check = isConsoleSession) {
@@ -169,7 +170,12 @@ export function syncFocus(rows, { now = Date.now(), change = null, heartbeat = f
   let state = loadFocus(scope);
   if (change) state = change(state, entries, now);
   const view = focusStep(state, entries, now, busy);
-  if (heartbeat) view.state.modsAt = now;
+  if (heartbeat) {
+    view.state.modsAt = now;
+    // Which pane's mod polled: a takeover's panel check must not be met by a predecessor's panel in the same task.
+    const pane = process.env.HERDR_PANE_ID;
+    if (pane) view.state.modsPanes = { ...Object.fromEntries(Object.entries(view.state.modsPanes ?? {}).filter(([, at]) => now - at < MODS_TTL_MS)), [pane]: now };
+  }
   saveFocus(view.state, scope);
   return view;
 }

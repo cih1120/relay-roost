@@ -115,10 +115,13 @@ export function keepaliveStep(
       const tag = sessionTag(row, session);
       if (!rec) {
         // Nobody answers while she is offline, and a session that handed in its run or handed off is finished with.
-        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS
-          && !presence.offline && !handedOff(agent?.sessionId) && !deliveredOf(row, session)) {
-          rec = { phase: "sent", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt, sentAt: now, status: { kind: status.kind, text: status.text ?? "" } };
-          actions.push({ type: "keepalive", row, session, tag, text: KEEPALIVE_TEXT });
+        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS && !presence.offline && !handedOff(agent?.sessionId)) {
+          // Recorded, so the transcript is read once per stop rather than on every poll; a new stop clears it.
+          if (deliveredOf(row, session)) rec = { phase: "expired", held: "delivered", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt };
+          else {
+            rec = { phase: "sent", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt, sentAt: now, status: { kind: status.kind, text: status.text ?? "" } };
+            actions.push({ type: "keepalive", row, session, tag, text: KEEPALIVE_TEXT });
+          }
         }
       } else if (rec.phase === "sent" && agent && stopAt !== rec.stopAt && watcherPrompt(agent.prompt) && status.kind !== "busy") {
         if (keepable(session, status)) {

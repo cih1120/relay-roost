@@ -95,7 +95,8 @@ function lock(root, fault = () => {}) {
     try { return holdFile(taskPath(root, ".console/transaction.lock", true), { fault }); }
     catch (error) {
       if (!error.live || attempt >= LOCK_TRIES) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.TASK_LOCK_RETRY_MS ?? 500));
+      const wait = Number(process.env.TASK_LOCK_RETRY_MS);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number.isFinite(wait) && wait >= 0 ? wait : 500);
     }
   }
 }

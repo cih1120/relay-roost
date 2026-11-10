@@ -6,21 +6,21 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
   read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
 項目
   item add --title <名稱> --criterion <完成條件> --next <下一步> [--parent <群組>] [--id <id>]
-  item update --id <id> [--title] [--next] [--line <線 id>|--no-line]
-  item start --id <id> [--next] [--undo] | item move --id <id> --order <n> [--parent]
+  item update --id <id> [--title <名稱>] [--next <下一步>] [--line <線 id>|--no-line]
+  item start --id <id> [--next <下一步>] [--undo] | item move --id <id> --order <n> [--parent <群組>]
   item cancel|item reopen --id <id> --reason <理由> | item wait|item park|item resume --id <id>
 報告與驗收
   report submit --item <id> --evidence <報告路徑> --reviewer <commander|Morgan>
   report accept --id <報告> --by <角色> | report reject --id <報告> --reason <未達條件> | report ack [--settled]
 外派（fork）
-  run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item]
-  run submit --id <run> --executor <host:id> --outcome success|partial|failed --evidence <路徑> --reviewer <角色> [--summary]
+  run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item --title <名稱> --criterion <條件>]
+  run submit --id <run> --executor <host:id> --outcome success|partial|failed --evidence <路徑> --reviewer <角色> [--summary <摘要>]
   run abort --id <run> --reason <理由> | run launch --id <run>
   claim reconcile --id <claim> (--confirm|--void --authorization <id>)
 問題、決定、授權（fork）
-  question ask --text <題目> --option <選項>… [--recommend] [--item] [--source] | question answer --id <題> --answer <答案>
+  question ask --text <題目> --option <選項>… [--recommend <選項>] [--item <id>] [--source <出處>] | question answer --id <題> --answer <答案>
   decision record --text <決定> --source <出處> [--supersedes <id>]
-  authorization record --text <內容> --source <出處> [--expires] | authorization use|authorization revoke --id <id>
+  authorization record --text <內容> --source <出處> [--expires <ISO 時間>] | authorization use|authorization revoke --id <id>
   outward settle --id <id> (--item|--report|--authorization <id>|--none <理由>)
 工作線與標題（fork）
   line add --label <名稱> [--worktree <路徑>] | line close --id <線> [--yes] | line reopen --id <線> | rename --title <標題>
