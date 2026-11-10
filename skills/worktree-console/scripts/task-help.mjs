@@ -1,0 +1,27 @@
+// Printed by `console.mjs task --help`, before any task lookup, so it works without a binding.
+export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <任務資料夾>]（herdr 分頁沒給 --dir 時用本分頁綁定的任務）
+每個寫入指令印一行 JSON；結束碼 2 表示已提交但產生畫面失敗，不要重試。完整說明：skills/task-writing/SKILL.md。
+
+讀取
+  read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
+項目
+  item add --title <名稱> --criterion <完成條件> --next <下一步> [--parent <群組>] [--id <id>]
+  item update --id <id> [--title] [--next] [--line <線 id>|--no-line]
+  item start --id <id> [--next] [--undo] | item move --id <id> --order <n> [--parent]
+  item cancel|item reopen --id <id> --reason <理由> | item wait|item park|item resume --id <id>
+報告與驗收
+  report submit --item <id> --evidence <報告路徑> --reviewer <commander|Morgan>
+  report accept --id <報告> --by <角色> | report reject --id <報告> --reason <未達條件> | report ack [--settled]
+外派（fork）
+  run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item]
+  run submit --id <run> --executor <host:id> --outcome success|partial|failed --evidence <路徑> --reviewer <角色> [--summary]
+  run abort --id <run> --reason <理由> | run launch --id <run>
+  claim reconcile --id <claim> (--confirm|--void --authorization <id>)
+問題、決定、授權（fork）
+  question ask --text <題目> --option <選項>… [--recommend] [--item] [--source] | question answer --id <題> --answer <答案>
+  decision record --text <決定> --source <出處> [--supersedes <id>]
+  authorization record --text <內容> --source <出處> [--expires] | authorization use|authorization revoke --id <id>
+  outward settle --id <id> (--item|--report|--authorization <id>|--none <理由>)
+工作線與標題（fork）
+  line add --label <名稱> [--worktree <路徑>] | line close --id <線> [--yes] | line reopen --id <線> | rename --title <標題>
+`;

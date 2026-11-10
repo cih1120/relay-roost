@@ -88,8 +88,16 @@ function pruneBackups(root, previousRevision) {
     if (fs.lstatSync(file).isFile()) fs.unlinkSync(file);
   }
 }
+// Only a holder verified alive is worth waiting for; a lock of unknown or uncertain ownership is refused at once.
+const LOCK_TRIES = 3;
 function lock(root, fault = () => {}) {
-  return holdFile(taskPath(root, ".console/transaction.lock", true), { fault });
+  for (let attempt = 1; ; attempt++) {
+    try { return holdFile(taskPath(root, ".console/transaction.lock", true), { fault }); }
+    catch (error) {
+      if (!error.live || attempt >= LOCK_TRIES) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.TASK_LOCK_RETRY_MS ?? 500));
+    }
+  }
 }
 /** Holds `file` for this process until the returned release runs; a holder is replaced only once its process is gone. */
 export function holdFile(file, { fault = () => {} } = {}) {
@@ -110,7 +118,7 @@ export function holdFile(file, { fault = () => {} } = {}) {
       } catch { fail("LOCKED", "交易鎖身分不明，拒絕搶鎖"); }
       if (!Number.isSafeInteger(previous.pid) || previous.pid <= 0 || !previous.start || !previous.token) fail("LOCKED", "交易鎖身分不明");
       const observed = identity(previous.pid);
-      if (observed === previous.start) fail("LOCKED", "另一個交易仍在執行");
+      if (observed === previous.start) throw Object.assign(new Error("另一個交易仍在執行"), { code: "LOCKED", live: true });
       if (!observed) {
         try { process.kill(previous.pid, 0); fail("LOCKED", "程序仍存活但無法核對啟動身分"); }
         catch (probe) { if (probe.code !== "ESRCH") throw probe; }

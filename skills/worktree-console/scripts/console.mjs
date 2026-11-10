@@ -103,6 +103,10 @@ if (command === "notify") {
 }
 if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
 if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(command)) {
+  if (command === "task" && (rest[0] === "help" || rest.includes("--help") || rest.includes("-h"))) {
+    console.log((await import("./task-help.mjs")).TASK_HELP);
+    await exitFlushed(0);
+  }
   const { coreTaskMain, parseCoreTaskArgs } = await import("./task-core-cli.mjs");
   const { readTaskMode } = await import("./task-core-home.mjs");
   const mode = readTaskMode();
