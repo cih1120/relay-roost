@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCoreTask } from "../skills/worktree-console/scripts/task-core-home.mjs";
 import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
-import { scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { processStamp, readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { TAKEOVER_HEAD } from "../hooks/auto-handoff.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "skills/worktree-console/scripts/console.mjs");
@@ -36,7 +36,7 @@ test("takeover binds, names the tab and prints a receipt with the next generatio
   const result = f.run(); success(result);
   assert.equal(JSON.parse(fs.readFileSync(f.binding)).task, f.task);
   assert.equal(f.state().panes[0].label, "測試｜總指揮 v8");
-  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/10/);
+  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/11 status=incomplete/);
   assert.match(result.stdout, /現況：ok/);
 });
 test("rerun in the same session keeps the generation and changes nothing", (t) => {
@@ -180,4 +180,56 @@ test("two takeovers reclaiming the same dead Markdown lock never both hold it", 
     assert.equal(new Set(gens).size, gens.length, `duplicate generations ${gens}`);
     assert.equal(fs.existsSync(path.join(md, ".console", "takeover.lock")), false);
   });
+});
+
+// What makes a takeover complete beyond the script's own steps: the watcher, the Claude session name and the panel.
+function finish(f, { panel = true, title = "測試｜總指揮 v1" } = {}) {
+  const scope = readCommanderScope({ env: f.env, selfHandle: "w1:p1", sessionId: "session-one" });
+  if (panel) { const file = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "focus.json", scope); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify({ modsAt: Date.now() })); }
+  const watcher = scopeStatePath(f.env.WORKTREE_CONSOLE_HOME, "watcher.json", scope);
+  fs.mkdirSync(path.dirname(watcher), { recursive: true });
+  fs.writeFileSync(watcher, JSON.stringify({ pid: process.pid, stamp: processStamp(process.pid) }));
+  const transcript = path.join(f.env.CLAUDE_PROJECTS_DIR, "here", "session-one.jsonl");
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", sessionId: "session-one", customTitle: title }) + "\n");
+}
+test("the receipt says the panel is not open until the mod has polled, and the takeover stays incomplete", (t) => {
+  const f = fixture(t); success(f.run());
+  finish(f, { panel: false });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 面板：要你做：/);
+  assert.match(result.stdout, /status=incomplete/);
+});
+test("watcher running, session renamed and the panel polled make a complete takeover", (t) => {
+  const f = fixture(t); success(f.run());
+  finish(f);
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 面板：ok（最近有面板輪詢/);
+  assert.match(result.stdout, /- Claude session 名稱：ok/);
+  assert.match(result.stdout, /- watcher：ok/);
+  assert.match(result.stdout, /ok=11\/11 status=complete/);
+});
+test("a session renamed to something else still has /rename to do", (t) => {
+  const f = fixture(t); success(f.run());
+  finish(f, { title: "別的名字" });
+  assert.match(f.run().stdout, /- Claude session 名稱：要你做：\/rename 測試｜總指揮 v1/);
+});
+test("--locate lists notes folders whose home is here, with their state folder and newest handoff, and changes nothing", (t) => {
+  const f = fixture(t);
+  const home = path.join(f.dir, "repo");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(f.notes, "README.md"), `home: ${home}｜現任總指揮：測試｜總指揮 v4\n待辦正本：魔改版任務 ${f.task}（說明）\n`);
+  for (const n of [2, 3]) fs.writeFileSync(path.join(f.notes, `handoff-v${n}.md`), "x");
+  fs.mkdirSync(path.join(f.env.COMMANDER_RECEIPTS_DIR, "spawned"), { recursive: true });
+  fs.writeFileSync(path.join(f.env.COMMANDER_RECEIPTS_DIR, "spawned", "w.receipt"), `handoff-receipt mode=worker gen=1 handle=w1:p5 worktree=${JSON.stringify(home)} doc=${JSON.stringify(path.join(f.notes, "lines", "a", "handoff-v1.md"))} host=herdr\n`);
+  const result = spawnSync(process.execPath, [script, "takeover", "--locate"], { env: f.env, encoding: "utf8", cwd: home });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`筆記：${f.notes}`), result.stdout);
+  assert.ok(result.stdout.includes(`正本：${f.task}`));
+  assert.ok(result.stdout.includes(`最新交接：${path.join(f.notes, "handoff-v3.md")}`));
+  assert.ok(result.stdout.includes(`takeover --dir ${f.task} --notes ${f.notes}`));
+  assert.equal(fs.existsSync(f.binding), false, "nothing bound");
+  const elsewhere = spawnSync(process.execPath, [script, "takeover", "--locate"], { env: f.env, encoding: "utf8", cwd: f.dir });
+  assert.equal(elsewhere.status, 1);
+  assert.match(elsewhere.stdout, /找不到/);
 });

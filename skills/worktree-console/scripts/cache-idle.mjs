@@ -12,7 +12,7 @@ export function idleLimitMs(env = process.env) {
   return (Number.isFinite(minutes) ? minutes : DEFAULT_IDLE_MINUTES) * 60_000;
 }
 
-function transcriptOf(sessionId, env) {
+export function transcriptOf(sessionId, env = process.env) {
   if (!sessionId) return null;
   const base = env.CLAUDE_PROJECTS_DIR || path.join(os.homedir(), ".claude", "projects");
   try {
@@ -24,7 +24,7 @@ function transcriptOf(sessionId, env) {
   return null;
 }
 
-function tailEntries(file) {
+export function tailEntries(file) {
   let text;
   try {
     const fd = fs.openSync(file, "r");

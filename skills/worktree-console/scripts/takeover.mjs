@@ -7,9 +7,11 @@ import { COMMANDER_SUCCESSOR_ARGS, herdr } from "../../../hooks/auto-handoff.mjs
 import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
-import { processStamp, readCommanderScope, scopePaths, scopeStatePath } from "./commander-scope.mjs";
+import { parseReceipt, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { holdFile, withTaskLock } from "./task-store.mjs";
 import { consoleHome } from "./lib.mjs";
+import { loadFocus, modsActive } from "./focus.mjs";
+import { tailEntries, transcriptOf } from "./cache-idle.mjs";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 function atomic(file, text) {
@@ -117,7 +119,57 @@ function notedGeneration(notes) {
   catch (error) { if (error.code !== "ENOENT") throw error; return 0; }
 }
 
-export async function takeover({ dir, notes, name, launch = false }, env = process.env) {
+// The name /rename gave this Claude session, as its transcript recorded it.
+function sessionTitle(session, env) {
+  const file = transcriptOf(session, env);
+  return file ? tailEntries(file).findLast((e) => e?.type === "custom-title" && (!e.sessionId || e.sessionId === session))?.customTitle ?? null : null;
+}
+
+const HOME_LINE = /^home:[ \t]*([^｜\s]+)/;
+const within = (dir, root) => dir === root || dir.startsWith(root + path.sep);
+/**
+ * `takeover --locate`: task notes folders whose README line 1 names this directory (or one above it) as `home:`, found
+ * through the commander registry and the handoff receipts. Only lists them; picking one is the caller's call.
+ */
+export function locate(env = process.env, cwd = process.cwd()) {
+  const here = fs.realpathSync(cwd);
+  const folders = new Set();
+  const scope = readCommanderScope({ env });
+  for (const entry of scope.entries) folders.add(entry.task);
+  const { receipts } = scopePaths(env);
+  const files = [];
+  for (const dir of [path.join(receipts, "spawned"), receipts]) {
+    try { for (const name of fs.readdirSync(dir)) if (/\.(receipt|handed-off)$/.test(name)) files.push(path.join(dir, name)); } catch {}
+  }
+  for (const file of files) {
+    let receipt;
+    try { receipt = parseReceipt(fs.readFileSync(file, "utf8")); } catch { continue; }
+    const at = receipt.doc.lastIndexOf(`${path.sep}lines${path.sep}`);
+    folders.add(at > 0 ? receipt.doc.slice(0, at) : path.dirname(receipt.doc));
+  }
+  const found = [];
+  for (const folder of folders) {
+    let first, mtime;
+    try { first = fs.readFileSync(path.join(folder, "README.md"), "utf8").split("\n")[0]; mtime = fs.statSync(path.join(folder, "README.md")).mtimeMs; } catch { continue; }
+    const home = HOME_LINE.exec(first)?.[1];
+    let root;
+    try { root = home && fs.realpathSync(home); } catch { continue; }
+    if (!root || !within(here, root)) continue;
+    const handoffs = fs.readdirSync(folder).map((name) => [name, Number(/^handoff-v(\d+)(?:-.*)?\.md$/.exec(name)?.[1])]).filter(([, n]) => Number.isFinite(n)).sort((a, b) => b[1] - a[1]);
+    found.push({ folder, state: taskIdentity(folder, env), first, mtime, handoff: handoffs[0] ? path.join(folder, handoffs[0][0]) : null });
+  }
+  if (!found.length) { console.log(`找不到 home 指向 ${here} 的任務筆記（從總指揮登記與交接回條找）；請直接給 --dir／--notes。`); return 1; }
+  console.log(`home 指向 ${here} 的任務筆記，共 ${found.length} 個（只列出，不自動選）：`);
+  for (const f of found.sort((a, b) => b.mtime - a.mtime)) {
+    const state = f.state !== f.folder ? f.state : null;
+    console.log([`- 筆記：${f.folder}`, `  第 1 行：${f.first}`, ...(state ? [`  正本：${state}`] : []), `  最新交接：${f.handoff ?? "（沒有）"}`,
+      `  接手：node ${quote(path.join(scripts, "console.mjs"))} takeover --dir ${quote(state ?? f.folder)} --notes ${quote(f.folder)}`].join("\n"));
+  }
+  return 0;
+}
+
+export async function takeover({ dir, notes, name, launch = false, locate: locating = false }, env = process.env) {
+  if (locating) return locate(env);
   if (env.HERDR_ENV !== "1" || !env.HERDR_PANE_ID || !path.isAbsolute(env.HERDR_SOCKET_PATH || "")) {
     console.log("takeover 只能在 Herdr 分頁裡用（需要 HERDR_ENV、HERDR_PANE_ID 與絕對路徑的 HERDR_SOCKET_PATH）。");
     return 1;
@@ -199,7 +251,13 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
       } catch {}
       return `要你做：在背景執行 node ${quote(path.join(scripts, "watch.mjs"))} --takeover`;
     });
-    if (tabName) step("Claude session 名稱", () => launch ? "ok" : `要你做：/rename ${tabName}`);
+    if (!launch) step("面板", () => {
+      const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
+      // A poll is the mod asking for data; it does not prove the band was drawn.
+      return modsActive(loadFocus(scope)) ? "ok（最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）"
+        : "要你做：載入 worktree-console skill 讓面板開始輪詢（mod 只在載入過它的 session 畫面板），幾秒後重跑 takeover 確認";
+    });
+    if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `要你做：/rename ${tabName}`);
     step("前任", () => {
       if (!gen) return "略過（代數未確認）";
       const fresh = snapshot();
@@ -213,7 +271,8 @@ export async function takeover({ dir, notes, name, launch = false }, env = proce
       process.stdout.write(result.stdout);
     });
   }
-  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count}`);
+  // Exit codes stay as they were; whether anything is left to do is on the receipt line.
+  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count} status=${failed ? "failed" : ok === count ? "complete" : "incomplete"}`);
   if (launch && !failed && tabName) {
     const result = spawnSync(env.WTC_CLAUDE_BIN || "claude", ["-n", tabName, ...COMMANDER_SUCCESSOR_ARGS, takeoverText(task, tabName, notes)], { env, stdio: "inherit" });
     if (result.error) console.error(`啟動 Claude 失敗：${result.error.message}`);
