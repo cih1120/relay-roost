@@ -37,6 +37,19 @@ function measure(dir) {
   return { bytes, files };
 }
 
+/** Newest mtime of any file (or symlink) inside `dir`; directories only count when they hold nothing. */
+function newestMtime(dir) {
+  let newest = -Infinity;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    try { newest = Math.max(newest, entry.isDirectory() && !entry.isSymbolicLink() ? newestMtime(full) : fs.lstatSync(full).mtimeMs); } catch {}
+  }
+  if (newest === -Infinity) { try { return fs.lstatSync(dir).mtimeMs; } catch { return -Infinity; } }
+  return newest;
+}
+
 function hasKeep(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).some((entry) => KEEP.test(entry.name) || (entry.isDirectory() && hasKeep(path.join(dir, entry.name))));
 }
@@ -140,12 +153,18 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     if (!folder.isDirectory() && !folder.isSymbolicLink()) continue;
     const rel = `lines/${folder.name}`;
     const full = path.join(linesRoot, folder.name);
-    const line = found.state.lines.find((l) => l.id === folder.name || l.label === folder.name);
+    const line = found.state.lines.find((l) => l.id === folder.name || l.label === folder.name || (typeof l.worktree === "string" && path.basename(l.worktree) === folder.name));
     if (folder.isSymbolicLink()) { plan.skippedLines.push({ rel, why: "符號連結" }); continue; }
     let real;
     try { real = fs.realpathSync(full); } catch { continue; }
     if (!within(notes, real)) { plan.skippedLines.push({ rel, why: "在任務資料夾之外" }); continue; }
-    if (!line) { plan.skippedLines.push({ rel, why: "任務狀態沒有這條線，無法判定結案時間" }); continue; }
+    if (!line) {
+      // Folder names are hand-picked and rarely match a registered line, so an unregistered folder is judged by its newest file.
+      const idle = Math.floor((now - newestMtime(full)) / DAY);
+      if (now - newestMtime(full) < days * DAY) { plan.skippedLines.push({ rel, why: `未登記工作線，最近 ${Math.max(idle, 0)} 天內有檔案更動` }); continue; }
+      walk(full, null, `未登記工作線，資料夾閒置 ${idle} 天`);
+      continue;
+    }
     if (line.status !== "closed") { plan.skippedLines.push({ rel, why: "尚未結案" }); continue; }
     const closed = Date.parse(line.closedAt);
     if (!Number.isFinite(closed)) { plan.skippedLines.push({ rel, why: "已結案但沒有可用的結案時間，無法判定" }); continue; }
