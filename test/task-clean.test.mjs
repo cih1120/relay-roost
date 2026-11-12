@@ -449,6 +449,27 @@ test("對得上登記線（id、label、worktree 資料夾名）的資料夾仍�
   assert.equal(why["lines/open"], "尚未結案");
 });
 
+test("多條登記線共用同一資料夾名時，只要有一條沒結案就不清；全部結案才取最晚的結案時間", (t) => {
+  const f = fixture(t);
+  const state = JSON.parse(fs.readFileSync(f.task + "/task-state.json", "utf8"));
+  state.lines.push(
+    { id: "a", label: "a", worktree: "/x/shared", status: "closed", closedAt: ago(40) },
+    { id: "b", label: "b", worktree: "/y/shared" },
+    { id: "c", label: "c", worktree: "/x/both", status: "closed", closedAt: ago(40) },
+    { id: "d", label: "d", worktree: "/y/both", status: "closed", closedAt: ago(5) },
+    { id: "e", label: "e", worktree: "/x/byid", status: "closed", closedAt: ago(40) },
+    { id: "byid", label: "byid" },
+  );
+  fs.writeFileSync(f.task + "/task-state.json", JSON.stringify(state));
+  for (const name of ["shared", "both", "byid"]) touch(f.put(`lines/${name}/a.png`), 90);
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), []);
+  const why = Object.fromEntries(plan.skippedLines.map((s) => [s.rel, s.why]));
+  assert.equal(why["lines/shared"], "尚未結案");
+  assert.match(why["lines/both"], /結案才 5 天/);
+  assert.equal(why["lines/byid"], "尚未結案");
+});
+
 test("閒置的未登記資料夾仍保留全部保護：README／keep／引用／符號連結／過大 md", (t) => {
   const f = fixture(t);
   const files = ["lines/ghost/README.png", "lines/ghost/handoff-v1.log", "lines/ghost/history/a.png", "lines/ghost/keep-x/a.png", "lines/ghost/by-path.png", "lines/ghost/mentioned.png", "lines/ghost/state-ref.png", "lines/ghost/plain.png", "lines/ghost/.r1-chrome-k/.keep", "lines/ghost/.r1-chrome-k/d"];

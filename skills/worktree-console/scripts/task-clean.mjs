@@ -90,6 +90,15 @@ function notesFor(state, env) {
   return [...found];
 }
 
+/** id or label first, worktree basename only when neither hits; among several matches an unclosed line wins, else the latest close. */
+function lineFor(lines, name) {
+  let hits = lines.filter((l) => l.id === name || l.label === name);
+  if (!hits.length) hits = lines.filter((l) => typeof l.worktree === "string" && path.basename(l.worktree) === name);
+  const open = hits.find((l) => l.status !== "closed");
+  if (open) return open;
+  return hits.reduce((best, l) => (!best || Date.parse(l.closedAt) > Date.parse(best.closedAt) || !Number.isFinite(Date.parse(best.closedAt)) ? l : best), undefined);
+}
+
 /** Read-only: what a clean would move, and why everything else stays. */
 export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env = process.env } = {}) {
   const plan = { dir, notes: null, resolvedFrom: null, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
@@ -161,7 +170,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     if (!folder.isDirectory() && !folder.isSymbolicLink()) continue;
     const rel = `lines/${folder.name}`;
     const full = path.join(linesRoot, folder.name);
-    const line = found.state.lines.find((l) => l.id === folder.name || l.label === folder.name || (typeof l.worktree === "string" && path.basename(l.worktree) === folder.name));
+    const line = lineFor(found.state.lines, folder.name);
     if (folder.isSymbolicLink()) { plan.skippedLines.push({ rel, why: "符號連結" }); continue; }
     let real;
     try { real = fs.realpathSync(full); } catch { continue; }
