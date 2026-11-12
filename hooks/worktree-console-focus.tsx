@@ -2003,10 +2003,10 @@ export const register: Register = on => {
         })}
         <Box key="task-pending-end" flexDirection="row" height={1} width={cols} flexShrink={0}>
           {quiet('corner', '╰ ')}
-          <Button key="pending-show" label="9 檢查" plain onPress={pressShow} />
+          <Button key="pending-show" label="看問題 9" plain onPress={pressShow} />
           {primaryRow && primaryRow.kind !== 'question' && quiet('sep', '  ·  ')}
-          {primaryRow && primaryRow.kind !== 'question' && <Button key="pending-later" label="8 延後" plain onPress={pressLater} />}
-          {quiet('rule', ` ${'─'.repeat(Math.max(0, cols - 2 - width('9 檢查') - (primaryRow && primaryRow.kind !== 'question' ? width('  ·  8 延後') : 0) - 2))}╯`)}
+          {primaryRow && primaryRow.kind !== 'question' && <Button key="pending-later" label="先放後面 8" plain onPress={pressLater} />}
+          {quiet('rule', ` ${'─'.repeat(Math.max(0, cols - 2 - width('看問題 9') - (primaryRow && primaryRow.kind !== 'question' ? width('  ·  先放後面 8') : 0) - 2))}╯`)}
         </Box>
       </Box>, { seen: () => { remember('⊛', '待授權'); remember('◊', '待回答') } })
       const sectionsList: [string, PanelCard[], string][] = [['進行中', buckets.lines, 'lines'], ['會話', buckets.sessions, 'sessions'], ['外派', buckets.runs, 'runs']]
@@ -2219,11 +2219,15 @@ export const register: Register = on => {
         used += width(label) + 4
       }
     }
-    const action = (key: string, hotkey: string, label: string, press: () => void, primary = false) => (
-      <Box key={`action:${key}`} width={width(label) + 4} height={1} flexShrink={0} backgroundColor={primary ? BOARD_THEME.button : undefined}>
-        <Button key={key} hotkey={hotkey} label={label} plain color={primary ? BOARD_THEME.text1 : BOARD_THEME.text2} onPress={press} />
-      </Box>
-    )
+    const gutter = cols < 46 ? 0 : 1
+    const action = (key: string, hotkey: string, word: string, press: () => void, primary = false) => {
+      const label = `${word} ${hotkey}`
+      return (
+        <Box key={`action:${key}`} width={width(label) + gutter * 2} height={1} flexShrink={0} paddingX={gutter} backgroundColor={primary ? BOARD_THEME.button : undefined}>
+          <Button key={key} label={label} plain color={primary ? BOARD_THEME.text1 : BOARD_THEME.text2} onPress={press} />
+        </Box>
+      )
+    }
     return (
       <Box key="band-base" flexDirection="column" backgroundColor={BOARD_THEME.S0} paddingX={padded ? 1 : 0} paddingY={padded ? 1 : 0} width={cols}>
         <Box key="band-card" flexDirection="column" borderStyle={bordered ? 'round' : undefined}
@@ -2238,22 +2242,26 @@ export const register: Register = on => {
           ) : <Text key="head" color={BOARD_THEME.text3} wrap="truncate-end">{cut(`等 ${focus.waiting?.tag ?? '—'} 回應中…`, inner)}</Text>}
           {cur && <Box key="question" height={1}><Text color={BOARD_THEME.text1} wrap="truncate-end">{cut(cur.question.replace(/[\r\n\t]/g, ' '), inner)}</Text></Box>}
           <Box key="keys" flexDirection="row" height={1} columnGap={1}>
-            {cur && action('show', '9', cols <= 36 ? '查看' : '查看問題', () => void show($, cur.tag), true)}
-            {cur && action('later', '8', '延後', () => void act($, ['focus-later']))}
-            {action('pane', '0', '面板', () => void openPane($))}
+            {cur && action('show', '9', '看問題', () => void show($, cur.tag), true)}
+            {cur && action('later', '8', '先放後面', () => void act($, ['focus-later']))}
+            {action('pane', '0', '開面板', () => void openPane($))}
             {!!stale && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{stale}</Text>}
+          </Box>
+          <Box key="action-hotkeys" height={0} overflow="hidden" flexShrink={0}>
+            {cur && <Button key="hotkey:show" hotkey="9" label="" plain onPress={() => void show($, cur.tag)} />}
+            {cur && <Button key="hotkey:later" hotkey="8" label="" plain onPress={() => void act($, ['focus-later'])} />}
+            <Button key="hotkey:pane" hotkey="0" label="" plain onPress={() => void openPane($)} />
           </Box>
           {showQueue && <Box key="queue" flexDirection="row" height={1}>
             {newCount > 0 && <Text color={BOARD_THEME.waiting}>{prefix}</Text>}
-            {cols < 80 ? <Text color={BOARD_THEME.text3}>{cut(`其他待處理 ${queued.length} 個 · 0 面板`, inner - width(prefix))}</Text> : <>
+            {cols < 80 ? <Text color={BOARD_THEME.text3}>{cut(`其他待處理 ${queued.length} 個 · 開面板 0`, inner - width(prefix))}</Text> : <>
               <Text color={BOARD_THEME.text3}>其他 </Text>
-              {chips.map(({ q, i, label }) => <Button key={`queue:${i}`} hotkey={String(i + 1)} label={label} plain dimColor onPress={() => act($, ['focus-pick', q.key])} />)}
+              {chips.map(({ q, i, label }) => <Button key={`queue:${i}`} label={label} plain dimColor onPress={() => act($, ['focus-pick', q.key])} />)}
               {queued.length > chips.length && <Text color={BOARD_THEME.text3}>{` ＋${queued.length - chips.length}`}</Text>}
             </>}
           </Box>}
           {cols >= 80 && <Box key="queue-hotkeys" height={0} overflow="hidden" flexShrink={0}>
-            {queue.filter((_, i) => !chips.some(chip => chip.i === i) || !showQueue).map(q => {
-              const i = queue.indexOf(q)
+            {queue.map((q, i) => {
               return <Button key={`queue-hidden:${i}`} hotkey={String(i + 1)} label="" plain onPress={() => act($, ['focus-pick', q.key])} />
             })}
           </Box>}

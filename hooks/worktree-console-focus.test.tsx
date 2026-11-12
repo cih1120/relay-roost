@@ -205,9 +205,9 @@ test('專注帶在 36、46、80 格保留身分問題操作，窄版移除佇列
     expect(buttons.filter(b => ['0', '8', '9'].includes(b.props.hotkey!)).map(b => b.props.hotkey)).toEqual(['9', '8', '0'])
     expect(buttons.filter(b => /^[1-7]$/.test(b.props.hotkey ?? '')).length).toBe(cols < 80 ? 0 : 4)
     const actionText = (await ui.find({ key: 'keys' }))?.text
-    expect(actionText).toContain(cols === 36 ? '查看' : '查看問題')
-    expect(actionText).toContain('延後')
-    expect(actionText).toContain('面板')
+    expect(actionText).toContain('看問題 9')
+    expect(actionText).toContain('先放後面 8')
+    expect(actionText).toContain('開面板 0')
     expect(actionText).not.toContain('\n')
     await ui.press({ key: buttons.find(button => button.props.hotkey === '9')!.key })
     expect(w.shown.at(-1)).toContain('perm')
@@ -221,7 +221,8 @@ test('專注帶在 36、46、80 格保留身分問題操作，窄版移除佇列
     expect((await texts(ui)).join('')).not.toContain('✨')
     expect((await texts(ui)).join('')).not.toContain('實作中')
     expect((await ui.find({ key: 'question' }))?.text).toBe('Bash rm -rf build')
-    expect((await ui.find({ key: 'show' }))?.props.label).toBe(cols === 36 ? '查看' : '查看問題')
+    expect((await ui.find({ key: 'show' }))?.props).toMatchObject({ label: '看問題 9' })
+    expect((await ui.find({ key: 'show' }))?.props.hotkey).toBeUndefined()
     await ui.unmount()
   }
 })
@@ -233,7 +234,12 @@ test('寬版佇列截短名稱保留編號後綴，放不下以剩餘數量提�
   const ui = await $.ui.mount({ ...band(80), surface: 'terminal' })
   const buttons = (await ui.findAll({ type: 'Button' })).filter(b => b.key.startsWith('queue:'))
   expect(buttons.length).toBeLessThan(queued.length)
-  for (const [i, button] of buttons.entries()) expect(button.props.label.endsWith(`#${i + 1}`)).toBe(true)
+  for (const [i, button] of buttons.entries()) {
+    expect(button.props.label.endsWith(`#${i + 1}`)).toBe(true)
+    expect(button.props.hotkey).toBeUndefined()
+  }
+  const hotkeys = (await ui.findAll({ type: 'Button' })).filter(b => /^[1-7]$/.test(b.props.hotkey ?? '')).map(b => b.props.hotkey)
+  expect(hotkeys).toEqual(['1', '2', '3', '4', '5', '6', '7'])
   expect((await ui.find({ key: 'queue' }))?.text).toContain(`＋${queued.length - buttons.length}`)
   await ui.unmount()
 })
@@ -322,7 +328,7 @@ test('band keys: 1–5 switch to that question and 8 (延後處理) sends it beh
   expect(w.shown).toEqual([])
   await ui.press({ key: 'queue:3' })
   expect((await ui.find({ key: 'show-tag' }))?.props.label).toBe('PROJ-6668')
-  expect((await ui.find({ key: 'show' }))?.props).toMatchObject({ hotkey: '9', label: '查看問題' })
+  expect((await ui.find({ key: 'show' }))?.props).toMatchObject({ label: '看問題 9' })
   await ui.press({ key: 'show' })
   await ui.press({ key: 'show-tag' })
   expect(w.shown).toEqual(Array(2).fill('PROJ-6668'))
@@ -659,7 +665,7 @@ test('band: 8 only ever defers; nothing goes into the prompt box', async ($, on)
   await start($, on, w)
   const ui = await $.ui.mount({ ...band(), surface: 'terminal' })
   expect(await ui.find({ key: 'prefill' })).toBeUndefined()
-  expect((await ui.findAll({ type: 'Button' })).filter((b: any) => b.props.hotkey === '8').map((b: any) => b.key)).toEqual(['later'])
+  expect((await ui.findAll({ type: 'Button' })).filter((b: any) => b.props.hotkey === '8').map((b: any) => b.key)).toEqual(['hotkey:later'])
   await ui.press({ key: 'later' })
   expect(fills).toEqual([])
   expect(w.calls.at(-1)).toEqual(['focus-later'])
@@ -1203,7 +1209,7 @@ test('非待回覆明確查看不切帶，待回覆查看先切帶；pane 與 ba
     const paneButton = (await ui.findAll({ type: 'Button' })).find(node => node.props.hotkey === String(i + 1))!
     const bandButton = (await head.findAll({ type: 'Button' })).find(node => node.props.hotkey === String(i + 1))!
     expect(paneButton.key).toBe(`num:${item.key}`)
-    expect(bandButton.key).toBe(`queue:${i}`)
+    expect(bandButton.key).toBe(`queue-hidden:${i}`)
     await ui.press({ key: paneButton.key })
     expect(await chosenTag(ui)).toBe(item.key.replace(/@1$/, ''))
     expect(w.focus.current).toBe(keyOf('perm'))
@@ -2737,7 +2743,7 @@ test('工作線 46 欄：待決框、三個區段與卡片列照 demo 逐列相�
   expect(await rowText(ui, 'task-pending-row:0')).toBe('│◊ 待回答 fork panel v2│')
   expect(await rowText(ui, 'task-pending-row:1')).toBe('│⊛ 待授權 Ghostty 安裝版更新│')
   expect(await rowText(ui, 'task-pending')).toBe(`╭ ⋄ 待決 · 2 ${'─'.repeat(32)}╮`)
-  expect(await rowText(ui, 'task-pending-end')).toBe(`╰ 9 檢查  ·  8 延後 ${'─'.repeat(25)}╯`)
+  expect(await rowText(ui, 'task-pending-end')).toBe(`╰ 看問題 9  ·  先放後面 8 ${'─'.repeat(19)}╯`)
   expect(await rowText(ui, 'task-label:進行中')).toBe(`\n⋄ 進行中 ${'╌'.repeat(36)}`.replace(/^\n/, ''))
   expect(await rowText(ui, 'task-row:lines:0')).toBe(' ✳ 工作中 task-state M1 · Codex          3 分')
   expect(await rowText(ui, 'task-detail:lines:0')).toBe('   完成傳播 · ETA 20 分')
@@ -2791,10 +2797,10 @@ test('顏色與粗細：狀態詞各依狀態上色、卡片底 S1／選中 SEL�
   await ui.unmount()
 })
 
-test('待決框：9 檢查與 8 延後都在框的下緣', async ($, on) => {
+test('待決框：看問題 9 與先放後面 8 都在框的下緣', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
-  expect((await ui.find({ key: 'pending-show' }))!.props.label).toBe('9 檢查')
-  expect((await ui.find({ key: 'pending-later' }))!.props.label).toBe('8 延後')
+  expect((await ui.find({ key: 'pending-show' }))!.props.label).toBe('看問題 9')
+  expect((await ui.find({ key: 'pending-later' }))!.props.label).toBe('先放後面 8')
   await ui.unmount()
 })
 
@@ -3612,7 +3618,7 @@ test('重開窗格：上次留在圖例頁，再開同一個任務時回到面�
   await ui.unmount()
 })
 
-test('9 檢查：待決列沒有 session id 時只跳提示，不去看別的 session', async ($, on) => {
+test('看問題 9：待決列沒有 session id 時只跳提示，不去看別的 session', async ($, on) => {
   const focus = liveFocus('perm', [card('perm')], { attention: [{ key: 'ghost@1', kind: 'waiting', name: '失聯的會話', sessionId: null }] })
   const { w, ui } = await liveUi($, on, focus)
   await ui.press({ key: 'pending-show' })
@@ -3986,7 +3992,7 @@ test('綁定任務：focus 輪詢失敗或逾時保留看板，標頭、控制�
   expect(await rowText(ui, 'task-header')).toMatch(/^▐✷ acme-tools▌ +~ 資料 1 分前$/)
   expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/~ 資料 1 分前/)
   const strip = await $.ui.mount({ ...band(80), surface: 'terminal' })
-  expect((await strip.find({ key: 'keys' }))?.text).toMatch(/面板 *~ 資料 1 分前/)
+  expect((await strip.find({ key: 'keys' }))?.text).toMatch(/開面板 0 *~ 資料 1 分前/)
   await strip.unmount()
   w.failFocus = false
   await clock.advance(POLL_MS)
