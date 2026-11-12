@@ -55,14 +55,21 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   const answer = path.join(fs.realpathSync(home), "focus.json");
   // The stub counts the console runs it answered, so a test can wait for a poll instead of sleeping.
   const pollCount = path.join(fs.realpathSync(home), "poll-count");
+  // Console commands other than the poll (focus-pick, focus-later, …) are appended here, one per line.
+  const callLog = path.join(fs.realpathSync(home), "calls.log");
   const serve = focus => fs.writeFileSync(answer, JSON.stringify(focus));
   serve({ ...focusFixture(counts, summaries), ...(taskBoard ? { taskBoard } : {}), ...(commander ? { commander } : {}), ...(motion === false ? { motion: false } : {}) });
   fs.writeFileSync(path.join(input, "hooks/fixture.tsx"), `export const register = on => {
   on('fs.read', async (_$, e, next) => e.path === ${JSON.stringify(answer)} ? next(e) : ({ value: ${JSON.stringify(JSON.stringify(config))} }))
   on('env.get', async (_$, e) => ({ value: e.name === 'ORCA_TERMINAL_HANDLE' ? 'fixture-only' : e.name === 'WORKTREE_CONSOLE_HOME' ? ${JSON.stringify(consoleHome)} : undefined }))
   let runs = 0
-  on('process.run', async $ => {
+  const calls = []
+  on('process.run', async ($, e) => {
     runs += 1
+    if (e.argv[2] !== 'focus') {
+      calls.push(e.argv.slice(2).join(' '))
+      await $.fs.write(${JSON.stringify(callLog)}, calls.join('\\n'))
+    }
     await $.fs.write(${JSON.stringify(pollCount)}, String(runs))
     return { value: { exitCode: 0, stdout: await $.fs.read(${JSON.stringify(answer)}), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -108,6 +115,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
   };
   return {
     home, tmux, capture, waitFor, serve,
+    calls: () => (fs.existsSync(callLog) ? fs.readFileSync(callLog, "utf8").split("\n").filter(Boolean) : []),
     polls: () => (fs.existsSync(pollCount) ? Number(fs.readFileSync(pollCount, "utf8")) : 0),
     // Polls never overlap, so once two more runs have started the first of them has been applied.
     async afterPolls(count = 2) {

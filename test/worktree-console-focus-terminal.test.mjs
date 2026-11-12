@@ -492,3 +492,19 @@ test("真實終端：卡片是卡片底色、選中卡 SEL 底，使用中分頁
     assert.match(lines.find(line => /^│─┘/.test(line)), /↑ \d+$/);
   } finally { await terminal.close(); }
 });
+
+test("真實終端：魔改版專注帶的佇列數字熱鍵藏在高度 0 的按鈕上，按 2 仍選第二題，8 也照常", { timeout: 60_000 }, async () => {
+  const terminal = await terminalFixture({ counts: [4, 2, 0, 0], columns: 151, config: { theme: "dracula" }, motion: false });
+  try {
+    await terminal.waitFor(frame => frame.includes("開面板 0"), "等待專注帶");
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    const band = terminal.capture();
+    assert.ok(!/其他[^\n]*[1-7]/.test(band.split("\n").find(line => line.includes("其他")) ?? ""), "佇列晶片不畫數字");
+    for (const [key, call] of [["2", "focus-pick reply2@1"], ["8", "focus-later"]]) {
+      terminal.tmux("send-keys", "-t", "fixture:0.0", key);
+      await terminal.waitFor(() => terminal.calls().includes(call), `按 ${key} 後應呼叫 ${call}：${JSON.stringify(terminal.calls())}`, 5_000);
+    }
+  } finally {
+    await terminal.close();
+  }
+});
