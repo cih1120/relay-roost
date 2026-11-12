@@ -152,3 +152,66 @@ test("跨磁碟（EXDEV）先複製核對，核對通過才移除原檔；核對
   } finally { fsMod.default.cpSync = original; }
   assert.equal(fs.readFileSync(path.join(g.task, "lines/old/a.png"), "utf8"), "AAA");
 });
+
+function ownFixture(t) {
+  const f = fixture(t);
+  const transcripts = path.join(f.root, "logs", "transcripts");
+  fs.mkdirSync(transcripts, { recursive: true });
+  const old = path.join(transcripts, "old.jsonl"), recent = path.join(transcripts, "recent.jsonl");
+  fs.writeFileSync(old, "o"); fs.writeFileSync(recent, "r");
+  const days = (n) => new Date(Date.now() - n * 86400000);
+  fs.utimesSync(old, days(40), days(40)); fs.utimesSync(recent, days(5), days(5));
+  const audit = path.join(f.root, "home", "herdr-audit.jsonl");
+  fs.mkdirSync(path.dirname(audit), { recursive: true });
+  const line = (n, d) => JSON.stringify({ ts: days(d).toISOString(), n, pad: "p".repeat(1000) });
+  const lines = [...Array.from({ length: 6000 }, (_, i) => line(i, 60)), ...Array.from({ length: 6000 }, (_, i) => line(6000 + i, 3))];
+  fs.writeFileSync(audit, `${lines.join("\n")}\n`);
+  return { ...f, old, recent, audit, lines };
+}
+
+test("--own 預覽：超過 30 天的 transcripts 與超過 10 MiB 的 audit 前段，不動檔案", (t) => {
+  const f = ownFixture(t);
+  const before = fs.statSync(f.audit).size;
+  const run = (...args) => spawnSync(process.execPath, [consolePath, "task-clean", "--own", ...args], { encoding: "utf8", env: f.env });
+  const text = run();
+  assert.equal(text.status, 0);
+  assert.match(text.stdout, /transcripts\/old\.jsonl/);
+  assert.doesNotMatch(text.stdout, /recent\.jsonl/);
+  assert.match(text.stdout, /herdr-audit\.jsonl.*前 6000 行/);
+  assert.equal(fs.statSync(f.audit).size, before);
+  assert.ok(fs.existsSync(f.old));
+});
+
+test("--own --yes：old transcript 進垃圾桶、audit 只留近 30 天，被移除的行存成垃圾桶檔，--restore 還原", (t) => {
+  const f = ownFixture(t);
+  const original = fs.readFileSync(f.audit, "utf8");
+  const run = (...args) => spawnSync(process.execPath, [consolePath, "task-clean", "--own", ...args], { encoding: "utf8", env: f.env });
+  const done = run("--yes");
+  assert.equal(done.status, 0, done.stdout);
+  const id = done.stdout.match(/清單編號 (\S+?)；/)[1];
+  assert.ok(!fs.existsSync(f.old) && fs.existsSync(f.recent));
+  const kept = fs.readFileSync(f.audit, "utf8").trimEnd().split("\n");
+  assert.equal(kept.length, 6000);
+  assert.equal(JSON.parse(kept[0]).n, 6000);
+  const trash = path.join(f.root, "trash", `worktree-console-clean-${id}`, "own");
+  assert.equal(fs.readFileSync(path.join(trash, "herdr-audit.jsonl"), "utf8").trimEnd().split("\n").length, 6000);
+  assert.ok(fs.existsSync(path.join(trash, "transcripts", "old.jsonl")));
+  assert.deepEqual(fs.readdirSync(path.dirname(f.audit)).filter((n) => n.includes("tmp")), []);
+  assert.equal(run("--yes").stdout.trim(), "沒有需要清理的檔案。");
+  const restored = spawnSync(process.execPath, [consolePath, "task-clean", "--restore", id], { encoding: "utf8", env: f.env });
+  assert.equal(restored.status, 0, restored.stdout);
+  assert.equal(fs.readFileSync(f.audit, "utf8"), original);
+  assert.equal(fs.readFileSync(f.old, "utf8"), "o");
+});
+
+test("audit 沒有時間戳就退回只留最後 10 MiB 的整行；不到 10 MiB 不輪替", async () => {
+  const { auditSplit } = await import("../skills/worktree-console/scripts/task-clean.mjs");
+  const now = Date.now();
+  const small = Buffer.from("a\nb\n");
+  assert.equal(auditSplit(small, { now }), 0);
+  const plain = Buffer.from(Array.from({ length: 10 }, (_, i) => `line-${i}`).join("\n") + "\n");
+  const offset = auditSplit(plain, { now, max: 30 });
+  assert.ok(plain.length - offset <= 30 && plain.subarray(offset).toString().startsWith("line-"));
+  const recent = Buffer.from(JSON.stringify({ ts: new Date(now).toISOString() }) + "\n");
+  assert.equal(auditSplit(recent, { now, max: 5 }), 0);
+});

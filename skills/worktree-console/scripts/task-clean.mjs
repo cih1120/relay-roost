@@ -4,6 +4,9 @@ import os from "node:os";
 import { taskIdentity } from "./commander-scope.mjs";
 
 export const CLOSED_DAYS = 14;
+export const OWN_DAYS = 30;
+export const AUDIT_ROTATE_BYTES = 10 * 1048576;
+const AUDIT_FILE = "herdr-audit.jsonl";
 const DAY = 24 * 60 * 60 * 1000;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const LOG = /\.log$/i;
@@ -99,9 +102,11 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
 export function renderPlan(plan, { limit = 30, hint = "確認後執行：console.mjs task-clean --yes" } = {}) {
   const out = [`清理預覽（${plan.dir}）`];
   if (plan.unsupported) return [...out, plan.unsupported];
+  if (!plan.candidates.length && !plan.audit) out.push("沒有需要清理的檔案。");
   out.push(`會搬到垃圾桶：${plan.files} 個檔、${mib(plan.bytes)}（只讀，尚未動任何檔案）`);
   const sorted = [...plan.candidates].sort((a, b) => b.bytes - a.bytes);
   for (const c of sorted.slice(0, limit)) out.push(`  ${c.rel}${c.kind === "profile" ? "/" : ""}  ${mib(c.bytes)}${c.kind === "profile" ? `（${c.files} 檔）` : ""}  ${c.why}`);
+  if (plan.audit) out.push(`  ${AUDIT_FILE}  ${mib(plan.audit.total)}，超過 ${mib(AUDIT_ROTATE_BYTES)}：前 ${plan.audit.lines} 行（${mib(plan.audit.bytes)}）搬到垃圾桶，留下最近 ${OWN_DAYS} 天`);
   if (sorted.length > limit) out.push(`  還有 ${sorted.length - limit} 項（--json 看全部）`);
   if (plan.protectedSkipped.length) {
     out.push(`保護略過 ${plan.protectedSkipped.length} 項：`);
@@ -112,8 +117,60 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
     out.push("略過的工作線：");
     for (const s of plan.skippedLines) out.push(`  ${s.rel}  ${s.why}`);
   }
-  if (plan.candidates.length) out.push(hint);
+  if (plan.candidates.length || plan.audit) out.push(hint);
   return out;
+}
+
+const logDir = (env) => path.resolve(env.WORKTREE_CONSOLE_LOG_DIR || path.join(os.homedir(), ".worktree-console"));
+
+/** Byte offset where the kept part of the audit log starts: the first line from the last `days` days, else the last `max` bytes. */
+export function auditSplit(buffer, { now, days = OWN_DAYS, max = AUDIT_ROTATE_BYTES } = {}) {
+  if (buffer.length <= max) return 0;
+  const cutoff = now - days * DAY;
+  let offset = 0, last = -Infinity, dated = false;
+  const starts = [];
+  while (offset < buffer.length) {
+    const end = buffer.indexOf(10, offset);
+    const next = end === -1 ? buffer.length : end + 1;
+    starts.push(offset);
+    const stamp = /"ts":"([^"]+)"/.exec(buffer.toString("utf8", offset, next))?.[1];
+    const time = stamp ? Date.parse(stamp) : NaN;
+    if (Number.isFinite(time)) { last = time; dated = true; }
+    if (dated && last >= cutoff) return offset;
+    offset = next;
+  }
+  if (dated) return buffer.length;
+  return starts.find((start) => buffer.length - start <= max) ?? 0;
+}
+
+/** Read-only: the tool's own records past their age (transcript copies) and an over-size audit log. */
+export function planOwnClean({ env = process.env, now = Date.now() } = {}) {
+  const plan = { dir: "本工具自己的紀錄", candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0, audit: null };
+  const transcripts = path.join(logDir(env), "transcripts");
+  let names = [];
+  try { names = fs.readdirSync(transcripts, { withFileTypes: true }); } catch {}
+  for (const entry of names) {
+    if (!entry.isFile()) continue;
+    const full = path.join(transcripts, entry.name);
+    const stat = fs.lstatSync(full);
+    const age = Math.floor((now - stat.mtimeMs) / DAY);
+    if (age < OWN_DAYS) continue;
+    plan.candidates.push({ from: full, rel: `transcripts/${entry.name}`, trashRel: `own/transcripts/${entry.name}`, kind: "transcript", bytes: stat.size, files: 1, why: `對話紀錄副本，${age} 天沒更新` });
+    plan.files++;
+    plan.bytes += stat.size;
+  }
+  const audit = path.join(homeDir(env), AUDIT_FILE);
+  try {
+    const buffer = fs.readFileSync(audit);
+    const offset = auditSplit(buffer, { now });
+    if (offset > 0) {
+      const lines = buffer.subarray(0, offset).toString("utf8").split("\n").length - 1;
+      plan.audit = { file: audit, bytes: offset, lines, total: buffer.length };
+      plan.files++;
+      plan.bytes += offset;
+    }
+  } catch {}
+  return plan;
 }
 
 const homeDir = (env) => path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"));
@@ -142,6 +199,28 @@ export function moveEntry(from, to, { rename = fs.renameSync } = {}) {
   fs.rmSync(from, { recursive: true });
 }
 
+const publish = (file, parts) => {
+  const temp = `${file}.tmp-clean-${process.pid}`;
+  fs.writeFileSync(temp, Buffer.concat(parts));
+  fs.renameSync(temp, file);
+};
+
+/** Archives the old part first, then replaces the log by temp+rename; lines appended meanwhile are carried over. */
+function splitAuditFile(entry, now) {
+  const buffer = fs.readFileSync(entry.from);
+  const offset = auditSplit(buffer, { now });
+  if (offset === 0) throw new Error("紀錄檔已不需要輪替");
+  const removed = buffer.subarray(0, offset);
+  fs.mkdirSync(path.dirname(entry.to), { recursive: true });
+  if (fs.existsSync(entry.to)) throw new Error(`目的地已存在：${entry.to}`);
+  fs.writeFileSync(entry.to, removed);
+  if (fs.statSync(entry.to).size !== removed.length) throw new Error("垃圾桶備份大小不符，原檔保留");
+  const current = fs.readFileSync(entry.from);
+  if (current.length < buffer.length) throw new Error("紀錄檔在輪替中被改動，原檔保留");
+  publish(entry.from, [buffer.subarray(offset), current.subarray(buffer.length)]);
+  entry.bytes = offset;
+}
+
 const writeManifest = (manifest, env) => {
   const file = manifestFile(manifest.id, env);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -155,12 +234,16 @@ export function applyClean(plan, { env = process.env, now = Date.now(), io = {} 
   const root = path.join(trashDir(env), `worktree-console-clean-${id}`);
   const entries = plan.candidates.map((c) => ({ from: c.from, to: path.join(root, c.trashRel), kind: c.kind, bytes: c.bytes, files: c.files, state: "planned" }));
   const manifest = { id, createdAt: new Date(now).toISOString(), trashRoot: root, entries };
+  if (plan.audit) entries.push({ from: plan.audit.file, to: path.join(root, "own", AUDIT_FILE), kind: "audit-split", bytes: plan.audit.bytes, files: 1, state: "planned" });
   writeManifest(manifest, env);
   const failed = [];
   for (const entry of entries) {
     try {
-      if (fs.lstatSync(entry.from).isSymbolicLink()) throw new Error("已變成符號連結");
-      moveEntry(entry.from, entry.to, io);
+      if (entry.kind === "audit-split") splitAuditFile(entry, now);
+      else {
+        if (fs.lstatSync(entry.from).isSymbolicLink()) throw new Error("已變成符號連結");
+        moveEntry(entry.from, entry.to, io);
+      }
       entry.state = "moved";
     } catch (error) { entry.state = "failed"; failed.push({ from: entry.from, why: error.message }); }
   }
@@ -180,6 +263,11 @@ export function restoreClean(id, { env = process.env, io = {} } = {}) {
     const original = fs.lstatSync(entry.from, { throwIfNoEntry: false });
     if (entry.state === "failed" || (entry.state === "planned" && !inTrash)) continue;
     if (!inTrash) { lines.push(`${original ? "已在原處" : "垃圾桶裡找不到，無法還原"}：${entry.from}`); if (original) entry.restored = true; continue; }
+    if (entry.kind === "audit-split") {
+      try { publish(entry.from, [fs.readFileSync(entry.to), original ? fs.readFileSync(entry.from) : Buffer.alloc(0)]); entry.restored = true; restored++; }
+      catch (error) { lines.push(`還原失敗：${entry.from}（${error.message}）`); conflicts++; }
+      continue;
+    }
     if (original) { lines.push(`衝突，不覆蓋：${entry.from}（原路徑已有檔案；垃圾桶版本留在 ${entry.to}）`); conflicts++; continue; }
     try { moveEntry(entry.to, entry.from, io); entry.restored = true; restored++; }
     catch (error) { lines.push(`還原失敗：${entry.from}（${error.message}）`); conflicts++; }
