@@ -24,4 +24,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
   outward settle --id <id> (--item|--report|--authorization <id>|--none <理由>)
 工作線與標題（fork）
   line add --label <名稱> [--worktree <路徑>] | line close --id <線> [--yes] | line reopen --id <線> | rename --title <標題>
+清理（console.mjs 頂層指令，不是 task 子指令）
+  task-clean [--dir <任務>] [--json]（預設只預覽）| task-clean --yes | task-clean --restore <清理編號>
+  task-clean --own [--yes] | task-clean --approve（同意 watcher 自動清理）
 `;
