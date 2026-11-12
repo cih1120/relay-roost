@@ -449,6 +449,19 @@ test("對得上登記線（id、label、worktree 資料夾名）的資料夾仍�
   assert.equal(why["lines/open"], "尚未結案");
 });
 
+test("路徑任一段含 keep（v9-keep、foo_keep.png、工作線資料夾本身）都不成為候選", (t) => {
+  const f = fixture(t);
+  const files = ["lines/ghost/v9-keep/a.png", "lines/ghost/shots/foo_keep.png", "lines/ghost/shots/plain.png", "lines/v9-keep-top/a.png", "lines/ghost/.r1-chrome-k/Default/a.png", "lines/ghost/x_keep_y/.r2-chrome-z/a.png"];
+  for (const rel of files) touch(f.put(rel), 40);
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), ["lines/ghost/.r1-chrome-k", "lines/ghost/shots/plain.png"]);
+  const skipped = Object.fromEntries(plan.protectedSkipped.map((s) => [s.rel, s.why]));
+  assert.equal(skipped["lines/ghost/v9-keep/a.png"], "保護目錄");
+  assert.equal(skipped["lines/ghost/shots/foo_keep.png"], "保護檔名");
+  assert.equal(skipped["lines/ghost/x_keep_y/.r2-chrome-z"], "保護目錄");
+  assert.equal(plan.skippedLines.find((s) => s.rel === "lines/v9-keep-top")?.why, "路徑含 keep，整個資料夾保護");
+});
+
 test("多條登記線共用同一資料夾名時，只要有一條沒結案就不清；全部結案才取最晚的結案時間", (t) => {
   const f = fixture(t);
   const state = JSON.parse(fs.readFileSync(f.task + "/task-state.json", "utf8"));

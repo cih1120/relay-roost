@@ -12,7 +12,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const LOG = /\.log$/i;
 const PROFILE = /^\.?r\d+-chrome-|chrome.*profile/i;
-const KEEP = /^\.?keep/i;
+const KEEP = /keep/i;
 const PROTECTED_FILE = [/^readme/i, /^policy\.md$/i, /^decision-notes.*\.md$/i, /^decisions\.md$/i, /^handoff-v/i, KEEP];
 const PROTECTED_DIR = [/^history$/i, KEEP];
 
@@ -172,6 +172,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     const full = path.join(linesRoot, folder.name);
     const line = lineFor(found.state.lines, folder.name);
     if (folder.isSymbolicLink()) { plan.skippedLines.push({ rel, why: "符號連結" }); continue; }
+    if (KEEP.test(folder.name)) { plan.skippedLines.push({ rel, why: "路徑含 keep，整個資料夾保護" }); continue; }
     let real;
     try { real = fs.realpathSync(full); } catch { continue; }
     if (!within(notes, real)) { plan.skippedLines.push({ rel, why: "在任務資料夾之外" }); continue; }
