@@ -425,11 +425,9 @@ test('按 9 時 session 已消失而 task home 仍有效：同樣只跳一次提
   await openPane($)
   const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
   await ui.press({ key: `name:${keyOf('logging')}` })
-  await hotkey(ui, 'v')
   await personFocus($, `name:${keyOf('logging')}`)
-  await ringReach($, ui, w, `show:${keyOf('logging')}`)
   w.toasts.length = 0
-  await enterFocused(ui, w)
+  await ui.press({ key: `show:${keyOf('logging')}` })
   expect(w.focus.sessions.some((s: Card) => s.tag === 'logging')).toBe(false)
   expect(w.focus.home).toBeTruthy()
   expect(w.toasts).toEqual(['logging 的題目沒印出，按 9 重印'])
@@ -455,11 +453,9 @@ test('面板卡片的查看問題對不在橫條上的待回覆題：先切題�
   await openPane($)
   const ui = await $.ui.mount({ ...pane(), surface: 'terminal' })
   await ui.press({ key: `name:${keyOf('logging')}` })
-  await hotkey(ui, 'v')
   await personFocus($, `name:${keyOf('logging')}`)
-  await ringReach($, ui, w, `show:${keyOf('logging')}`)
   w.sequence.length = 0
-  await enterFocused(ui, w)
+  await ui.press({ key: `show:${keyOf('logging')}` })
   expect(w.focus.current).toBe(keyOf('logging'))
   expect(w.sequence.filter(item => item.startsWith('process:focus-pick') || item.startsWith('show:'))).toEqual([`process:focus-pick ${keyOf('logging')}`, 'show:logging'])
   expect(w.shown).toEqual(['logging'])
@@ -1141,7 +1137,7 @@ async function ringReach($: Engine, ui: Mounted, w: World, key: string) {
 }
 const enterFocused = async (ui: Mounted, w: World) => ui.press({ key: w.focused.at(-1)! })
 
-test('清單方向鍵不投遞，v 進出操作後 ring 可翻上下段、查看與取消封存', async ($, on) => {
+test('清單方向鍵不投遞，選中卡的詳情直接有上下段、查看與取消封存', async ($, on) => {
   const items = [card('甲', { pending: false, archived: true, question: '第一段\n第二段\n第三段\n第四段\n第五段\n第六段', options: ['核可', '暫停'] }), card('乙', { pending: false, archived: true })]
   const w = world(focusOf('甲', [], { sessions: items, panelPreferences: { dense: true, legendOpen: false, used: true } }))
   await start($, on, w)
@@ -1153,30 +1149,17 @@ test('清單方向鍵不投遞，v 進出操作後 ring 可翻上下段、查看
   expect(await chosenTag(ui)).toBe('乙')
   await ringMove($, ui, w, -1)
   expect(await chosenTag(ui)).toBe('甲')
+  expect(await ui.find({ key: 'detail-mode' })).toBeUndefined()
+  expect((await ui.find({ key: `show:${items[0]!.key}` }))!.props.label).toBe('查看問題')
+  expect((await ui.find({ key: `unarchive:${items[0]!.key}` }))!.props.label).toBe('取消封存')
   expect(w.shown).toEqual([])
-  await hotkey(ui, 'v')
-  expect((await ui.find({ key: 'detail-mode' }))!.props.label).toBe('回清單')
-  const allowed = [`show:${items[0]!.key}`, `unarchive:${items[0]!.key}`, 'detail-next']
-  for (const direction of [1, -1]) for (let i = 0; i < 9; i++) {
-    await ringMove($, ui, w, direction)
-    expect(allowed).toContain(w.focused.at(-1))
-    expect(await chosenTag(ui)).toBe('甲')
-  }
-  await ringReach($, ui, w, 'detail-next')
-  await enterFocused(ui, w)
+  await ui.press({ key: 'detail-next' })
   expect((await ui.find({ key: 'detail-pages' }))!.text).toContain('2/')
-  await ringReach($, ui, w, 'detail-prev')
-  await enterFocused(ui, w)
+  await ui.press({ key: 'detail-prev' })
   expect((await ui.find({ key: 'detail-body' }))!.text).toContain('第一段')
-  await ringReach($, ui, w, `show:${items[0]!.key}`)
-  await enterFocused(ui, w)
+  await ui.press({ key: `show:${items[0]!.key}` })
   expect(w.shown).toEqual(['甲'])
-  await hotkey(ui, 'v')
-  expect((await ui.find({ key: 'detail-mode' }))!.props.label).toBe('操作')
-  await personFocus($, `name:${items[0]!.key}`)
-  await hotkey(ui, 'v')
-  await ringReach($, ui, w, `unarchive:${items[0]!.key}`)
-  await enterFocused(ui, w)
+  await ui.press({ key: `unarchive:${items[0]!.key}` })
   expect(w.calls.slice(-2)).toEqual([['unarchive', '甲'], ['focus', '--session', 'console-session']])
   expect((await ui.find({ key: 'tab:hidden' }))!.props.label).toBe('封存 1')
   expect((await ui.find({ key: 'tab:all' }))!.props.label).toBe('全部 1')
@@ -1203,19 +1186,15 @@ test('非待回覆明確查看不切帶，待回覆查看先切帶；pane 與 ba
   }
   await hotkey(ui, 'w')
   await ui.press({ key: `name:${keyOf('tune')}` })
-  await hotkey(ui, 'v')
   await personFocus($, `name:${keyOf('tune')}`)
-  await ringReach($, ui, w, `show:${keyOf('tune')}`)
-  await enterFocused(ui, w)
+  await ui.press({ key: `show:${keyOf('tune')}` })
   expect(w.shown).toEqual(['tune'])
   expect(w.calls.filter(call => call[0] === 'focus-pick')).toEqual([])
   await hotkey(ui, 'q')
   await ui.press({ key: `name:${keyOf('logging')}` })
-  await hotkey(ui, 'v')
   await personFocus($, `name:${keyOf('logging')}`)
-  await ringReach($, ui, w, `show:${keyOf('logging')}`)
   w.sequence.length = 0
-  await enterFocused(ui, w)
+  await ui.press({ key: `show:${keyOf('logging')}` })
   expect(w.calls).toContainEqual(['focus-pick', keyOf('logging')])
   expect(w.focus.current).toBe(keyOf('logging'))
   expect(w.shown.at(-1)).toBe('logging')
@@ -1327,9 +1306,7 @@ test('一般 session 工作列捲動與切頁仍靜止，窄版封存授權仍�
   stopped = invalidations
   await clock.advance(900)
   expect(invalidations).toBe(stopped)
-  await hotkey(ui, 'v')
-  await ringReach($, ui, w, `unarchive:${items[13]!.key}`)
-  await enterFocused(ui, w)
+  await ui.press({ key: `unarchive:${items[13]!.key}` })
   expect(w.calls).toContainEqual(['unarchive', items[13]!.tag])
   await hotkey(ui, 'q')
   await clock.advance(150)
@@ -1443,22 +1420,6 @@ test('方向鍵捲入另兩個狀態圖例後，最終容量仍揭露第七筆�
   expect((await ui.find({ key: 'legend-body' }))!.text).toContain('回覆完畢')
   expect((await ui.find({ key: 'legend-body' }))!.text).toContain('異常')
   await ui.unmount()
-})
-
-test('操作提示在 36／46／80 欄保留回清單與兩次關閉且不超內寬', async ($, on) => {
-  const w = world(pending())
-  await start($, on, w)
-  await openPane($)
-  for (const cols of [36, 46, 80]) {
-    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    await hotkey(ui, 'v')
-    const text = (await ui.find({ key: 'action-hint' }))!.text
-    expect(cardWidth(text)).toBeLessThanOrEqual(cols)
-    expect(text).toContain(cols >= 80 ? 'v／Esc 回清單' : 'v 回清單')
-    expect(text).toContain(cols >= 80 ? '關閉先回清單，再按關閉' : '關閉按兩次')
-    await hotkey(ui, 'v')
-    await ui.unmount()
-  }
 })
 
 test('只有工作或異常可見不開動畫，motion false 停止首要授權', async ($, on) => {
@@ -2803,7 +2764,7 @@ test('空的區段仍印標題、沒有待決時不畫框', async ($, on) => {
 test('標頭徽章文字用配色的 pillText，鍵位列文字用 text3', async ($, on) => {
   const { ui } = await demoUi($, on, 80, 40)
   expect((await textNode(ui, '✷ acme-storefront')).props.color).toBe(BOARD_THEME.pillText)
-  for (const label of ['d 密集', 'l 圖例', 'v 操作']) expect((await textNode(ui, label)).props.color).toBe(BOARD_THEME.text3)
+  for (const label of ['d 密集', 'l 圖例']) expect((await textNode(ui, label)).props.color).toBe(BOARD_THEME.text3)
   await ui.unmount()
 })
 
@@ -2815,7 +2776,7 @@ test('沒有 buckets 的狀態（舊 payload）也能畫，三個區段都是空
 
 test('固定列 46 欄：兩行本視窗與按鈕、兩行鍵位；沒有 worker 數列也沒有 ▌ 選取標記', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
-  expect(await rowText(ui, 'task-keys-1')).toBe('d 密集 · l 圖例 · v 操作')
+  expect(await rowText(ui, 'task-keys-1')).toBe('d 密集 · l 圖例')
   expect(await rowText(ui, 'task-keys-2')).toBe('t 工作線 · g 待辦')
   expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(2)
   expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 2 + 2))
@@ -2952,19 +2913,31 @@ test('待辦 80 欄：進度條與 n/m 項在群組列同一列，時間 8 格�
   await ui.unmount()
 })
 
-test('v 操作：沒有 session 的卡不進操作頁', async ($, on) => {
+test('選中的工作線卡沒有 session 時沒有查看問題', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
-  await hotkey(ui, 'v')
-  expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Button' })).filter(node => /^(show|unarchive):/.test(node.key))).toEqual([])
+  expect(await ui.find({ key: 'detail-mode' })).toBeUndefined()
   await ui.unmount()
 })
 
-test('v 操作：有 session 的卡進操作頁，只列已有處理常式的「查看問題」', async ($, on) => {
-  const { ui } = await demoUi($, on, 46, 40, { sessions: [card('perm'), card('reviewer')] }, { buckets: { ...demoPanel().buckets, sessions: [{ key: 'reviewer@1', name: 'reviewer', state: 'idle', detail: 'D3 未回', at: null }] } })
+test('選中的 session 卡直接帶查看問題，不再有 v 操作頁；未選中的卡沒有', async ($, on) => {
+  const { ui } = await demoUi($, on, 46, 40, { sessions: [card('perm'), card('reviewer')] }, { buckets: { ...demoPanel().buckets, sessions: [{ key: 'reviewer@1', name: 'reviewer', state: 'idle', detail: 'D3 未回', at: null }, { key: 'perm@1', name: 'perm', state: 'idle', detail: '', at: null }] } })
+  expect(await ui.find({ key: 'show:reviewer@1' })).toBeUndefined()
   await ui.press({ key: 'name:reviewer@1' })
-  await hotkey(ui, 'v')
-  expect(await rowText(ui, 'action-hint')).toBe('↑↓ 選操作 · Enter 執行 · Esc 返回')
   expect((await ui.find({ key: 'show:reviewer@1' }))!.props.label).toBe('查看問題')
+  expect(await ui.find({ key: 'unarchive:reviewer@1' })).toBeUndefined()
+  expect(await ui.find({ key: 'show:perm@1' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Button' })).find(node => node.props.hotkey === 'v')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('選中的封存 session 卡帶取消封存，按下執行 unarchive', async ($, on) => {
+  const old = card('舊的', { status: '回覆完畢', pending: false, archived: true })
+  const { w, ui } = await demoUi($, on, 46, 40, { sessions: [card('perm'), old] }, { buckets: { ...demoPanel().buckets, sessions: [{ key: old.key, name: '舊的', state: 'idle', detail: '', at: null }] } })
+  await ui.press({ key: `name:${old.key}` })
+  expect((await ui.find({ key: `unarchive:${old.key}` }))!.props.label).toBe('取消封存')
+  await ui.press({ key: `unarchive:${old.key}` })
+  expect(w.calls).toContainEqual(['unarchive', '舊的'])
   await ui.unmount()
 })
 
@@ -3198,13 +3171,11 @@ test('live 鍵（paneKey@…）：待決框首要的待回答 ◊／⋄ 交替',
   await ui.unmount()
 })
 
-test('live 鍵：會話裡的異常 session 可選、v 進操作頁、列出查看問題', async ($, on) => {
+test('live 鍵：會話裡的異常 session 可選、卡上直接列出查看問題', async ($, on) => {
   const anomaly = card('anom', { status: 'session 異常，需手動排程' })
   const focus = liveFocus('perm', [card('perm'), anomaly], { sessions: [{ key: anomaly.key, name: 'anom', state: 'anomaly', detail: '異常', at: null }] })
   const { ui } = await liveUi($, on, focus)
   await ui.press({ key: `name:${anomaly.key}` })
-  await hotkey(ui, 'v')
-  expect(await rowText(ui, 'action-hint')).toBe('↑↓ 選操作 · Enter 執行 · Esc 返回')
   expect((await ui.find({ key: `show:${anomaly.key}` }))!.props.label).toBe('查看問題')
   await ui.unmount()
 })
@@ -3521,18 +3492,10 @@ for (const variant of Object.keys(commanderVariants)) {
 }
 
 // The test engine cannot raise `ui.close`, so the order Esc walks (legend, action page, then the pane) is pinned on its decision.
-test('Esc／關閉：綁任務的窗格先退出圖例、再退出操作頁、第二下才真的關；退出時回 {value: undefined} 拒絕關閉', () => {
-  const bound = { bound: true, person: true }
-  expect(closeStep({ ...bound, legend: true, detail: false })).toEqual({ step: 'legend', refusal: true })
-  expect(closeStep({ ...bound, legend: false, detail: true })).toEqual({ step: 'detail', refusal: true })
-  expect(closeStep({ ...bound, legend: false, detail: false })).toEqual({ step: 'close', refusal: false })
-  expect(closeStep({ ...bound, legend: true, detail: true }).step).toBe('legend')
-})
-
-test('Esc／關閉：未綁任務的窗格與 4ea46f0 相同，離開操作頁不拒絕關閉（沒有回覆）；程式關閉一律直接關', () => {
-  expect(closeStep({ bound: false, person: true, legend: false, detail: true })).toEqual({ step: 'detail', refusal: false })
-  expect(closeStep({ bound: false, person: true, legend: false, detail: false })).toEqual({ step: 'close', refusal: false })
-  for (const bound of [true, false]) expect(closeStep({ bound, person: false, legend: true, detail: true })).toEqual({ step: 'close', refusal: false })
+test('Esc／關閉：人按的關閉先退出圖例（回 {value: undefined} 拒絕關閉），第二下才真的關；程式關閉一律直接關', () => {
+  expect(closeStep({ legend: true, person: true })).toEqual({ step: 'legend', refusal: true })
+  expect(closeStep({ legend: false, person: true })).toEqual({ step: 'close', refusal: false })
+  expect(closeStep({ legend: true, person: false })).toEqual({ step: 'close', refusal: false })
 })
 
 test('重開窗格：上次留在圖例頁，再開同一個任務時回到面板', async ($, on) => {
@@ -3750,16 +3713,15 @@ test('輪詢拿掉選取的列後，選取交給第一張卡', async ($, on) => 
   await ui.unmount()
 })
 
-test('v 操作：選取的 session 被輪詢拿掉後自動退出操作頁，回到清單', async ($, on) => {
+test('選取的 session 被輪詢拿掉後，卡上的查看問題跟著消失', async ($, on) => {
   const anomaly = card('anom', { status: 'session 異常，需手動排程' })
   const focus = liveFocus('perm', [card('perm'), anomaly], { sessions: [{ key: anomaly.key, name: 'anom', state: 'anomaly', detail: '異常', at: null }] })
   const { w, ui, clock } = await liveUi($, on, focus)
   await ui.press({ key: `name:${anomaly.key}` })
-  await hotkey(ui, 'v')
-  expect(await ui.find({ key: 'action-hint' })).toBeDefined()
+  expect(await ui.find({ key: `show:${anomaly.key}` })).toBeDefined()
   w.focus = { ...w.focus, sessions: [card('perm')], taskBoard: demoPanel({ buckets: liveBuckets() }) }
   await clock.advance(POLL_MS)
-  expect(await ui.find({ key: 'action-hint' })).toBeUndefined()
+  expect(await ui.find({ key: `show:${anomaly.key}` })).toBeUndefined()
   expect(await ui.find({ key: 'task-keys' })).toBeDefined()
   await ui.unmount()
 })
@@ -3912,7 +3874,7 @@ test('綁定任務：focus 輪詢失敗或逾時保留看板，標頭、控制�
   const header = await rowText(ui, 'task-header')
   w.failFocus = true
   await clock.advance(POLL_MS)
-  expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/v 操作 · 更新失敗/)
+  expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/l 圖例 · 更新失敗/)
   expect(await rowText(ui, 'task-header')).toMatch(/更新失敗$/)
   for (let i = 0; i < 4; i++) await clock.advance(POLL_MS)
   expect(await rowText(ui, 'task-header')).toMatch(/^▐✷ acme-tools▌ +~ 資料 1 分前$/)

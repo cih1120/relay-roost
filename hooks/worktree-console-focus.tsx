@@ -294,7 +294,6 @@ const todoFolded = new Set<string>()
 const todoShowAll = new Set<string>()
 let detailOffset = 0
 let detailIdentity: string | null = null
-let detailNavigation = false
 let commanderVisible = false
 type MotionEvent = { kind: EventKind; tick: number }
 const events = new Map<string, MotionEvent>()
@@ -775,7 +774,6 @@ async function act($: EngineInterface, args: string[]) {
 
 function showTab(t: Tab) {
   tab = t
-  detailNavigation = false
   sel = t === 'task' || t === 'todo' ? null : t === 'pending' ? (focus.current ?? null) : (rowsOf(t)[0]?.key ?? null)
   if (t === 'task' && !taskCards().some(card => card.key === taskSel)) taskSel = taskCards()[0]?.key ?? null
   if (t === 'todo' && !todoLayout().keys.includes(todoSel ?? '')) todoSel = todoLayout().keys[0] ?? null
@@ -811,12 +809,10 @@ async function focusSel($: EngineInterface, at: number, gen: number) {
   $.ui.invalidate('ui.render')
 }
 
-export type CloseStep = 'legend' | 'detail' | 'close'
-// A person's close first steps back out of an overlay, one page per Esc; only a pane opened for a bound task (closeOnEscape) refuses the close while it does.
-export function closeStep({ legend, detail, bound, person }: { legend: boolean; detail: boolean; bound: boolean; person: boolean }): { step: CloseStep; refusal: boolean } {
-  if (!person) return { step: 'close', refusal: false }
-  if (legend) return { step: 'legend', refusal: true }
-  if (detail) return { step: 'detail', refusal: bound }
+export type CloseStep = 'legend' | 'close'
+// A person's close first steps back out of the legend; the pane closes on the next one.
+export function closeStep({ legend, person }: { legend: boolean; person: boolean }): { step: CloseStep; refusal: boolean } {
+  if (person && legend) return { step: 'legend', refusal: true }
   return { step: 'close', refusal: false }
 }
 
@@ -825,7 +821,7 @@ async function openPane($: EngineInterface) {
   showTab(focus.taskBoard ? 'task' : 'pending')
   startRepin()
   // Asked within the press itself, so the engine seats the pane at any width; an open after an await counts as unasked.
-  // A bound task's overlays (legend, actions) promise Esc 返回, which the host only delivers as a person's close when the pane asks for it.
+  // A bound task's legend promises Esc 返回, which the host only delivers as a person's close when the pane asks for it.
   const opened = $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, ...(focus.taskBoard ? { closeOnEscape: true } : {}) })
   await loadPreferences($)
   $.ui.invalidate('ui.render')
@@ -838,7 +834,6 @@ async function openPane($: EngineInterface) {
 // Selecting a card only opens detail. Sending or showing is an explicit detail action.
 async function pickCard($: EngineInterface, s: Session) {
   sel = s.key
-  detailNavigation = false
   follow = true
   if (!forkView() && s.pending && s.key !== focus.current) await act($, ['focus-pick', s.key])
   $.ui.invalidate('ui.render')
@@ -890,7 +885,6 @@ export const register: Register = on => {
     detailOffset = 0
     detailIdentity = null
     held = null
-    detailNavigation = false
     previousCards = null
     previousSessions = null
     events.clear()
@@ -911,28 +905,6 @@ export const register: Register = on => {
 
   // The engine walks ↑↓ one Button back or forth through the pane, keeping its place by index: a step from where it held is one card up or down.
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (detailNavigation) {
-      const key = tab === 'task' ? taskSel : sel
-      const actions = ring.filter(item => item === 'detail-prev' || item === 'detail-next' || item === `show:${key}` || item === `unarchive:${key}`)
-      const to = ring.indexOf(e.element ?? '')
-      const from = held ?? -1
-      const direction = to === (from - 1 + ring.length) % ring.length ? -1 : 1
-      const index = actions.indexOf(heldKey() ?? '')
-      const target = e.origin.kind === 'person'
-        ? actions[(index + direction + actions.length) % actions.length]
-        : e.element
-      if (!target) return { deny: true }
-      const res = await next({ ...e, element: target })
-      if (!res.deny) {
-        held = ring.indexOf(target)
-        // The task window brings the focused action into view, however far below the card it sits.
-        if (tab === 'task') {
-          follow = true
-          $.ui.invalidate('ui.render')
-        }
-      }
-      return res
-    }
     if (tab === 'todo') {
       // ↑↓ walk the 待辦 rows and stop at both ends; leaving the list goes on to the commander buttons.
       const keys = todoLayout().keys
@@ -996,7 +968,7 @@ export const register: Register = on => {
       return res
     }
     const repinning = !!m && e.origin.kind !== 'person' && repin && i >= 0
-    const target = repinning ? rows[i] : dir !== 0 && i >= 0 && !(focus.commander && !inList) && !/^(commander:|density$|legend$|detail-mode$)/.test(heldKey() ?? '') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
+    const target = repinning ? rows[i] : dir !== 0 && i >= 0 && !(focus.commander && !inList) && !/^(commander:|density$|legend$)/.test(heldKey() ?? '') ? rows[Math.max(0, Math.min(rows.length - 1, i + dir))] : rows.find(r => r.key === m?.[2])
     if (!target) {
       const res = await next(e)
       if (!res.deny) held = to < 0 ? null : to
@@ -1037,20 +1009,11 @@ export const register: Register = on => {
 
   on('ui.close', async ($, e, next) => {
     if (e.id === PANE) {
-      const { step, refusal } = closeStep({ legend: legendOverlay, detail: detailNavigation, bound: !!focus.taskBoard, person: e.origin.kind === 'person' })
+      const { step, refusal } = closeStep({ legend: legendOverlay, person: e.origin.kind === 'person' })
       if (step === 'legend') {
         legendOverlay = false
         $.ui.invalidate('ui.render')
-        return { value: undefined }
-      }
-      if (step === 'detail') {
-        detailNavigation = false
-        const key = tab === 'task' ? taskSel : sel
-        $.ui.invalidate('ui.render')
-        if (key) await $.ui.focus({ requestId: PANE, key: `name:${key}` }).catch(() => {})
-        // A pane that asked for Esc (a bound task) refuses the close; an unbound one answers as it did before, with no answer.
-        if (refusal) return { value: undefined }
-        return
+        return refusal ? { value: undefined } : undefined
       }
       paneOpen = false
       paneKeys = []
@@ -1198,20 +1161,6 @@ export const register: Register = on => {
       taskSel = taskCards()[0]?.key ?? null
       if (tab === 'task' && gone !== null) leaveLegend()
     }
-    // v 操作 is offered only while the selection has something to act on: a session to show or unarchive, or dense
-    // detail pages to turn. When a poll or a new selection takes the last one away, the mode ends by itself.
-    const taskChoice = tab === 'task' ? taskCards().find(card => card.key === taskSel) : undefined
-    const actionable = tab === 'todo' ? false
-      : tab !== 'task' ? !!byKey(chosen)
-      : !!taskChoice && !!byKey(taskChoice.key)
-    if (detailNavigation && !actionable) {
-      detailNavigation = false
-      const back = tab === 'task' ? taskSel : chosen
-      if (back) {
-        held = ring.indexOf(`name:${back}`)
-        void Promise.resolve().then(() => $.ui.focus({ requestId: PANE, key: `name:${back}` })).catch(() => {})
-      }
-    }
     const meanings = new Map<string, string>()
     const remember = (glyph: string, meaning: string) => {
       // Explain only present animation families, without animating the legend itself.
@@ -1232,7 +1181,7 @@ export const register: Register = on => {
     const taskPanel = (tab === 'task' || tab === 'todo') && !!focus.taskBoard
     const denseRows = taskPanel ? 0 : dense && byKey(chosen) ? denseHeight : 0
     const stripRows = !focus.commander ? 0 : cols >= 80 ? 1 : 2
-    const baseAvail = Math.max(0, bodyRows - CHROME - 1 - stripRows - (detailNavigation ? 1 : 0) - denseRows)
+    const baseAvail = Math.max(0, bodyRows - CHROME - 1 - stripRows - denseRows)
     frame = dock && tab !== 'task' && tab !== 'todo' ? { cols, avail: baseAvail } : null
     if (chosen !== sel) (sel = chosen), (follow = true)
     const requestedTop = top
@@ -1286,7 +1235,7 @@ export const register: Register = on => {
     ring = [...TABS.map(x => `tab:${x.id}`), ...rows.flatMap((r, i) => [
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
-    ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend', ...(actionable ? ['detail-mode'] : [])]
+    ]), ...(dense && chosen ? [`show:${chosen}`, ...(byKey(chosen)?.archived ? [`unarchive:${chosen}`] : [])] : []), ...commanderKeys, 'density', 'legend']
     if (tooShort) ring = [...TABS.map(x => `tab:${x.id}`), ...commanderKeys]
     else if (sessionTab) pinMovedSelection()
     const tabLabels = TABS.map(x => `${x.label} ${rowsOf(x.id).length}`)
@@ -1376,27 +1325,12 @@ export const register: Register = on => {
       }
     }
     const densityLabel = dense ? '一般' : '密集'
-    const modeLabel = detailNavigation ? '回清單' : '操作'
     const controlButtons = [
       <Button key="density" hotkey="d" label={densityLabel} plain onPress={() => toggle('dense')} />,
       <Button key="legend" hotkey="l" label="圖例" plain onPress={() => toggle('legend')} />,
-      actionable && <Button key="detail-mode" hotkey="v" label={modeLabel} plain onPress={async () => {
-        detailNavigation = !detailNavigation
-        $.ui.invalidate('ui.render')
-        const key = tab === 'task' ? taskSel : chosen
-        const target = detailNavigation ? ring.find(item => item === 'detail-next' || item === 'detail-prev' || item === `show:${key}`) : key ? `name:${key}` : null
-        if (target) await $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
-      }} />,
     ]
     const staleNote = staleHint()
     const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleNote && <Text color={BOARD_THEME.blocked}>{staleNote}</Text>}</Box>
-    const actionHint = detailNavigation && <Box key="action-hint" height={1} flexShrink={0}>
-      <Text color={BOARD_THEME.text3} wrap="truncate-end">{cols >= 80
-        ? '↑↓ 選操作 · Enter 執行 · v／Esc 回清單（關閉先回清單，再按關閉）'
-        : width('↑↓·Enter · v 回清單 · 關閉按兩次') <= cols
-          ? '↑↓·Enter · v 回清單 · 關閉按兩次'
-          : 'v 回清單 · 關閉按兩次'}</Text>
-    </Box>
     const commanderStrip = () => {
       const c = focus.commander
       if (!c) return null
@@ -1607,7 +1541,8 @@ export const register: Register = on => {
         const rows = dense ? 1 + (barRow ? 1 : 0) : 2 + (barRow ? 1 : 0)
         const wordText = wordCell(info.word)
         const detail = cut(card.detail.replace(/[\r\n\t]/g, ' '), cols - 4)
-        return put(rows, () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : BOARD_THEME.card}>
+        const session = chosen ? byKey(card.key) : undefined
+        return put(rows + (session ? 1 : 0), () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : BOARD_THEME.card}>
           <Box key={`task-row:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             {!!lead && <Text> </Text>}
             <Text color={icon.color}>{`${icon.glyph} `}</Text>
@@ -1634,10 +1569,18 @@ export const register: Register = on => {
             {countText && quiet('unit', ' 項')}
             <Text>{' '.repeat(Math.max(0, cols - (lead + 2 + BAR) - (countText ? 1 + width(countText) : 0)))}</Text>
           </Box>}
+          {session && <Box key={`task-actions:${section}:${index}`} flexDirection="row" height={1} width={cols} columnGap={2}>
+            <Text>{' '.repeat(lead + 2)}</Text>
+            <Button key={`show:${session.key}`} label="查看問題" plain onPress={() => void printCard($, session)} />
+            {session.archived && <Button key={`unarchive:${session.key}`} label="取消封存" plain onPress={() => void unarchiveCard($, session)} />}
+          </Box>}
         </Box>, {
           select: card.key,
           counted: true,
-          buttons: [{ key: `name:${card.key}`, press: pickTaskCard(card.key) }],
+          buttons: [
+            { key: `name:${card.key}`, press: pickTaskCard(card.key) },
+            ...(session ? [{ key: `show:${session.key}`, press: () => void printCard($, session) }, ...(session.archived ? [{ key: `unarchive:${session.key}`, press: () => void unarchiveCard($, session) }] : [])] : []),
+          ],
           seen: () => {
             visibleTasks.push(card)
             remember(info.glyph, info.word)
@@ -1657,26 +1600,15 @@ export const register: Register = on => {
       const hotkeys = <Box key="task-hotkeys" height={0} overflow="hidden" flexShrink={0}>
         <Button key="hotkey:density" hotkey="d" label="" plain onPress={() => toggle('dense')} />
         <Button key="hotkey:legend" hotkey="l" label="" plain onPress={() => toggle('legend')} />
-        <Button key="hotkey:detail-mode" hotkey="v" label="" plain onPress={() => toggleActions()} />
         {!!primaryRow && <Button key="hotkey:show" hotkey="9" label="" plain onPress={pressShow} />}
         {!!primaryRow && primaryRow.kind !== 'question' && <Button key="hotkey:later" hotkey="8" label="" plain onPress={pressLater} />}
       </Box>
-      const toggleActions = () => {
-        if (!actionable && !detailNavigation) return
-        detailNavigation = !detailNavigation
-        $.ui.invalidate('ui.render')
-        const key = tab === 'task' ? taskSel : chosen
-        const target = detailNavigation ? `show:${key}` : key ? `name:${key}` : null
-        if (target) void $.ui.focus({ requestId: PANE, key: target }).catch(() => {})
-      }
       const keyRows = (second: unknown) => <Box key="task-keys" flexDirection="column" height={2} width={cols} flexShrink={0}>
         <Box key="task-keys-1" flexDirection="row" height={1} width={cols}>
           {rowLabel('density', 'd 密集', BOARD_THEME.text3, false, () => toggle('dense'))}
           {quiet('sep1', ' · ')}
           {rowLabel('legend', 'l 圖例', BOARD_THEME.text3, false, () => toggle('legend'))}
-          {quiet('sep2', ' · ')}
-          {rowLabel('detail-mode', 'v 操作', BOARD_THEME.text3, false, () => toggleActions())}
-          {!!staleNote && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{cut(` · ${staleNote}`, Math.max(0, cols - width('d 密集 · l 圖例 · v 操作')))}</Text>}
+          {!!staleNote && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{cut(` · ${staleNote}`, Math.max(0, cols - width('d 密集 · l 圖例')))}</Text>}
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>
@@ -1704,28 +1636,6 @@ export const register: Register = on => {
           {LEGEND_HELP.map((line, i) => <Box key={`legend-help:${i}`} height={1} flexShrink={0}><Text color={BOARD_THEME.text2} wrap="truncate-end">{cut(line, cols)}</Text></Box>)}
         </Box>
       }
-      if (detailNavigation && tab === 'task' && selected) {
-        const session = byKey(selected.key)
-        const info = stateSegment(selected.state)
-        ring = session ? [`show:${session.key}`, ...(session.archived ? [`unarchive:${session.key}`] : [])] : []
-        taskWindow = null
-        visibleTasks = []
-        syncAnimation($, true)
-        const actions = session ? [{ key: `show:${session.key}`, label: '查看問題', press: () => void printCard($, session) }, ...(session.archived ? [{ key: `unarchive:${session.key}`, label: '取消封存', press: () => void unarchiveCard($, session) }] : [])] : []
-        return <Box flexDirection="column" backgroundColor={BOARD_THEME.S0} height={dock ? bodyRows : undefined}>
-          <Box key="action-head" flexDirection="row" height={1} flexShrink={0}>
-            <Text color={info.tone}>{`${info.glyph} ${info.word}  `}</Text>
-            <Text color={BOARD_THEME.text1}>{cut(selected.name + (selected.executor ? ` · ${selected.executor}` : ''), cols - width(info.word) - 4)}</Text>
-          </Box>
-          <Box key="action-hint" height={1} flexShrink={0}><Text color={BOARD_THEME.text3} wrap="truncate-end">{cut('↑↓ 選操作 · Enter 執行 · Esc 返回', cols)}</Text></Box>
-          {actions.map(action => <Box key={`action-row:${action.key}`} flexDirection="row" height={1} flexShrink={0}>
-            <Text color={BOARD_THEME.text3}>› </Text>
-            <Button key={action.key} label={action.label} plain onPress={action.press} />
-          </Box>)}
-          <Box key="action-hotkey" height={0} overflow="hidden"><Button key="hotkey:detail-mode" hotkey="v" label="" plain onPress={() => toggleActions()} /></Box>
-        </Box>
-      }
-
       const shell = (chosenKey: string | null, span?: [number, number]) => {
         meanings.clear()
         visibleTasks = []
@@ -1972,7 +1882,7 @@ export const register: Register = on => {
             if (timeline.length > TIMELINE_MAX) add(text('task-timeline-older', `較早 ${timeline.length - TIMELINE_MAX} 筆未顯示`, BOARD_THEME.text3))
           }
         }
-        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, ...commanderKeys, 'density', 'legend', 'detail-mode']
+        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, ...commanderKeys, 'density', 'legend']
         pinMovedSelection()
         return shell(todoSel)
       }
@@ -2011,7 +1921,7 @@ export const register: Register = on => {
         put(2, () => sectionHeader(label))
         list.forEach((card, i) => cardBlock(card, name, i))
       }
-      ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...(buckets.attention.length ? ['pending-show', ...(primaryRow && primaryRow.kind !== 'question' ? ['pending-later'] : [])] : []), ...cards.map(card => `name:${card.key}`), ...commanderKeys, 'density', 'legend', 'detail-mode']
+      ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...(buckets.attention.length ? ['pending-show', ...(primaryRow && primaryRow.kind !== 'question' ? ['pending-later'] : [])] : []), ...cards.flatMap(card => [`name:${card.key}`, ...(card.key === taskSel && byKey(card.key) ? [`show:${card.key}`, ...(byKey(card.key)!.archived ? [`unarchive:${card.key}`] : [])] : [])]), ...commanderKeys, 'density', 'legend']
       pinMovedSelection()
       return shell(taskSel)
     }
@@ -2113,7 +2023,6 @@ export const register: Register = on => {
         )}
         {legend()}
         {commanderStrip()}
-        {actionHint}
         {controls}
       </Box>
     )
