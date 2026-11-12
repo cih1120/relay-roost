@@ -29,6 +29,7 @@ import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, s
 import { gitScene } from "./git-scene.mjs";
 import { acquireWatcher, checkMutation, taskIdentity } from "./commander-scope.mjs";
 import { ackInbox, claimInbox, messageText } from "./task-inbox.mjs";
+import { cleanupTick } from "./task-clean-schedule.mjs";
 import { nothingToWatch } from "./watch-rearm.mjs";
 import { consoleHome } from "./lib.mjs";
 import { unboundInTaskFolder } from "./task-home.mjs";
@@ -129,6 +130,12 @@ for (;;) {
     console.log(`baseline: ${formatBaseline(current)}`);
     await new Promise((resolve) => process.stdout.write("", resolve));
     ackInbox(inboxTask, inbox);
+    process.exit(0);
+  }
+  const cleanup = cleanupTick({ task: scope.task });
+  if (cleanup.length > 0) {
+    for (const line of cleanup) console.log(line);
+    console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }
   const handoffs = handoffLines(data.rows, handoffEvents(scope));

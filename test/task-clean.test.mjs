@@ -215,3 +215,48 @@ test("audit 沒有時間戳就退回只留最後 10 MiB 的整行；不到 10 Mi
   const recent = Buffer.from(JSON.stringify({ ts: new Date(now).toISOString() }) + "\n");
   assert.equal(auditSplit(recent, { now, max: 5 }), 0);
 });
+
+test("watcher 排程：未同意時每天只預覽並提示一行，不動檔案；同意前永遠不清", async (t) => {
+  const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  const file = f.put("lines/old/a.png", "x".repeat(4096));
+  const first = cleanupTick({ task: f.task, env: f.env, now: NOW });
+  assert.equal(first.length, 1);
+  assert.match(first[0], /^清理預覽：1 個檔、0\.0 MiB，說好才會開始自動清理/);
+  assert.deepEqual(cleanupTick({ task: f.task, env: f.env, now: NOW + 3600_000 }), []);
+  const next = cleanupTick({ task: f.task, env: f.env, now: NOW + 8 * 86400000 });
+  assert.match(next[0], /^清理預覽/);
+  assert.ok(fs.existsSync(file));
+  const state = readCleanupState(f.env);
+  assert.equal(state.approved, undefined);
+  assert.equal(state.lastPreview.files, 1);
+});
+
+test("--approve 後每 7 天實際清一次，下一則訊息寫明數量、大小與清單編號；沒東西不出聲", async (t) => {
+  const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  const file = f.put("lines/old/a.png", "x");
+  const approve = spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env });
+  assert.equal(approve.status, 0);
+  assert.equal(readCleanupState(f.env).approved, true);
+  const lines = cleanupTick({ task: f.task, env: f.env, now: NOW });
+  assert.equal(lines.length, 1);
+  const id = lines[0].match(/清單 (\S+?)（/)[1];
+  assert.match(lines[0], /^\[清理\] 已清 1 個檔、0\.0 MiB/);
+  assert.ok(!fs.existsSync(file));
+  assert.ok(fs.existsSync(path.join(f.root, "home", "cleanups", `${id}.json`)));
+  f.put("lines/old/b.png", "y");
+  assert.deepEqual(cleanupTick({ task: f.task, env: f.env, now: NOW + 2 * 86400000 }), []);
+  assert.ok(fs.existsSync(path.join(f.task, "lines/old/b.png")));
+  assert.equal(cleanupTick({ task: f.task, env: f.env, now: NOW + 8 * 86400000 }).length, 1);
+  assert.deepEqual(cleanupTick({ task: f.task, env: f.env, now: NOW + 16 * 86400000 }), []);
+});
+
+test("排程失敗不外洩例外：任務資料夾壞掉或狀態檔損壞照常回傳", async (t) => {
+  const { cleanupTick } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.root, "home"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "home", "cleanup-state.json"), "{broken");
+  assert.deepEqual(cleanupTick({ task: path.join(f.root, "nope"), env: f.env, now: NOW }), []);
+  assert.doesNotThrow(() => cleanupTick({ task: f.task, env: { ...f.env, WORKTREE_CONSOLE_HOME: "/dev/null/x" }, now: NOW }));
+});

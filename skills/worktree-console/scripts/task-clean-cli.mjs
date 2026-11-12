@@ -1,4 +1,5 @@
 import { readCommanderScope } from "./commander-scope.mjs";
+import { approveCleanup } from "./task-clean-schedule.mjs";
 import { applyClean, mib, planOwnClean, planTaskClean, renderPlan, restoreClean } from "./task-clean.mjs";
 
 export function taskCleanCommand(values, { out = (line) => console.log(line), env = process.env } = {}) {
@@ -6,6 +7,11 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
     const result = restoreClean(values.restore, { env });
     result.lines.forEach(out);
     return result.ok ? 0 : 1;
+  }
+  if (values.approve) {
+    approveCleanup({ env });
+    out("已同意自動清理：watcher 之後每 7 天把符合規則的檔案搬到垃圾桶，並回報清單編號。");
+    return 0;
   }
   if (values.own) {
     const plan = planOwnClean({ env });

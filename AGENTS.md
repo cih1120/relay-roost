@@ -152,3 +152,10 @@ are English.
 - 三個選填設定（`hooks/handoff-config.mjs`，上游檔只留呼叫點）：`claudeArgs`／`AUTO_HANDOFF_CLAUDE_ARGS` 加進新 `claude` 的啟動參數；`afterNote` 在說明與附錄寫完後執行並可改接手指令裡的說明路徑，任何失敗退回原路徑且只記 event（`afterNote.outcome`），不擋交棒；`noteInstructions` 接在要求寫說明的那段話後。全不設時 argv、路徑、文字與加入前逐字相同；`skills/handoff/SKILL.md` 有完整說明。測試在 `test/auto-handoff-config.test.mjs`。
 - 選填 `effortFromNote`／`AUTO_HANDOFF_EFFORT_FROM_NOTE`（邏輯在 `hooks/handoff-config.mjs`）：值是預設 effort；非總指揮的接手者帶 `--effort`，取最終說明的第一行 `Effort:`，無效或缺少時用預設值，並取代 `claudeArgs` 裡的 `--effort`；綁定任務的總指揮維持 `COMMANDER_SUCCESSOR_ARGS`，不改 `claudeArgs`、不記 event。其他接手者 event 記 `effort`／`effortIgnored`。不設時 argv 逐字不變。測試在 `test/auto-handoff-config.test.mjs`。
 - 選填 `waitForBackground`／`AUTO_HANDOFF_WAIT_FOR_BACKGROUND`（邏輯在 `hooks/handoff-background.mjs`）：只對 context 門檻觸發，本 session 還有背景 Agent／Task／Bash（`run_in_background` 且沒有終態 `<task-notification>`）時延後，連續 `waitForBackgroundMax`（預設 20）次後放行；event 記 `deferred`／`background`／`deferrals`／`backgroundWait`。不設時行為不變。測試在 `test/auto-handoff-background.test.mjs`。
+
+## Cleanup (fork)
+
+- `console.mjs task-clean`（`task-clean.mjs`、`task-clean-cli.mjs`）預設只預覽。候選只有「已結案且 `closedAt` 滿 14 天」的工作線（`lines/<id 或 label>/`）底下的截圖、`*.log` 與瀏覽器 profile 資料夾（`.rN-chrome-*`、含 `chrome…profile`）；結案時間讀 `task-state.json`（Markdown 任務沒有、判不出時整個略過並說明）。永不碰：README*、policy.md、decision-notes*.md、decisions.md、所有 handoff-v*、`history/`、`keep*`／`.keep*`、`task-state` 內任何字串引用到的路徑、未結案工作線、符號連結、任務資料夾之外。
+- `--yes` 搬到 `WORKTREE_CONSOLE_TRASH_DIR`（預設 `~/.Trash`）的 `worktree-console-clean-<id>/`，保留相對路徑，先寫 `<config home>/cleanups/<id>.json`（原路徑→垃圾桶路徑）再搬；跨磁碟改複製、核對一致後才移除原檔，絕不 `rm` 未核對的資料。`--restore <id>` 放回原路徑，原路徑已有檔案就不覆蓋並列衝突，可重跑補還原。
+- `--own` 同一套預覽／`--yes`／還原，對象是 `WORKTREE_CONSOLE_LOG_DIR`（預設 `~/.worktree-console`）`transcripts/` 內 mtime 超過 30 天的檔，以及 `herdr-audit.jsonl` 超過 10 MiB 時搬走 30 天前的前段（沒有時間戳則留最後 10 MiB 整行），其餘用暫存檔加 rename 換上，被搬走的行存成垃圾桶檔。
+- watcher（`task-clean-schedule.mjs` 的 `cleanupTick`，不另建 timer／process）每天預覽一次並印一行「清理預覽」；只有 `<config home>/cleanup-state.json` 的 `approved: true`（唯一寫入者是 `task-clean --approve`）才每 7 天實際清一次並印數量、大小與清單編號。任何失敗只回空，不擋 watcher。測試在 `test/task-clean.test.mjs`，全用暫存目錄與環境覆寫。
