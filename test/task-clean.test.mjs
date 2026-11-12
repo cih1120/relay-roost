@@ -499,3 +499,21 @@ test("已登記且未結案的工作線，其 profile 不因自己閒置而成�
   touch(f.put("lines/open/.r9-chrome-a/d"), 90);
   assert.deepEqual(rels(planTaskClean({ dir: f.task, now: NOW })), []);
 });
+
+test("預覽把略過的工作線依原因彙總：每種原因的個數、最多 10 行例子與「還有 N 個」，--json 保留全部", (t) => {
+  const f = fixture(t);
+  for (let i = 0; i < 25; i++) touch(f.put(`lines/busy-${String(i).padStart(2, "0")}/a.png`), 1 + (i % 3));
+  f.put("lines/open/a.png");
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.equal(plan.skippedLines.length, 26);
+  const text = renderPlan(plan);
+  assert.ok(text.length < 25, text.join("\n"));
+  const joined = text.join("\n");
+  assert.match(joined, /略過 26 個工作線/);
+  assert.match(joined, /25 個：未登記工作線，最近 N 天內有檔案更動/);
+  assert.match(joined, /1 個：尚未結案/);
+  assert.match(joined, /還有 16 個/);
+  assert.match(joined, /掃描的筆記資料夾：/);
+  const run = spawnSync(process.execPath, [consolePath, "task-clean", "--dir", f.task, "--json"], { encoding: "utf8", env: f.env });
+  assert.equal(JSON.parse(run.stdout).skippedLines.length, 26);
+});

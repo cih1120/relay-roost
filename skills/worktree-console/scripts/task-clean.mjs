@@ -204,8 +204,13 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
     if (plan.protectedSkipped.length > 10) out.push(`  還有 ${plan.protectedSkipped.length - 10} 項`);
   }
   if (plan.skippedLines.length) {
-    out.push("略過的工作線：");
-    for (const s of plan.skippedLines) out.push(`  ${s.rel}  ${s.why}`);
+    const groups = new Map();
+    for (const s of plan.skippedLines) { const key = s.why.replace(/\d+/g, "N"); groups.set(key, (groups.get(key) ?? 0) + 1); }
+    out.push(`略過 ${plan.skippedLines.length} 個工作線：`);
+    for (const [reason, count] of [...groups].sort((a, b) => b[1] - a[1])) out.push(`  ${count} 個：${reason}`);
+    out.push("  例子：");
+    for (const s of plan.skippedLines.slice(0, 10)) out.push(`    ${s.rel}  ${s.why}`);
+    if (plan.skippedLines.length > 10) out.push(`  還有 ${plan.skippedLines.length - 10} 個（--json 看全部）`);
   }
   if (plan.candidates.length || plan.audit) out.push(hint);
   return out;
