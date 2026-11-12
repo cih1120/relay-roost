@@ -1,13 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { checkMutation, normalize, readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
 import { consoleHome, isConsole, KEEPALIVE_TEXT, readKeepalive, watcherPrompt } from "./lib.mjs";
 import { ownerName } from "./owner-name.mjs";
 import { KEEPALIVE_AFTER_MS, sessionEntries } from "./keepalive.mjs";
 import { readEntries } from "./log.mjs";
+import { readTask } from "./task-store.mjs";
 
 const HOUR_MS = 60 * 60 * 1000;
 const HANDOFF_TIMEOUT_MS = 15 * 60 * 1000;
+// The only texts the panel may send; anything else is refused before delivery.
+const SAY_TEXTS = Object.freeze({ status: "狀況", continue: "繼續" });
+const CONSOLE_SCRIPT = fileURLToPath(new URL("./console.mjs", import.meta.url));
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code === "ENOENT") return {}; throw e; } };
 function save(file, state) {
@@ -78,6 +84,19 @@ function confirmed(handoff, now) {
   try { const stat = fs.statSync(handoff.path); written = stat.isFile() && stat.mtimeMs > handoff.sentAt; } catch {}
   return { ...handoff, state: written ? "confirmed" : handoff.state === "failed" || now - handoff.sentAt >= HANDOFF_TIMEOUT_MS ? "failed" : handoff.state === "uncertain" ? "uncertain" : now > handoff.sentAt ? "writing" : "sent" };
 }
+// The first open question, only when it carries a recommendation that is one of its own options; the answer is that option, never a made-up one.
+function recommendOf(ctx) {
+  if (ctx.reason) return null;
+  let question;
+  try { question = readTask(ctx.scope.task).questions?.find((entry) => entry.status === "open"); } catch { return null; }
+  const answer = question?.recommendation;
+  if (typeof answer !== "string" || !answer) return null;
+  return [...(question.optionsFull ?? []), ...(question.options ?? [])].includes(answer) ? { id: question.id, answer } : null;
+}
+function answerViaCli(root, id, answer) {
+  const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", "question", "answer", "--dir", root, "--id", id, "--answer", answer], { encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
+  if (run.status !== 0) throw new Error(`${run.stdout}${run.stderr}`.trim().split("\n").at(-1) || "回答失敗");
+}
 function view(ctx, state, now, kept) {
   const until = deadline(ctx);
   const reason = blocked(ctx, now, kept);
@@ -86,12 +105,14 @@ function view(ctx, state, now, kept) {
     pingUntil: until == null ? null : clock(until),
     pingBlocked: reason || (until == null ? "快取到期時間不明" : now >= until ? "快取已過期" : null),
     handoffBlocked: reason,
+    sayBlocked: reason || (state.sayStopAt !== undefined && state.sayStopAt === ctx.agent?.stateStartedAt ? "這次停下已送出，不重送" : null),
+    recommend: recommendOf(ctx),
     handoff: confirmed(state.handoff, now),
     lastAction: state.lastAction ?? null,
   };
 }
 
-export async function commanderAction(manager, kind = "status", { pin, now = Date.now(), deliver, snapshot } = {}) {
+export async function commanderAction(manager, kind = "status", { pin, say, questionId, answer, now = Date.now(), deliver, snapshot } = {}) {
   const ctx = commanderContext(manager, kind === "poll" ? snapshot : undefined);
   if (ctx.reason) return { ok: false, reason: ctx.reason };
   const file = scopeStatePath(consoleHome(), "commander-actions.json", ctx.scope);
@@ -138,8 +159,25 @@ export async function commanderAction(manager, kind = "status", { pin, now = Dat
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };
     }
-    if (kind !== "ping" && kind !== "handoff") return fail("未知總指揮操作");
-    if (kind === "ping" ? current.pingBlocked : current.handoffBlocked) return fail(kind === "ping" ? current.pingBlocked : current.handoffBlocked);
+    if (kind === "recommend") {
+      const live = recommendOf(ctx);
+      if (!live || live.id !== questionId) return fail("題目已變更，沒有可照推薦回答的待決題");
+      const fresh = commanderContext(manager);
+      if (fresh.reason || fresh.scope.key !== ctx.scope.key || fresh.sessionId !== ctx.sessionId) return fail(fresh.reason || "總指揮 session 身分已變更");
+      const again = recommendOf(fresh);
+      if (!again || again.id !== live.id || again.answer !== live.answer) return fail("題目已變更，沒有可照推薦回答的待決題");
+      const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
+      if (!decision.ok) return fail(decision.reason);
+      try { (answer ?? answerViaCli)(ctx.scope.task, again.id, again.answer); }
+      catch (e) { return fail(e.message); }
+      state.lastAction = { kind, at: now, ok: true, reason: null };
+      save(file, state);
+      return { ok: true, ...view(ctx, state, now, kept) };
+    }
+    if (kind === "say" && !Object.hasOwn(SAY_TEXTS, say ?? "")) return fail("用法：console.mjs commander-say --text status|continue");
+    if (kind !== "ping" && kind !== "handoff" && kind !== "say") return fail("未知總指揮操作");
+    const blockedBy = (view) => kind === "ping" ? view.pingBlocked : kind === "say" ? view.sayBlocked : view.handoffBlocked;
+    if (blockedBy(current)) return fail(blockedBy(current));
     if (kind === "handoff" && current.handoff && !["confirmed", "failed"].includes(current.handoff.state)) return fail("handoff 文件仍在寫入中");
     let doc = null;
     if (kind === "handoff") {
@@ -150,13 +188,14 @@ export async function commanderAction(manager, kind = "status", { pin, now = Dat
     if (fresh.reason || fresh.scope.key !== ctx.scope.key || fresh.sessionId !== ctx.sessionId) return fail(fresh.reason || "總指揮 session 身分已變更");
     const liveKept = readKeepalive(ctx.scope)[ctx.target.paneKey];
     current = view(fresh, state, now, liveKept);
-    const refusal = kind === "ping" ? current.pingBlocked : current.handoffBlocked;
+    const refusal = blockedBy(current);
     if (refusal) return fail(refusal);
     const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
     if (!decision.ok) return fail(decision.reason);
-    const text = kind === "ping" ? KEEPALIVE_TEXT
+    const text = kind === "ping" ? KEEPALIVE_TEXT : kind === "say" ? SAY_TEXTS[say]
       : `請在本 session 留下 handoff 文件，使用繁體中文寫到這個確切路徑：${doc} 。假設 ${ownerName()} 很久之後才回來，請交代目前狀態、下一步與待釐清問題。只寫文件，不開新 session、不交棒、不切換對話、不關閉任何視窗或分頁；寫完就結束這輪。`;
-    state.lastAction = { kind, at: now, ok: null, reason: null };
+    state.lastAction = { kind, at: now, ok: null, reason: null, ...(kind === "say" ? { say } : {}) };
+    if (kind === "say") state.sayStopAt = ctx.agent.stateStartedAt;
     if (kind === "ping") {
       state.pingStopAt = ctx.agent.stateStartedAt;
       state.pingAttemptStopAt = ctx.agent.stateStartedAt;
@@ -171,7 +210,8 @@ export async function commanderAction(manager, kind = "status", { pin, now = Dat
     catch (e) { result = { verdict: "uncertain", reason: e.message }; }
     const ok = ["delivered", "queued"].includes(result.verdict);
     const rejected = result.accepted === false;
-    state.lastAction = { kind, at: now, ok, state: ok ? "confirmed" : rejected ? "failed" : "uncertain", reason: ok ? null : rejected ? result.reason || "送出失敗" : "結果不明" };
+    state.lastAction = { kind, at: now, ok, state: ok ? "confirmed" : rejected ? "failed" : "uncertain", reason: ok ? null : rejected ? result.reason || "送出失敗" : "結果不明", ...(kind === "say" ? { say } : {}) };
+    if (kind === "say" && rejected) delete state.sayStopAt;
     if (kind === "ping" && rejected) delete state.pingStopAt;
     if (kind === "handoff") state.handoff.state = ok ? "sent" : rejected ? "failed" : "uncertain";
     save(file, state);

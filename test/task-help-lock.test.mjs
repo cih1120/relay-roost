@@ -23,6 +23,7 @@ test("task --help and task help work without a bound task and list every operati
   }
   const core = ["read", "validate", "item add", "item update", "item start", "item move", "item cancel", "item reopen", "report submit", "report ack", "report accept", "report reject", "run start", "run submit", "run launch", "question answer", "decision record", "claim reconcile"];
   for (const op of [...core, ...FORK_COMMANDS, ...Object.keys(DIGEST_COMMANDS), ...Object.keys(RECONCILE_COMMANDS), ...Object.keys(OUTWARD_COMMANDS)]) assert.ok(TASK_HELP.includes(op), op);
+  for (const command of ["commander-say --text status|continue", "commander-recommend --id"]) assert.ok(TASK_HELP.includes(command), command);
 });
 
 // Holds the task's transaction lock from another live process for `ms`, and resolves once it holds it.

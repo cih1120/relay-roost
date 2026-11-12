@@ -60,6 +60,8 @@ type Commander = {
   pingUntil: string | null
   pingBlocked: string | null
   handoffBlocked: string | null
+  sayBlocked?: string | null
+  recommend?: { id: string; answer: string } | null
   handoff: { state: 'sent' | 'writing' | 'confirmed' | 'failed' | 'uncertain'; path: string; sentAt: number; changedAt?: number } | null
   lastAction: { kind: string; at: number; ok: boolean | null; reason: string | null } | null
 }
@@ -429,6 +431,8 @@ function commanderLine(c: Commander): string {
     if (c.handoff?.state === 'writing') return `${eventIcon('writing', forkMotion() ? animationTick : 0).glyph} handoff 撰寫中`
   }
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
+  if (c.lastAction?.kind === 'say') return `› 已送出「${(c.lastAction as { say?: string }).say === 'continue' ? '繼續' : '狀況'}」 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
+  if (c.lastAction?.kind === 'recommend') return `› 已照推薦回答 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'ping') return `› 已送出 Ping ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'handoff') return `› 已送出 handoff ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.handoffBlocked === '這輪結束後可操作') return c.handoffBlocked
@@ -1231,7 +1235,11 @@ export const register: Register = on => {
       follow = false
       syncAnimation($, true)
     }
-    const commanderKeys = focus.commander && !commanderSending ? (!focus.commander.handoffBlocked && (!focus.commander.handoff || ['confirmed', 'failed'].includes(focus.commander.handoff.state)) ? ['commander:handoff'] : []) : []
+    const commanderKeys = focus.commander && !commanderSending ? [
+      ...(!focus.commander.handoffBlocked && (!focus.commander.handoff || ['confirmed', 'failed'].includes(focus.commander.handoff.state)) ? ['commander:handoff'] : []),
+      ...(!focus.commander.sayBlocked ? ['commander:say-status', 'commander:say-continue'] : []),
+      ...(focus.commander.recommend ? ['commander:recommend'] : []),
+    ] : []
     ring = [...TABS.map(x => `tab:${x.id}`), ...rows.flatMap((r, i) => [
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
@@ -1340,7 +1348,9 @@ export const register: Register = on => {
       const padOf = (label: string) => taskPanel ? [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const : [1, 1] as const
       const handoffLabel = '寫交接文件'
       const chipWidth = (label: string) => width(label) + padOf(label)[0] + padOf(label)[1] + cap * 2
-      const buttonsWidth = chipWidth(handoffLabel)
+      const labels = [handoffLabel, '狀況', '繼續', '照推薦']
+      // The 照推薦 slot is always reserved, so the other buttons stay put when a recommendation shows up or goes.
+      const buttonsWidth = labels.reduce((sum, label) => sum + chipWidth(label), 0) + labels.length - 1
       const button = (key: string, label: string, disabled: boolean, args: string[]) => {
         const [left, right] = padOf(label)
         return (
@@ -1394,6 +1404,9 @@ export const register: Register = on => {
           </Box>
           <Box key="commander-buttons" width={buttonsWidth} height={1} flexDirection="row" columnGap={1} flexShrink={0}>
             {button('handoff', handoffLabel, commanderSending || !!c.handoffBlocked || (!!c.handoff && !['confirmed', 'failed'].includes(c.handoff.state)), ['commander-handoff'])}
+            {button('say-status', labels[1]!, commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'status'])}
+            {button('say-continue', labels[2]!, commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'continue'])}
+            {c.recommend ? button('recommend', labels[3]!, commanderSending, ['commander-recommend', '--id', c.recommend.id]) : <Box key="commander-slot:recommend" width={chipWidth(labels[3]!)} height={1} flexShrink={0} />}
           </Box>
         </Box>
       </Box>

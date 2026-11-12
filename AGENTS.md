@@ -105,6 +105,7 @@ are English.
 
 - `commander-actions.mjs` 只接受已綁定任務、registry 指向自己 pane 且 session 身分吻合的 console；worker 與未綁定 console 不顯示按鈕，指令以繁體中文拒絕。
 - `commander-ping` 沿用投遞與畫面確認，只送一次；最後模型呼叫滿 60 分鐘、狀態不明、正在執行或該 pane 有任何上游記錄時拒絕，送出前重查 `checkMutation()`。自己的每次 stop 投遞保留獨立保存，不改寫上游 kept／keptAt；明確拒送釋放保留，不明投遞保留防重送，兩者都不自動重送。快取過期後不靠重送繞過保護。
+- 面板底部的總指揮列只有四顆按鈕：寫交接文件（`commander-handoff`）、狀況與繼續（`commander-say --text status|continue`，只送白名單文字「狀況」「繼續」，沿用 Ping 的投遞：送前 `checkMutation`、這次停下只送一次、結果不明不重送、明確拒送可再按）、照推薦（`commander-recommend --id <題>`，只在第一個待決題的建議剛好是它自己的選項時才出現，答案取自該題的建議、不編造，題目與送前身分重查不符就拒絕，再呼叫既有的 `task question answer --dir`）。Pin 與 Ping 沒有按鈕，`commander-pin`／`commander-ping` 指令與 watcher 邏輯照舊。
 - `commander-pin on|off` 在 keepalive 旁的 scope state 保存旗標；既有 focus 輪詢在停下滿 KEEPALIVE_AFTER_MS 時每個 stop 最多送一次 Ping，不另建 timer／process。上游保溫與交棒優先；共享投遞鎖防止並送，Pin 不延後自動交棒。
 - `commander-handoff` 只請本 session 寫 `<task>/handoff-v<N>.md`（最大編號加一），交代現況、下一步與待釐清問題。`commander-status` 與 focus 狀態僅在該確切文件存在且 mtime > sentAt 時確認成功；三種操作均不建立或關閉 pane、不開新 session、不接力。
 - handoff 在投遞前保存 `{path, sentAt}`，投遞未確認仍保留確切文件防護；精確文件確認為 confirmed，十五分鐘未產檔為 failed（未寫出），按鈕可要求新的編號，不重用未產檔的舊路徑。程序中斷的送出中在下一次 status／poll 持鎖時轉 uncertain（結果不明），不重送；新文件確認或較新的權威狀態清除 UI 舊失敗。

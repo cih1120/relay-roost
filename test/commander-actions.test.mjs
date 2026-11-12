@@ -8,17 +8,18 @@ import { spawnSync } from "node:child_process";
 import { commanderAction } from "../skills/worktree-console/scripts/commander-actions.mjs";
 import { readCommanderScope, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { readKeepalive, writeKeepalive } from "../skills/worktree-console/scripts/lib.mjs";
+import { makeTask, cli } from "./fixtures/task-cli.mjs";
 
 const now = new Date(2026, 9, 7, 14, 0).getTime();
-function fixture(t) {
+function fixture(t, { taskDir } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-actions-")));
   const env = { COMMANDER_REGISTRY_DIR: path.join(root, "registry"), COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"), HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: path.join(root, "socket"), HERDR_SESSION: "", CLAUDE_CODE_SESSION_ID: "self", WORKTREE_CONSOLE_HOME: path.join(root, "console"), CLAUDE_PROJECTS_DIR: path.join(root, "projects"), WORKTREE_CONSOLE_LOG_DIR: path.join(root, "log") };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } fs.rmSync(root, { recursive: true, force: true }); });
   for (const dir of Object.values(env).filter((v) => v.startsWith(root))) fs.mkdirSync(dir, { recursive: true });
-  const task = path.join(root, "task");
-  fs.mkdirSync(task);
+  const task = taskDir ?? path.join(root, "task");
+  fs.mkdirSync(task, { recursive: true });
   const registry = path.join(env.COMMANDER_REGISTRY_DIR, "self.json");
   fs.writeFileSync(registry, JSON.stringify({ host: "herdr", handle: "w1:p1", session_id: "self", task, scope: { socket_path: env.HERDR_SOCKET_PATH, session: "" }, at: now }));
   fs.writeFileSync(path.join(env.WORKTREE_CONSOLE_HOME, "consoles.json"), JSON.stringify(["w1:p1"]));
@@ -218,4 +219,90 @@ test("中斷程序的送出中在狀態及未啟用 Pin 輪詢轉結果不明", 
   assert.equal((await f.run("status")).lastAction.reason, "結果不明");
   assert.equal((await f.run("ping")).ok, false);
   assert.deepEqual(f.sends, []);
+});
+
+const withQuestion = (t, args = ["--option", "現在部署", "--option", "先不要", "--recommend", "現在部署"]) => {
+  const task = makeTask(t);
+  const asked = cli(task, ["question", "ask", "--text", "要部署嗎", ...args]);
+  assert.equal(asked.status, 0, asked.stderr);
+  return { task, id: task.state().questions[0].id, f: fixture(t, { taskDir: task.root }) };
+};
+
+test("狀況與繼續只送白名單文字，沿用投遞並在送前重查身分", async (t) => {
+  const f = fixture(t);
+  assert.equal((await f.run("say", { say: "status" })).ok, true);
+  assert.deepEqual(f.sends.map((send) => send.text), ["狀況"]);
+  f.agent.stateStartedAt += 1000;
+  assert.equal((await f.run("say", { say: "continue" })).ok, true);
+  assert.deepEqual(f.sends.map((send) => send.text), ["狀況", "繼續"]);
+  for (const say of ["隨便寫", "", undefined, "狀況"]) assert.match((await f.run("say", { say })).reason, /用法/);
+  assert.equal(f.sends.length, 2);
+  const snapshot = f.manager.snapshot;
+  f.agent.stateStartedAt += 1000;
+  f.manager.snapshot = () => { const result = snapshot(); if (f.snapshots() >= 2) f.terminal.sessionId = "changed"; return result; };
+  assert.match((await f.run("say", { say: "status" })).reason, /身分已變更/);
+  assert.equal(f.sends.length, 2);
+});
+
+test("狀況與繼續遵守總指揮規則：worker、忙碌、上游保溫與交棒都拒絕", async (t) => {
+  const f = fixture(t);
+  f.agent.state = "working";
+  assert.equal((await f.run("say", { say: "status" })).reason, "這輪結束後可操作");
+  f.agent.state = "done";
+  writeKeepalive({ "w1:p1": { phase: "sent" } }, readCommanderScope());
+  assert.match((await f.run("say", { say: "status" })).reason, /上游/);
+  writeKeepalive({}, readCommanderScope());
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
+  assert.match((await f.run("say", { say: "status" })).reason, /只有綁定本任務的總指揮/);
+  assert.deepEqual(f.sends, []);
+});
+
+test("狀況結果不明時同一次停下不重送，明確拒送可再按", async (t) => {
+  const f = fixture(t);
+  const unsure = await f.run("say", { say: "status", deliver: async () => ({ verdict: "failed", accepted: true }) });
+  assert.equal(unsure.lastAction.state, "uncertain");
+  assert.match((await f.run("say", { say: "continue" })).reason, /不重送/);
+  assert.equal(f.sends.length, 0);
+  const g = fixture(t);
+  assert.equal((await g.run("say", { say: "status", deliver: async () => ({ verdict: "failed", accepted: false, reason: "被拒" }) })).ok, false);
+  assert.equal((await g.run("say", { say: "status" })).ok, true);
+  assert.equal(g.sends.length, 1);
+});
+
+test("照推薦只在第一個待決題帶有選項內的建議時出現，且不編造答案", async (t) => {
+  const { f, id } = withQuestion(t);
+  const view = await f.run("status");
+  assert.deepEqual(view.recommend, { id, answer: "現在部署" });
+  for (const args of [[], ["--option", "甲", "--option", "乙"], ["--option", "甲", "--recommend", "乙"], ["--recommend", "甲"]]) {
+    const other = withQuestion(t, args);
+    assert.equal((await other.f.run("status")).recommend, null);
+  }
+  const plain = fixture(t);
+  assert.equal((await plain.run("status")).recommend, null);
+});
+
+test("照推薦用建議選項回答那一題；題目已換、已答或身分不符時拒絕", async (t) => {
+  const { task, f, id } = withQuestion(t);
+  const answers = [];
+  const answer = (root, question, text) => answers.push({ root, question, text });
+  assert.match((await f.run("recommend", { questionId: "別的題", answer })).reason, /題目已變更/);
+  assert.deepEqual(answers, []);
+  const done = await f.run("recommend", { questionId: id, answer });
+  assert.equal(done.ok, true);
+  assert.deepEqual(answers, [{ root: task.root, question: id, text: "現在部署" }]);
+  assert.deepEqual(f.sends, []);
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
+  assert.match((await f.run("recommend", { questionId: id, answer })).reason, /只有綁定本任務的總指揮/);
+  assert.equal(answers.length, 1);
+});
+
+test("照推薦預設走 task question answer，寫進任務並讓題目結案", async (t) => {
+  const { task, f, id } = withQuestion(t);
+  const done = await f.run("recommend", { questionId: id });
+  assert.equal(done.ok, true, done.reason);
+  const question = task.state().questions.find((entry) => entry.id === id);
+  assert.equal(question.status, "answered");
+  assert.equal(question.answer, "現在部署");
+  assert.equal((await f.run("status")).recommend, null);
+  assert.match((await f.run("recommend", { questionId: id })).reason, /題目已變更/);
 });

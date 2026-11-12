@@ -27,4 +27,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 清理（console.mjs 頂層指令，不是 task 子指令）
   task-clean [--dir <任務>] [--json]（預設只預覽）| task-clean --yes | task-clean --restore <清理編號>
   task-clean --own [--yes] | task-clean --approve（同意 watcher 自動清理）
+總指揮按鈕（console.mjs 頂層指令，只有綁定本任務的總指揮視窗能用）
+  commander-say --text status|continue（送「狀況」／「繼續」，只收這兩個）
+  commander-recommend --id <題>（用第一個待決題的建議選項回答；沒有建議或題目已變更就拒絕）
 `;
