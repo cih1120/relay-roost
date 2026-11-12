@@ -37,8 +37,8 @@ function lockState(env, tries) {
 }
 
 /** Only an explicit command calls this; nothing else ever sets approved. */
-export function approveCleanup({ env = process.env, now = Date.now() } = {}) {
-  const release = lockState(env, 40);
+export function approveCleanup({ env = process.env, now = Date.now(), tries = 40 } = {}) {
+  const release = lockState(env, tries);
   try { writeCleanupState({ ...readCleanupState(env), approved: true, approvedAt: new Date(now).toISOString() }, env); }
   finally { release(); }
 }

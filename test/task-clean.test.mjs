@@ -340,3 +340,36 @@ test("--approve 印出最近一次預覽的檔數與大小，狀態記下 approv
   assert.match(run.stdout, /已同意自動清理/);
   assert.ok(Number.isFinite(Date.parse(readCleanupState(f.env).approvedAt)));
 });
+
+test("引用比對容忍百分比編碼與 NFC／NFD 寫法，並看全部工作線的 md", (t) => {
+  const f = fixture(t);
+  const nfd = "截圖é.png".normalize("NFD");
+  f.put("lines/old/shots/my shot.png"); f.put(`lines/old/${nfd}`); f.put("lines/old/other.png"); f.put("lines/old/cross.png");
+  f.put("lines/fresh/report.md", "![x](shots/my%20shot.png) 與 " + "截圖é.png".normalize("NFC") + " 與 cross.png 與 %E0%A4%A bad");
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), ["lines/old/other.png"]);
+});
+
+test("過大的 md 讀不完時保守處理：該任務所有候選都保護並說明原因", (t) => {
+  const f = fixture(t);
+  f.put("lines/old/a.png");
+  f.put("lines/fresh/huge.md", "x".repeat(4 * 1048576 + 1));
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), []);
+  assert.match(plan.protectedSkipped.find((p) => p.rel === "lines/old/a.png").why, /過大/);
+});
+
+test("--approve 等不到狀態鎖時印中文訊息、不丟例外，也沒有寫入同意", async (t) => {
+  const { taskCleanCommand } = await import("../skills/worktree-console/scripts/task-clean-cli.mjs");
+  const { holdFile } = await import("../skills/worktree-console/scripts/task-store.mjs");
+  const { readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.root, "home"), { recursive: true });
+  const release = holdFile(path.join(f.root, "home", "cleanup-state.json.lock"));
+  const out = [];
+  try {
+    assert.equal(taskCleanCommand({ approve: true }, { out: (l) => out.push(l), env: { ...f.env, TASK_CLEAN_APPROVE_TRIES: "1" } }), 1);
+  } finally { release(); }
+  assert.ok(out.includes("清理正在進行，稍後再按一次"));
+  assert.equal(readCleanupState(f.env).approved, undefined);
+});

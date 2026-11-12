@@ -10,7 +10,12 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
   }
   if (values.approve) {
     const preview = readCleanupState(env).lastPreview;
-    approveCleanup({ env });
+    try { approveCleanup({ env, tries: Number(env.TASK_CLEAN_APPROVE_TRIES) || 40 }); }
+    catch (error) {
+      if (error.code !== "LOCKED") throw error;
+      out("清理正在進行，稍後再按一次");
+      return 1;
+    }
     out(preview
       ? `最近一次預覽（${preview.at}）：${preview.files} 個檔、${mib(preview.bytes)}；同意後每次實際清的以當時重新規劃為準。`
       : "還沒有預覽紀錄：先跑 console.mjs task-clean 看內容，再決定是否同意。");

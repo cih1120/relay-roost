@@ -43,16 +43,24 @@ function hasKeep(dir) {
 
 const MD_LIMIT = 4 * 1048576;
 
-function markdownIn(dir, out = []) {
+function markdownIn(dir, out = { texts: [], oversized: false }) {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory() && !entry.isSymbolicLink()) markdownIn(full, out);
-    else if (entry.isFile() && /\.md$/i.test(entry.name)) { try { if (fs.statSync(full).size <= MD_LIMIT) out.push(fs.readFileSync(full, "utf8")); } catch {} }
+    else if (entry.isFile() && /\.md$/i.test(entry.name)) {
+      try {
+        if (fs.statSync(full).size > MD_LIMIT) out.oversized = true;
+        else out.texts.push(fs.readFileSync(full, "utf8"));
+      } catch { out.oversized = true; }
+    }
   }
   return out;
 }
+
+const decoded = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run); } catch { return run; } });
+const forms = (text) => [...new Set([text, decoded(text)].flatMap((t) => [t, t.normalize("NFC"), t.normalize("NFD")]))];
 
 /** Read-only: what a clean would move, and why everything else stays. */
 export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}) {
@@ -62,12 +70,16 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
   const found = readState(notes);
   if (!found || !Array.isArray(found.state.lines)) { plan.unsupported = "沒有 task-state.json，無法判定工作線結案時間，整個任務略過。"; return plan; }
   const blob = JSON.stringify(found.state);
-  // A file named in the task's README, board.md or a note under its own line folder is still in use by that text.
-  const taskDocs = fs.readdirSync(notes).filter((name) => /^(readme.*|board)\.md$/i.test(name)).map((name) => { try { return fs.readFileSync(path.join(notes, name), "utf8"); } catch { return ""; } }).join("\n");
-  let lineDocs = "";
-  const referenced = (full) => [unix(path.relative(notes, full)), unix(path.relative(found.root, full)), full].some((ref) => ref && !ref.startsWith("..") && blob.includes(ref))
-    || [unix(path.relative(notes, full)), path.basename(full)].some((ref) => taskDocs.includes(ref) || lineDocs.includes(ref));
   const linesRoot = path.join(notes, "lines");
+  // A file named in the task's README, board.md or any note under lines/ is still in use by that text; unreadable or oversized notes protect everything.
+  const docs = markdownIn(linesRoot);
+  for (const name of fs.readdirSync(notes).filter((n) => /^(readme.*|board)\.md$/i.test(n))) {
+    try { if (fs.statSync(path.join(notes, name)).size > MD_LIMIT) docs.oversized = true; else docs.texts.push(fs.readFileSync(path.join(notes, name), "utf8")); } catch { docs.oversized = true; }
+  }
+  const haystacks = forms(docs.texts.join("\n"));
+  const referenced = (full) => [unix(path.relative(notes, full)), unix(path.relative(found.root, full)), full].some((ref) => ref && !ref.startsWith("..") && blob.includes(ref))
+    || [unix(path.relative(notes, full)), path.basename(full)].flatMap(forms).some((ref) => haystacks.some((text) => text.includes(ref)));
+  const unsure = () => (docs.oversized ? "引用文件過大或讀不到，無法核對，整批保護" : null);
   let folders = [];
   try { folders = fs.readdirSync(linesRoot, { withFileTypes: true }); } catch {}
   const add = (full, kind, bytes, files, why) => {
@@ -84,7 +96,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
       if (entry.isDirectory()) {
         const guarded = inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null);
         if (PROFILE.test(entry.name)) {
-          const reason = guarded ?? (hasKeep(full) ? "內含 keep 標記" : referenced(full) ? "任務狀態引用" : null);
+          const reason = guarded ?? (hasKeep(full) ? "內含 keep 標記" : unsure() ?? (referenced(full) ? "任務狀態引用" : null));
           if (reason) { skip(full, reason); continue; }
           const size = measure(full);
           add(full, "profile", size.bytes, size.files, `${why}：瀏覽器 profile`);
@@ -92,7 +104,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
         continue;
       }
       if (!entry.isFile() || !(IMAGE.test(entry.name) || LOG.test(entry.name))) continue;
-      const reason = inherited ?? (PROTECTED_FILE.some((re) => re.test(entry.name)) ? "保護檔名" : referenced(full) ? "任務狀態引用" : null);
+      const reason = inherited ?? (PROTECTED_FILE.some((re) => re.test(entry.name)) ? "保護檔名" : unsure() ?? (referenced(full) ? "任務狀態引用" : null));
       if (reason) { skip(full, reason); continue; }
       add(full, IMAGE.test(entry.name) ? "screenshot" : "log", fs.lstatSync(full).size, 1, `${why}：${IMAGE.test(entry.name) ? "截圖" : "日誌"}`);
     }
@@ -112,7 +124,6 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
     if (!Number.isFinite(closed)) { plan.skippedLines.push({ rel, why: "已結案但沒有可用的結案時間，無法判定" }); continue; }
     const age = Math.floor((now - closed) / DAY);
     if (now - closed < days * DAY) { plan.skippedLines.push({ rel, why: `結案才 ${age} 天，未滿 ${days} 天` }); continue; }
-    lineDocs = markdownIn(full).join("\n");
     walk(full, null, `工作線 ${line.id} 結案 ${age} 天`);
   }
   return plan;
