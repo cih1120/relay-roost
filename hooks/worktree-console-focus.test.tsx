@@ -822,26 +822,20 @@ const commander = (extra: object = {}) => ({
   pin: false, pingUntil: '15:01', pingBlocked: null, handoffBlocked: null, handoff: null, lastAction: null, ...extra,
 })
 
-test('總指揮操作只執行本視窗指令，兩行說明只在打開的圖例', async ($, on) => {
+test('總指揮列只有寫交接文件一顆按鈕，圖例沒有 Pin／Ping 說明', async ($, on) => {
   const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander(), panelPreferences: legendOn }))
   await start($, on, w)
   await openPane($)
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
-  expect((await ui.find({ key: 'commander:pin' }))?.props.label).toBe('Pin 保溫：關')
-  expect((await ui.find({ key: 'commander:ping' }))?.props.label).toBe('Ping')
-  expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('留下 handoff')
-  // The two lines live in the legend page, which `l` opens over the panel.
-  expect((await texts(ui)).join('\n')).not.toContain('Pin 保溫＝')
+  expect((await ui.findAll({ type: 'Button' })).filter(node => node.key.startsWith('commander:')).map(node => node.key)).toEqual(['commander:handoff'])
+  expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('寫交接文件')
   await hotkey(ui, 'l')
-  expect((await texts(ui)).join('\n')).toContain('Pin 保溫＝持續保溫，不保證擋住自動交棒')
-  expect((await texts(ui)).join('\n')).toContain('Ping＝只送一次，快取到期時間往後延')
+  const screen = (await texts(ui)).join('\n')
+  expect(screen).not.toContain('Pin')
+  expect(screen).not.toContain('Ping')
   await hotkey(ui, 'l')
-  await ui.press({ key: 'commander:pin' })
-  expect(w.calls.some(args => args[0] === 'commander-pin' && args[1] === 'on')).toBe(true)
-  expect((await ui.find({ key: 'commander:pin' }))?.props.label).toBe('Pin 保溫：開')
-  await ui.press({ key: 'commander:ping' })
   await ui.press({ key: 'commander:handoff' })
-  expect(w.calls.filter(args => args[0]?.startsWith('commander-')).map(args => args[0])).toEqual(['commander-pin', 'commander-ping', 'commander-handoff'])
+  expect(w.calls.filter(args => args[0]?.startsWith('commander-')).map(args => args[0])).toEqual(['commander-handoff'])
   delete w.focus.commander
   await ui.unmount()
 })
@@ -856,35 +850,28 @@ test('worker 有任務看板也沒有總指揮按鈕', async ($, on) => {
 })
 
 test('總指揮實心按鈕在 36、46、80 格同寬占位，窄版移除半格且無快捷鍵', async ($, on) => {
-  const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander({ pingBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作' }) }))
+  const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander({ handoffBlocked: '這輪結束後可操作' }) }))
   const clock = await start($, on, w)
   await openPane($)
   for (const cols of [36, 46, 80]) {
     const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
-    expect(await ui.find({ key: 'commander:ping' })).toBeUndefined()
     expect(await ui.find({ key: 'commander:handoff' })).toBeUndefined()
-    const ping = await ui.find({ key: 'commander-box:ping' })
     const handoff = await ui.find({ key: 'commander-box:handoff' })
-    expect(ping?.props.width).toBe(cols < 46 ? 6 : 8)
-    expect(handoff?.props.width).toBe(cols < 46 ? 13 : 15)
-    expect(ping?.text).toBe(cols < 46 ? ' Ping ' : '▐ Ping ▌')
-    expect(handoff?.text).toBe(cols < 46 ? '留下 handoff ' : '▐留下 handoff ▌')
-    expect(ping?.props.backgroundColor).toBeUndefined()
+    expect(handoff?.props.width).toBe(cols < 46 ? 10 : 12)
+    expect(handoff?.text).toBe(cols < 46 ? '寫交接文件' : '▐寫交接文件▌')
     expect(handoff?.props.backgroundColor).toBeUndefined()
     for (const node of await ui.findAll({ type: 'Text' })) expect(cardWidth(node.text)).toBeLessThanOrEqual(cols)
     const row = await ui.find({ key: 'commander-buttons' })
     expect(cardWidth(row!.text)).toBeLessThanOrEqual(cols)
-    w.focus.commander = commander({ lastAction: { kind: 'pin', at: 1, ok: true, reason: null } })
+    w.focus.commander = commander({ lastAction: { kind: 'handoff', at: 1, ok: true, reason: null } })
     await clock.advance(POLL_MS)
-    expect((await ui.find({ key: 'commander-box:ping' }))?.props.width).toBe(ping?.props.width)
     expect((await ui.find({ key: 'commander-box:handoff' }))?.props.width).toBe(handoff?.props.width)
-    expect((await ui.find({ key: 'commander:ping' }))?.props.hotkey).toBeUndefined()
     expect((await ui.find({ key: 'commander:handoff' }))?.props.hotkey).toBeUndefined()
-    expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('留下 handoff')
-    expect((await ui.find({ key: 'commander-buttons' }))?.props.width).toBe(cols < 46 ? 31 : 42)
+    expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('寫交接文件')
+    expect((await ui.find({ key: 'commander-buttons' }))?.props.width).toBe(cols < 46 ? 10 : 12)
     expect((await ui.find({ key: 'commander-buttons' }))?.text.includes('▐')).toBe(cols >= 46)
-    expect((await ui.find({ key: 'commander-fill:ping' }))?.props.backgroundColor).toBe(BOARD_THEME.button)
-    w.focus.commander = commander({ pingBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作' })
+    expect((await ui.find({ key: 'commander-fill:handoff' }))?.props.backgroundColor).toBe(BOARD_THEME.button)
+    w.focus.commander = commander({ handoffBlocked: '這輪結束後可操作' })
     await clock.advance(POLL_MS)
     await ui.unmount()
   }
@@ -973,7 +960,7 @@ test('新權威 handoff 確認清除按鈕舊失敗', async ($, on) => {
   const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   await ui.press({ key: 'commander:handoff' })
   expect((await ui.find({ key: 'commander-status' }))?.text).toContain('失敗：讀不到操作結果')
-  w.focus.commander = commander({ lastAction: { kind: 'handoff', at: 2000, ok: false, reason: '結果不明' }, handoff: { state: 'confirmed', path: '/task/handoff-v1.md', sentAt: 2000 } })
+  w.focus.commander = commander({ lastAction: { kind: 'handoff', at: 2000, ok: false, reason: '結果不明' }, handoff: { state: 'confirmed', path: `/${'task-dir/'.repeat(8)}handoff-v1.md`, sentAt: 2000 } })
   await clock.advance(POLL_MS)
   const confirmed = (await ui.find({ key: 'commander-status' }))!.text
   expect(confirmed).toContain('✓ handoff')
@@ -1604,7 +1591,7 @@ test('固定操作列每個分頁可見，清單捲到底不移動，80 與 79 �
       expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(cols === 80 ? 1 : 2)
       expect((await ui.find({ key: 'task-content' }))?.text).not.toContain('本視窗')
       expect(await ui.find({ key: 'task-current' })).toBeUndefined()
-      expect((await ui.find({ key: 'commander:ping' }))!.props.label).toBe('Ping')
+      expect((await ui.find({ key: 'commander:handoff' }))!.props.label).toBe('寫交接文件')
     }
     delete w.focus.taskBoard
     await clock.advance(POLL_MS)
@@ -1613,7 +1600,7 @@ test('固定操作列每個分頁可見，清單捲到底不移動，80 與 79 �
     await personFocus($, `name:${items[29]!.key}`)
     expect(await drawnTags(ui)).toContain(items[29]!.tag)
     expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(height)
-    expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(cols === 80 ? 38 : 79)
+    expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(cols === 80 ? 66 : 79)
     await ui.unmount()
   }
 })
@@ -1628,26 +1615,20 @@ test('總指揮無 p h 快捷鍵，ring Enter 和點擊可操作且停用不入�
   }
   expect(w.calls.filter(call => call[0]?.startsWith('commander-'))).toEqual([])
   await personFocus($, `name:${keyOf('perm')}`)
-  await ringReach($, ui, w, 'commander:ping')
+  await ringReach($, ui, w, 'commander:handoff')
   await enterFocused(ui, w)
-  expect(w.calls.filter(call => call[0] === 'commander-ping')).toEqual([['commander-ping']])
-  await ui.press({ key: 'commander:handoff' })
   expect(w.calls.filter(call => call[0] === 'commander-handoff')).toEqual([['commander-handoff']])
-  w.focus.commander = commander({ pingBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作' })
+  w.focus.commander = commander({ handoffBlocked: '這輪結束後可操作' })
   await clock.advance(POLL_MS)
-  expect(await ui.find({ key: 'commander:ping' })).toBeUndefined()
   expect(await ui.find({ key: 'commander:handoff' })).toBeUndefined()
-  await personFocus($, 'commander:pin')
-  await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('density')
   await ui.unmount()
 })
 
 
 test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失敗只通知一次', async ($, on) => {
   const action = (kind: string, ok: boolean | null, reason: string | null = null) => ({ kind, at: 6000000, ok, reason })
-  const handoff = (state: string) => commander({ lastAction: action('handoff', true), handoff: { state, path: '/很長的任務目錄/handoff-v8.md', sentAt: 100 } })
-  const reason = '來源身分無法核實，拒絕投遞且不自動重送'
+  const handoff = (state: string) => commander({ lastAction: action('handoff', true), handoff: { state, path: `/${'很長的任務目錄/'.repeat(6)}handoff-v8.md`, sentAt: 100 } })
+  const reason = '來源身分無法核實，拒絕投遞且不自動重送，請先確認這個總指揮分頁仍綁在同一個任務上再重新操作'
   const states = [
     [commander(), '快取 15:01 到期'],
     [commander({ lastAction: action('ping', null) }), '送出中…'],
@@ -1670,10 +1651,9 @@ test('本視窗十一種狀態固定按鈕位置，路徑留檔名且截斷失�
     w.focus.commander = state
     await clock.advance(POLL_MS)
     expect((await ui.find({ key: 'commander-status' }))!.text).toContain(expected)
-    expect(cardWidth((await ui.find({ key: 'commander-status' }))!.text)).toBeLessThanOrEqual(28)
-    expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(38)
-    expect((await ui.find({ key: 'commander-box:ping' }))!.props.width).toBe(8)
-    expect((await ui.find({ key: 'commander-box:handoff' }))!.props.width).toBe(16)
+    expect(cardWidth((await ui.find({ key: 'commander-status' }))!.text)).toBeLessThanOrEqual(56)
+    expect((await ui.find({ key: 'commander-left' }))!.props.width).toBe(66)
+    expect((await ui.find({ key: 'commander-box:handoff' }))!.props.width).toBe(14)
     await ui.press({ key: 'legend' })
     await ui.press({ key: 'legend' })
   }
@@ -2841,13 +2821,13 @@ test('固定列 46 欄：兩行本視窗與按鈕、兩行鍵位；沒有 worker
   expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 2 + 2))
   const all = (await texts(ui)).join('\n')
   expect(all).not.toContain('本任務：總指揮')
-  expect((await texts(ui)).filter(value => value === '▌')).toHaveLength(4)
+  expect((await texts(ui)).filter(value => value === '▌')).toHaveLength(2)
   await hotkey(ui, 'g')
   expect(await rowText(ui, 'task-keys-2')).toBe('t 工作線 · Enter 展開／收合')
   await ui.unmount()
 })
 
-test('固定列 80 欄：本視窗與三顆按鈕同一列', async ($, on) => {
+test('固定列 80 欄：本視窗與寫交接文件按鈕同一列', async ($, on) => {
   const { ui } = await demoUi($, on, 80, 40)
   expect((await ui.find({ key: 'commander-strip' }))!.props.height).toBe(1)
   expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 1 + 2))
@@ -2868,7 +2848,7 @@ test('視窗高度：半高的 Herdr 分割（約 17 列）照常畫出完整版
   expect(await rowText(ui, 'task-header')).toContain('更新')
   expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(17 - 5 - (1 + 2 + 2))
   expect(await rowText(ui, 'task-more')).toMatch(/↓ \d+$/)
-  expect(await ui.find({ key: 'commander:pin' })).toBeDefined()
+  expect(await ui.find({ key: 'commander:handoff' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -2885,8 +2865,8 @@ test('視窗太矮：低於最小高度時保留分頁列與本視窗按鈕，�
   const { ui } = await demoUi($, on, 46, 11)
   expect(await rowText(ui, 'short-notice')).toBe('視窗太矮：再多 1 列才顯示清單')
   expect(await rowText(ui, 'tabs')).toBe(' │ ⋄ 工作線 ⋄ │     待辦 4')
-  expect(await ui.find({ key: 'commander:pin' })).toBeDefined()
-  expect(await ui.find({ key: 'commander:ping' })).toBeDefined()
+  expect(await ui.find({ key: 'commander:handoff' })).toBeDefined()
+  expect(await ui.find({ key: 'commander:pin' })).toBeUndefined()
   expect(await ui.find({ key: 'task-window' })).toBeUndefined()
   await ui.press({ key: 'tab:todo' })
   expect(await rowText(ui, 'tabs')).toContain('│ ⋄ 待辦 4 ⋄ │')
@@ -2914,14 +2894,14 @@ test('捲動提示：內容放得下時下方留白行是空的', async ($, on) 
   await ui.unmount()
 })
 
-test('圖例 l：整頁換成十六個符號兩欄加說明行，l 再按回到面板；Pin／Ping 說明只在這裡', async ($, on) => {
+test('圖例 l：整頁換成十六個符號兩欄加說明行，l 再按回到面板', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
   expect((await texts(ui)).join('\n')).not.toContain('Pin 保溫＝')
   await hotkey(ui, 'l')
   expect(await rowText(ui, 'legend-row:0')).toBe('✳ 工作中                ◊ 待回答')
   expect(await rowText(ui, 'legend-row:7')).toBe('✶ 未核對                ! 異常／受阻')
   const screen = (await texts(ui)).join('\n')
-  for (const line of ['⋄ 標記＝區段／目前分頁', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務', '3 分前＝最後動靜']) expect(screen).toContain(line)
+  for (const line of ['⋄ 標記＝區段／目前分頁', '本視窗的操作只影響本任務', '3 分前＝最後動靜']) expect(screen).toContain(line)
   expect(await ui.find({ key: 'task-header' })).toBeUndefined()
   expect((await textNode(ui, '✳')).props.color).toBe(BOARD_THEME.busy)
   await hotkey(ui, 'l')
@@ -3255,7 +3235,7 @@ test('live 鍵：新到的 session 在會話卡上閃一次，之後回到原圖
   await ui.unmount()
 })
 
-// The payload carries `commander` for unbound consoles too; the strip then draws as it did at 4ea46f0 (rows captured from that commit).
+// The payload carries `commander` for unbound consoles too; the strip then draws the 寫交接文件 button alone.
 const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
   "plain:46:q": [
     "▌",
@@ -3282,14 +3262,6 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗  ",
     "快取 15:01 到期",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
-    "▌",
     "▐",
     " ",
     " ",
@@ -3331,14 +3303,6 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "▐",
     " ",
     " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
     "▌"
   ],
   "plain:80:q": [
@@ -3366,14 +3330,6 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗  ",
     "快取 15:01 到期",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
-    "▌",
     "▐",
     " ",
     " ",
@@ -3415,14 +3371,6 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "▐",
     " ",
     " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "▐",
-    " ",
-    " ",
     "▌"
   ],
   "blocked:46:q": [
@@ -3450,12 +3398,7 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗 ⌖  ",
     "冷卻中",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "  Ping  ",
-    "  留下 handoff  "
+    "  寫交接文件  "
   ],
   "blocked:46:w": [
     "── agent-skills ────────────────────── 共 2 個",
@@ -3490,12 +3433,7 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗 ⌖  ",
     "冷卻中",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "  Ping  ",
-    "  留下 handoff  "
+    "  寫交接文件  "
   ],
   "blocked:80:q": [
     "▌",
@@ -3522,12 +3460,7 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗 ⌖  ",
     "冷卻中",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "  Ping  ",
-    "  留下 handoff  "
+    "  寫交接文件  "
   ],
   "blocked:80:w": [
     "── agent-skills ──────────────────────────────────────────────────────── 共 2 個",
@@ -3562,12 +3495,7 @@ const SESSION_TAB_ROWS_WITH_COMMANDER: Record<string, string[]> = {
     "qwer 分頁　↑↓ 選取",
     "本視窗 ⌖  ",
     "冷卻中",
-    "▐",
-    " ",
-    " ",
-    "▌",
-    "  Ping  ",
-    "  留下 handoff  "
+    "  寫交接文件  "
   ]
 }
 const commanderVariants: Record<string, object> = {
@@ -3575,7 +3503,7 @@ const commanderVariants: Record<string, object> = {
   blocked: { pin: true, pingUntil: '15:01', pingBlocked: '冷卻中', handoffBlocked: '已有 handoff', handoff: null, lastAction: null },
 }
 for (const variant of Object.keys(commanderVariants)) {
-  test(`未綁任務的 session 分頁帶著 commander（${variant}）：總指揮列與按鈕和 4ea46f0 完全相同`, async ($, on) => {
+  test(`未綁任務的 session 分頁帶著 commander（${variant}）：總指揮列只有寫交接文件一顆按鈕`, async ($, on) => {
     const w = world({ ...pending(), commander: commanderVariants[variant] })
     await start($, on, w)
     await openPane($)
@@ -3677,7 +3605,7 @@ test('待辦分頁：↑↓ 依畫面順序走群組、還有、已完成與時�
   expect((await ui.findAll({ type: 'Box' })).find(node => node.props.backgroundColor === BOARD_THEME.SEL && node.key === 'task-event:e2')).toBeDefined()
   // Past the last timeline entry the ring leaves the list for the controls; it does not wrap onto the first group.
   await ringMove($, ui, w)
-  expect(w.focused.at(-1)).toBe('commander:pin')
+  expect(w.focused.at(-1)).toBe('commander:handoff')
   await ringMove($, ui, w, -1)
   expect(w.focused.at(-1)).toBe('event:e2')
   await ui.unmount()
@@ -3854,18 +3782,16 @@ test('總指揮按鈕的元素結構：未綁任務沿用 4ea46f0 的裸片段�
   await start($, on, w)
   await openPane($)
   const unbound = await $.ui.mount({ ...pane(46, 40), surface: 'terminal' })
-  for (const key of ['pin', 'ping', 'handoff']) {
-    expect(await unbound.find({ key: `commander-box:${key}` })).toBeDefined()
-    expect(await unbound.find({ key: `commander-chip:${key}` })).toBeUndefined()
-  }
-  expect((await unbound.find({ key: 'commander-fill:pin' }))).toBeDefined()
+  expect(await unbound.find({ key: 'commander-box:handoff' })).toBeDefined()
+  expect(await unbound.find({ key: 'commander-chip:handoff' })).toBeUndefined()
+  expect(await unbound.find({ key: 'commander-box:ping' })).toBeUndefined()
   await unbound.unmount()
 })
 
 test('總指揮按鈕的元素結構：任務面板保留 commander-chip 外框', async ($, on) => {
   const { ui } = await demoUi($, on, 46, 40)
-  expect(await ui.find({ key: 'commander-chip:pin' })).toBeDefined()
-  expect(await ui.find({ key: 'commander-chip:ping' })).toBeDefined()
+  expect(await ui.find({ key: 'commander-chip:handoff' })).toBeDefined()
+  expect(await ui.find({ key: 'commander-chip:pin' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -4047,7 +3973,7 @@ test('視窗太矮：有本視窗按鈕卻沒有任務資料夾時，session 清
   expect(await rowText(ui, 'short-notice')).toBe('視窗太矮：再多 2 列才顯示清單')
   const keys = (await ui.findAll({ type: 'Button' })).map(node => node.key!)
   expect(keys.filter(key => /^(name|num|show):/.test(key))).toEqual([])
-  expect(keys).toContain('commander:pin')
+  expect(keys).toContain('commander:handoff')
   expect(keys).toContain('tab:pending')
   expect(await drawnTags(ui)).toEqual([])
   await ui.unmount()

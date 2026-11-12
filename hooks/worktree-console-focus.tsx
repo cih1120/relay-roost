@@ -358,7 +358,7 @@ const legendPairs = () => [
   ['⊘', '中斷', BOARD_THEME.error], ['➞', '進行', BOARD_THEME.busy], ['✓', '完成', BOARD_THEME.text3], ['=', '停泊', BOARD_THEME.text3],
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
-const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', 'Pin 保溫＝持續保溫，不保證擋住自動交棒', 'Ping＝只送一次，快取到期時間往後延', '本視窗的操作只影響本任務']
+const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', '本視窗的操作只影響本任務']
 const BAR = 20
 type BarPart = [string, string]
 // Six-cell status word: the ideographic space pads a two-character word the way the demo does.
@@ -1282,7 +1282,7 @@ export const register: Register = on => {
       follow = false
       syncAnimation($, true)
     }
-    const commanderKeys = focus.commander && !commanderSending ? ['commander:pin', ...(!focus.commander.pingBlocked ? ['commander:ping'] : []), ...(!focus.commander.handoffBlocked && (!focus.commander.handoff || ['confirmed', 'failed'].includes(focus.commander.handoff.state)) ? ['commander:handoff'] : [])] : []
+    const commanderKeys = focus.commander && !commanderSending ? (!focus.commander.handoffBlocked && (!focus.commander.handoff || ['confirmed', 'failed'].includes(focus.commander.handoff.state)) ? ['commander:handoff'] : []) : []
     ring = [...TABS.map(x => `tab:${x.id}`), ...rows.flatMap((r, i) => [
       ...(numberOf(tab, i) ? [`num:${r.key}`] : []), `name:${r.key}`,
       ...(!dense && r.key === chosen && i >= top && i < end ? [`show:${r.key}`, ...(r.archived ? [`unarchive:${r.key}`] : [])] : []),
@@ -1404,9 +1404,9 @@ export const register: Register = on => {
       // The task panel pads a chip only on the side where its label ends in a narrow character, as the demo does; a wide one already fills its cell.
       // The session tabs keep the uniform one cell on each side.
       const padOf = (label: string) => taskPanel ? [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const : [1, 1] as const
-      const chipLabels = [`Pin${cap ? ' 保溫' : ''}：${c.pin ? '開' : '關'}`, 'Ping', '留下 handoff']
+      const handoffLabel = '寫交接文件'
       const chipWidth = (label: string) => width(label) + padOf(label)[0] + padOf(label)[1] + cap * 2
-      const buttonsWidth = cap ? 42 : 31
+      const buttonsWidth = chipWidth(handoffLabel)
       const button = (key: string, label: string, disabled: boolean, args: string[]) => {
         const [left, right] = padOf(label)
         return (
@@ -1459,9 +1459,7 @@ export const register: Register = on => {
             <Box key="commander-status" width={room} height={1} flexShrink={0}><Text color={color} wrap="truncate-end">{line}</Text></Box>
           </Box>
           <Box key="commander-buttons" width={buttonsWidth} height={1} flexDirection="row" columnGap={1} flexShrink={0}>
-            {button('pin', chipLabels[0]!, commanderSending, ['commander-pin', c.pin ? 'off' : 'on'])}
-            {button('ping', chipLabels[1]!, commanderSending || !!c.pingBlocked, ['commander-ping'])}
-            {button('handoff', chipLabels[2]!, commanderSending || !!c.handoffBlocked || (!!c.handoff && !['confirmed', 'failed'].includes(c.handoff.state)), ['commander-handoff'])}
+            {button('handoff', handoffLabel, commanderSending || !!c.handoffBlocked || (!!c.handoff && !['confirmed', 'failed'].includes(c.handoff.state)), ['commander-handoff'])}
           </Box>
         </Box>
       </Box>
@@ -1469,7 +1467,6 @@ export const register: Register = on => {
     // A motion family already says what it means (「◊⋄ 交替＝目前要回答」), so only plain glyphs take the state word.
     const legendLines = () => [
       ...[...meanings].map(([glyph, meaning]) => ({ key: `legend:${glyph}`, text: glyph.includes('＝') ? glyph : `${glyph} ${meaning}` })),
-      ...(focus.commander ? ['Pin 保溫：持續保溫，不保證擋住自動交棒', 'Ping：只送一次，快取到期時間往後延'].map((text, i) => ({ key: `commander-help:${i}`, text })) : []),
     ]
     const legend = () => legendOpen && <Box key="legend-body" flexDirection="column" flexShrink={0}>
       {legendLines().map(line => <Text key={line.key} color={BOARD_THEME.text3} wrap="truncate-end">{cut(line.text, cols)}</Text>)}
