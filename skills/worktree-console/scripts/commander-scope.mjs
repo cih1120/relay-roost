@@ -79,6 +79,24 @@ export function taskIdentity(task, env = process.env) {
   return state && fs.existsSync(path.join(state, "task-state.json")) ? state : task;
 }
 
+/** Task notes folders that registrations and handoff receipts point at; the caller decides which one it wants. */
+export function noteFolderCandidates(env = process.env) {
+  const folders = new Set();
+  for (const entry of readCommanderScope({ env }).entries) folders.add(entry.task);
+  const { receipts } = scopePaths(env);
+  const names = [];
+  for (const dir of [path.join(receipts, "spawned"), receipts]) {
+    try { for (const name of fs.readdirSync(dir)) if (/\.(receipt|handed-off)$/.test(name)) names.push(path.join(dir, name)); } catch {}
+  }
+  for (const file of names) {
+    let receipt;
+    try { receipt = parseReceipt(fs.readFileSync(file, "utf8")); } catch { continue; }
+    const at = receipt.doc.lastIndexOf(`${path.sep}lines${path.sep}`);
+    folders.add(at > 0 ? receipt.doc.slice(0, at) : path.dirname(receipt.doc));
+  }
+  return [...folders];
+}
+
 export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE, sessionId = env.CLAUDE_CODE_SESSION_ID, socketPath = env.HERDR_SOCKET_PATH, socketSession = env.HERDR_SESSION ?? "" } = {}) {
   const { registry, receipts } = scopePaths(env);
   let entries = [];

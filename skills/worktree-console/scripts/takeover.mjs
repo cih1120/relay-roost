@@ -8,7 +8,7 @@ import { COMMANDER_SUCCESSOR_ARGS, herdr } from "../../../hooks/auto-handoff.mjs
 import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
-import { parseReceipt, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
+import { noteFolderCandidates, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { holdFile, withTaskLock } from "./task-store.mjs";
 import { consoleHome } from "./lib.mjs";
 import { loadFocus, modsActive, modsActiveIn } from "./focus.mjs";
@@ -138,20 +138,7 @@ const within = (dir, root) => dir === root || dir.startsWith(root + path.sep);
  */
 export function locate(env = process.env, cwd = process.cwd()) {
   const here = fs.realpathSync(cwd);
-  const folders = new Set();
-  const scope = readCommanderScope({ env });
-  for (const entry of scope.entries) folders.add(entry.task);
-  const { receipts } = scopePaths(env);
-  const files = [];
-  for (const dir of [path.join(receipts, "spawned"), receipts]) {
-    try { for (const name of fs.readdirSync(dir)) if (/\.(receipt|handed-off)$/.test(name)) files.push(path.join(dir, name)); } catch {}
-  }
-  for (const file of files) {
-    let receipt;
-    try { receipt = parseReceipt(fs.readFileSync(file, "utf8")); } catch { continue; }
-    const at = receipt.doc.lastIndexOf(`${path.sep}lines${path.sep}`);
-    folders.add(at > 0 ? receipt.doc.slice(0, at) : path.dirname(receipt.doc));
-  }
+  const folders = noteFolderCandidates(env);
   const found = [];
   for (const folder of folders) {
     let first, mtime;

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
-import { taskIdentity } from "./commander-scope.mjs";
+import { noteFolderCandidates, taskIdentity } from "./commander-scope.mjs";
 
 export const CLOSED_DAYS = 14;
 export const OWN_DAYS = 30;
@@ -62,13 +62,40 @@ function markdownIn(dir, out = { texts: [], oversized: false }) {
 const decoded = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run); } catch { return run; } });
 const forms = (text) => [...new Set([text, decoded(text)].flatMap((t) => [t, t.normalize("NFC"), t.normalize("NFD")]))];
 
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+
+/** Notes folders (with lines/) whose README names `state` as their task state; TASK_CLEAN_NOTES_CANDIDATES (path list) replaces the registry lookup. */
+function notesFor(state, env) {
+  const listed = env.TASK_CLEAN_NOTES_CANDIDATES;
+  const candidates = listed !== undefined ? listed.split(path.delimiter).filter(Boolean) : noteFolderCandidates(env);
+  const found = new Set();
+  for (const candidate of candidates) {
+    const folder = real(candidate);
+    if (folder && isDir(path.join(folder, "lines")) && real(taskIdentity(folder, env)) === state) found.add(folder);
+  }
+  return [...found];
+}
+
 /** Read-only: what a clean would move, and why everything else stays. */
-export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}) {
-  const plan = { dir, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
+export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env = process.env } = {}) {
+  const plan = { dir, notes: null, resolvedFrom: null, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
   let notes;
   try { notes = fs.realpathSync(dir); } catch { plan.unsupported = `讀不到任務資料夾：${dir}`; return plan; }
   const found = readState(notes);
   if (!found || !Array.isArray(found.state.lines)) { plan.unsupported = "沒有 task-state.json，無法判定工作線結案時間，整個任務略過。"; return plan; }
+  if (!isDir(path.join(notes, "lines"))) {
+    const matches = notesFor(real(found.root) ?? found.root, env).filter((folder) => folder !== notes);
+    if (matches.length !== 1) {
+      plan.unsupported = matches.length
+        ? `${dir} 是任務狀態資料夾、沒有 lines/，但有多個筆記資料夾指向它，無法自動選：${matches.join("、")}。請改給其中一個筆記資料夾。`
+        : `${dir} 是任務狀態資料夾、沒有 lines/，找不到對應的筆記資料夾，請改給筆記資料夾。`;
+      return plan;
+    }
+    plan.resolvedFrom = notes;
+    notes = matches[0];
+  }
+  plan.notes = notes;
   const blob = JSON.stringify(found.state);
   const linesRoot = path.join(notes, "lines");
   // A file named in the task's README, board.md or any note under lines/ is still in use by that text; unreadable or oversized notes protect everything.
@@ -132,6 +159,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
 export function renderPlan(plan, { limit = 30, hint = "確認後執行：console.mjs task-clean --yes" } = {}) {
   const out = [`清理預覽（${plan.dir}）`];
   if (plan.unsupported) return [...out, plan.unsupported];
+  if (plan.notes) out.push(plan.resolvedFrom ? `掃描的筆記資料夾：${plan.notes}（由狀態資料夾 ${plan.resolvedFrom} 反查）` : `掃描的筆記資料夾：${plan.notes}`);
   if (!plan.candidates.length && !plan.audit) out.push("沒有需要清理的檔案。");
   out.push(`會搬到垃圾桶：${plan.files} 個檔、${mib(plan.bytes)}（只讀，尚未動任何檔案）`);
   const sorted = [...plan.candidates].sort((a, b) => b.bytes - a.bytes);

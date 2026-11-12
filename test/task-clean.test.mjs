@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { planTaskClean } from "../skills/worktree-console/scripts/task-clean.mjs";
+import { planTaskClean, renderPlan } from "../skills/worktree-console/scripts/task-clean.mjs";
 
 const consolePath = path.resolve("skills/worktree-console/scripts/console.mjs");
 const NOW = Date.parse("2026-11-12T00:00:00Z");
@@ -372,4 +372,50 @@ test("--approve 等不到狀態鎖時印中文訊息、不丟例外，也沒有�
   } finally { release(); }
   assert.ok(out.includes("清理正在進行，稍後再按一次"));
   assert.equal(readCleanupState(f.env).approved, undefined);
+});
+
+// A state folder (task-state.json, no lines/) plus notes folders whose README names it.
+function stateAndNotes(t, names = ["notes-a"]) {
+  const f = fixture(t);
+  const notes = names.map((name) => {
+    const dir = path.join(f.root, name);
+    fs.mkdirSync(path.join(dir, "lines", "old"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "README.md"), `# ${name}\nstate: ${f.task}\n`);
+    fs.writeFileSync(path.join(dir, "lines", "old", "a.png"), "x");
+    return dir;
+  });
+  return { ...f, notes, env: { ...f.env, TASK_CLEAN_NOTES_CANDIDATES: notes.join(path.delimiter) } };
+}
+
+test("給狀態資料夾（沒有 lines/）時，反查唯一指向它的筆記資料夾並掃描、預覽說明用了哪個", (t) => {
+  const f = stateAndNotes(t);
+  const plan = planTaskClean({ dir: f.task, now: NOW, env: f.env });
+  assert.equal(plan.unsupported, null);
+  assert.equal(plan.notes, fs.realpathSync(f.notes[0]));
+  assert.deepEqual(rels(plan), ["lines/old/a.png"]);
+  const text = renderPlan(plan).join("\n");
+  assert.match(text, /筆記資料夾.*notes-a/);
+});
+
+test("給狀態資料夾卻找不到或有多個筆記資料夾時：明確拒絕，不說沒有需要清理", (t) => {
+  const none = stateAndNotes(t);
+  const planNone = planTaskClean({ dir: none.task, now: NOW, env: { ...none.env, TASK_CLEAN_NOTES_CANDIDATES: "" } });
+  assert.match(planNone.unsupported, /找不到對應的筆記資料夾，請改給筆記資料夾/);
+  const many = stateAndNotes(t, ["notes-a", "notes-b"]);
+  const planMany = planTaskClean({ dir: many.task, now: NOW, env: many.env });
+  assert.match(planMany.unsupported, /notes-a/);
+  assert.match(planMany.unsupported, /notes-b/);
+  assert.equal(planMany.candidates.length, 0);
+  assert.ok(renderPlan(planMany).some((l) => /notes-b/.test(l)));
+});
+
+test("task-clean --dir 給狀態資料夾也走反查；watcher 的 cleanupTick 同樣", async (t) => {
+  const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = stateAndNotes(t);
+  const run = spawnSync(process.execPath, [consolePath, "task-clean", "--dir", f.task], { encoding: "utf8", env: f.env });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /lines\/old\/a\.png/);
+  const lines = cleanupTick({ task: f.task, env: f.env, now: NOW });
+  assert.match(lines[0], /清理預覽：1 個檔/);
+  assert.equal(readCleanupState(f.env).lastPreview.files, 1);
 });

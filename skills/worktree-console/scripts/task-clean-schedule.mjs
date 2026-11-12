@@ -44,7 +44,7 @@ export function approveCleanup({ env = process.env, now = Date.now(), tries = 40
 }
 
 function combined(task, env, now) {
-  const parts = [...(task ? [planTaskClean({ dir: task, now })] : []), planOwnClean({ env, now })];
+  const parts = [...(task ? [planTaskClean({ dir: task, now, env })] : []), planOwnClean({ env, now })];
   return {
     candidates: parts.flatMap((p) => p.candidates),
     audit: parts.find((p) => p.audit)?.audit ?? null,
