@@ -1,11 +1,26 @@
 import { readCommanderScope } from "./commander-scope.mjs";
-import { planTaskClean, renderPlan } from "./task-clean.mjs";
+import { applyClean, mib, planTaskClean, renderPlan, restoreClean } from "./task-clean.mjs";
 
-export function taskCleanCommand(values, { out = (line) => console.log(line) } = {}) {
+export function taskCleanCommand(values, { out = (line) => console.log(line), env = process.env } = {}) {
+  if (values.restore) {
+    const result = restoreClean(values.restore, { env });
+    result.lines.forEach(out);
+    return result.ok ? 0 : 1;
+  }
   const dir = values.dir ?? readCommanderScope().task;
   if (!dir) { out("拒絕清理：沒有給 --dir，也無法解析目前綁定的任務。"); return 1; }
   const plan = planTaskClean({ dir });
+  if (values.yes && !plan.unsupported) return execute(plan, out, env);
   if (values.json) out(JSON.stringify(plan, null, 2));
   else renderPlan(plan).forEach(out);
   return plan.unsupported ? 1 : 0;
+}
+
+export function execute(plan, out, env) {
+  if (!plan.candidates.length) { out("沒有需要清理的檔案。"); return 0; }
+  const result = applyClean(plan, { env });
+  out(`已搬到垃圾桶：${result.files} 個檔、${mib(result.bytes)}（${result.trashRoot}）`);
+  out(`清單編號 ${result.id}；還原：console.mjs task-clean --restore ${result.id}`);
+  result.failed.forEach((f) => out(`沒搬成功：${f.from}（${f.why}）`));
+  return result.failed.length ? 1 : 0;
 }

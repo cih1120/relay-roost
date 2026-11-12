@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { taskIdentity } from "./commander-scope.mjs";
 
 export const CLOSED_DAYS = 14;
@@ -49,7 +50,8 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
   let folders = [];
   try { folders = fs.readdirSync(linesRoot, { withFileTypes: true }); } catch {}
   const add = (full, kind, bytes, files, why) => {
-    plan.candidates.push({ from: full, rel: unix(path.relative(notes, full)), kind, bytes, files, why });
+    const rel = unix(path.relative(notes, full));
+    plan.candidates.push({ from: full, rel, trashRel: `${path.basename(notes)}/${rel}`, kind, bytes, files, why });
     plan.files += files;
     plan.bytes += bytes;
   };
@@ -112,4 +114,78 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
   }
   if (plan.candidates.length) out.push(hint);
   return out;
+}
+
+const homeDir = (env) => path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"));
+const trashDir = (env) => path.resolve(env.WORKTREE_CONSOLE_TRASH_DIR || path.join(os.homedir(), ".Trash"));
+const manifestFile = (id, env) => path.join(homeDir(env), "cleanups", `${id}.json`);
+const stamp = (now) => new Date(now).toISOString().replace(/[-:.]/g, "");
+const ID = /^\d{8}T\d{9}Z$/;
+
+function signature(target) {
+  const stat = fs.lstatSync(target);
+  if (stat.isSymbolicLink()) return [`L ${fs.readlinkSync(target)}`];
+  if (!stat.isDirectory()) return [`F ${stat.size}`];
+  return fs.readdirSync(target).sort().flatMap((name) => signature(path.join(target, name)).map((line) => `${name}/${line}`));
+}
+
+/** rename first; across devices copy, verify the copy matches, and only then drop the source. */
+export function moveEntry(from, to, { rename = fs.renameSync } = {}) {
+  if (fs.existsSync(to)) throw new Error(`目的地已存在：${to}`);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  try { rename(from, to); return; } catch (error) { if (error.code !== "EXDEV") throw error; }
+  fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, preserveTimestamps: true });
+  if (signature(from).join("\n") !== signature(to).join("\n")) {
+    fs.rmSync(to, { recursive: true, force: true });
+    throw new Error("複製後核對不一致，原檔保留");
+  }
+  fs.rmSync(from, { recursive: true });
+}
+
+const writeManifest = (manifest, env) => {
+  const file = manifestFile(manifest.id, env);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+};
+
+/** Moves every candidate into the Trash under one folder, manifest written before the first move. */
+export function applyClean(plan, { env = process.env, now = Date.now(), io = {} } = {}) {
+  const id = stamp(now);
+  const root = path.join(trashDir(env), `worktree-console-clean-${id}`);
+  const entries = plan.candidates.map((c) => ({ from: c.from, to: path.join(root, c.trashRel), kind: c.kind, bytes: c.bytes, files: c.files, state: "planned" }));
+  const manifest = { id, createdAt: new Date(now).toISOString(), trashRoot: root, entries };
+  writeManifest(manifest, env);
+  const failed = [];
+  for (const entry of entries) {
+    try {
+      if (fs.lstatSync(entry.from).isSymbolicLink()) throw new Error("已變成符號連結");
+      moveEntry(entry.from, entry.to, io);
+      entry.state = "moved";
+    } catch (error) { entry.state = "failed"; failed.push({ from: entry.from, why: error.message }); }
+  }
+  writeManifest(manifest, env);
+  const moved = entries.filter((e) => e.state === "moved");
+  return { id, trashRoot: root, files: moved.reduce((n, e) => n + e.files, 0), bytes: moved.reduce((n, e) => n + e.bytes, 0), failed };
+}
+
+export function restoreClean(id, { env = process.env, io = {} } = {}) {
+  if (!ID.test(id ?? "")) return { ok: false, lines: ["清理編號格式不對（例：20261112T103000123Z）。"] };
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(manifestFile(id, env), "utf8")); } catch { return { ok: false, lines: [`找不到清理清單：${manifestFile(id, env)}`] }; }
+  const lines = [];
+  let restored = 0, conflicts = 0;
+  for (const entry of manifest.entries.filter((e) => !e.restored)) {
+    const inTrash = fs.lstatSync(entry.to, { throwIfNoEntry: false });
+    const original = fs.lstatSync(entry.from, { throwIfNoEntry: false });
+    if (entry.state === "failed" || (entry.state === "planned" && !inTrash)) continue;
+    if (!inTrash) { lines.push(`${original ? "已在原處" : "垃圾桶裡找不到，無法還原"}：${entry.from}`); if (original) entry.restored = true; continue; }
+    if (original) { lines.push(`衝突，不覆蓋：${entry.from}（原路徑已有檔案；垃圾桶版本留在 ${entry.to}）`); conflicts++; continue; }
+    try { moveEntry(entry.to, entry.from, io); entry.restored = true; restored++; }
+    catch (error) { lines.push(`還原失敗：${entry.from}（${error.message}）`); conflicts++; }
+  }
+  if (manifest.entries.every((e) => e.restored || e.state === "failed")) manifest.restoredAt = new Date().toISOString();
+  writeManifest(manifest, env);
+  lines.unshift(`已還原 ${restored} 項${conflicts ? `，${conflicts} 項沒還原` : ""}（清單 ${id}）`);
+  return { ok: conflicts === 0, restored, conflicts, lines };
 }

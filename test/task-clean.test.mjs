@@ -87,3 +87,68 @@ test("task-clean 預設只預覽：列出內容、不動檔案，--json 可讀",
   assert.equal(json.files, 1);
   assert.equal(json.candidates[0].rel, "lines/old/a.png");
 });
+
+const tree = (root) => {
+  const out = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, e.name); if (e.isDirectory()) walk(full); else out.push(path.relative(root, full)); } };
+  walk(root);
+  return out.sort();
+};
+
+test("--yes 把候選搬進垃圾桶並保留相對路徑，寫清單，保護檔不動", (t) => {
+  const f = fixture(t);
+  f.put("lines/old/a.png", "AAA"); f.put("lines/old/.r9-chrome-x/Default/d", "DDDD"); f.put("lines/old/README.md", "r"); f.put("lines/fresh/a.png", "F");
+  const run = (...args) => spawnSync(process.execPath, [consolePath, "task-clean", "--dir", f.task, ...args], { encoding: "utf8", env: f.env });
+  const done = run("--yes");
+  assert.equal(done.status, 0, done.stdout);
+  const id = done.stdout.match(/清單編號 (\S+?)；/)[1];
+  assert.deepEqual(tree(f.task).filter((p) => p.startsWith("lines")), ["lines/fresh/a.png", "lines/old/README.md"]);
+  const trashed = path.join(f.root, "trash", `worktree-console-clean-${id}`, "task");
+  assert.deepEqual(tree(trashed), ["lines/old/.r9-chrome-x/Default/d", "lines/old/a.png"]);
+  const manifest = JSON.parse(fs.readFileSync(path.join(f.root, "home", "cleanups", `${id}.json`), "utf8"));
+  assert.equal(manifest.entries.length, 2);
+  assert.ok(manifest.entries.every((e) => e.state === "moved" && e.from.startsWith(fs.realpathSync(f.task)) && e.to.startsWith(trashed.replace(/task$/, ""))));
+});
+
+test("--restore 放回原路徑；原路徑已有檔案就不覆蓋並回報衝突", (t) => {
+  const f = fixture(t);
+  f.put("lines/old/a.png", "AAA"); f.put("lines/old/b.png", "BBB");
+  const run = (...args) => spawnSync(process.execPath, [consolePath, "task-clean", ...args], { encoding: "utf8", env: f.env });
+  const id = run("--dir", f.task, "--yes").stdout.match(/清單編號 (\S+?)；/)[1];
+  f.put("lines/old/b.png", "NEW");
+  const back = run("--restore", id);
+  assert.equal(back.status, 1);
+  assert.match(back.stdout, /已還原 1 項，1 項沒還原/);
+  assert.match(back.stdout, /衝突，不覆蓋.*b\.png/);
+  assert.equal(fs.readFileSync(path.join(f.task, "lines/old/a.png"), "utf8"), "AAA");
+  assert.equal(fs.readFileSync(path.join(f.task, "lines/old/b.png"), "utf8"), "NEW");
+  fs.rmSync(path.join(f.task, "lines/old/b.png"));
+  const again = run("--restore", id);
+  assert.equal(again.status, 0, again.stdout);
+  assert.equal(fs.readFileSync(path.join(f.task, "lines/old/b.png"), "utf8"), "BBB");
+  assert.equal(run("--restore", "../x").status, 1);
+});
+
+test("跨磁碟（EXDEV）先複製核對，核對通過才移除原檔；核對失敗原檔保留", async (t) => {
+  const { applyClean } = await import("../skills/worktree-console/scripts/task-clean.mjs");
+  const f = fixture(t);
+  f.put("lines/old/a.png", "AAA"); f.put("lines/old/.r9-chrome-x/d", "DD");
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  const exdev = () => { throw Object.assign(new Error("cross"), { code: "EXDEV" }); };
+  const result = applyClean(plan, { env: f.env, now: NOW, io: { rename: exdev } });
+  assert.equal(result.failed.length, 0);
+  assert.deepEqual(tree(f.task).filter((p) => p.startsWith("lines")), []);
+  assert.deepEqual(tree(result.trashRoot), ["task/lines/old/.r9-chrome-x/d", "task/lines/old/a.png"]);
+
+  const g = fixture(t);
+  g.put("lines/old/a.png", "AAA");
+  const plan2 = planTaskClean({ dir: g.task, now: NOW });
+  const fsMod = await import("node:fs");
+  const original = fsMod.default.cpSync;
+  fsMod.default.cpSync = (from, to, opts) => { original(from, to, opts); fsMod.default.writeFileSync(to, "CORRUPT-LONGER"); };
+  try {
+    const failedRun = applyClean(plan2, { env: g.env, now: NOW + 1, io: { rename: exdev } });
+    assert.equal(failedRun.failed.length, 1);
+  } finally { fsMod.default.cpSync = original; }
+  assert.equal(fs.readFileSync(path.join(g.task, "lines/old/a.png"), "utf8"), "AAA");
+});
