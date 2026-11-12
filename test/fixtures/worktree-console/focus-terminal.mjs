@@ -115,7 +115,7 @@ export async function terminalFixture({ counts = [1, 1, 0, 0], summaries, column
       await waitFor(() => this.polls() >= target, `等待 ${count} 次輪詢`, POLL_MS * (count + 1) + 5_000);
     },
     async open() {
-      await waitFor(frame => frame.includes("0: 面板"), "等待假資料專注列");
+      await waitFor(frame => frame.includes("開面板 0") || frame.includes("0: 面板"), "等待假資料專注列");
       // The band's digits arm only once the engine has laid out its window, some 500ms after it first paints; a `0`
       // before that stays typed in the prompt (an armed one shows there briefly too, then opens the panel and is wiped).
       for (let attempt = 0; attempt < 5; attempt++) {
