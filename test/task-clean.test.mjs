@@ -325,3 +325,18 @@ test("排程：先認領再規劃，兩個 watcher 不會都清；規劃丟錯�
   assert.equal(readCleanupState(g.env).lastCheckAt, NOW);
   assert.ok(!fs.existsSync(path.join(g.root, "home", "cleanup-state.json.lock")));
 });
+
+test("--approve 印出最近一次預覽的檔數與大小，狀態記下 approvedAt", async (t) => {
+  const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  const empty = spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env });
+  assert.match(empty.stdout, /還沒有預覽紀錄/);
+  fs.rmSync(path.join(f.root, "home"), { recursive: true });
+  f.put("lines/old/a.png", "x".repeat(2 * 1048576));
+  cleanupTick({ task: f.task, env: f.env, now: NOW });
+  const run = spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env });
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /最近一次預覽（2026-11-12T00:00:00\.000Z）：1 個檔、2\.0 MiB/);
+  assert.match(run.stdout, /已同意自動清理/);
+  assert.ok(Number.isFinite(Date.parse(readCleanupState(f.env).approvedAt)));
+});

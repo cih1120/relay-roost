@@ -1,5 +1,5 @@
 import { readCommanderScope } from "./commander-scope.mjs";
-import { approveCleanup } from "./task-clean-schedule.mjs";
+import { approveCleanup, readCleanupState } from "./task-clean-schedule.mjs";
 import { applyClean, mib, planOwnClean, planTaskClean, renderPlan, restoreClean } from "./task-clean.mjs";
 
 export function taskCleanCommand(values, { out = (line) => console.log(line), env = process.env } = {}) {
@@ -9,7 +9,11 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
     return result.ok ? 0 : 1;
   }
   if (values.approve) {
+    const preview = readCleanupState(env).lastPreview;
     approveCleanup({ env });
+    out(preview
+      ? `最近一次預覽（${preview.at}）：${preview.files} 個檔、${mib(preview.bytes)}；同意後每次實際清的以當時重新規劃為準。`
+      : "還沒有預覽紀錄：先跑 console.mjs task-clean 看內容，再決定是否同意。");
     out("已同意自動清理：watcher 之後每 7 天把符合規則的檔案搬到垃圾桶，並回報清單編號。");
     return 0;
   }
