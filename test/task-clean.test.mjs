@@ -272,3 +272,41 @@ test("README、board.md 或該線報告文字提到的檔名與相對路徑算�
   const skipped = Object.fromEntries(plan.protectedSkipped.map((s) => [s.rel, s.why]));
   assert.equal(skipped["lines/old/shots/a.png"], "任務狀態引用");
 });
+
+test("排程：規劃期間寫進去的 approved 不被寫回蓋掉", async (t) => {
+  const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  f.put("lines/old/a.png");
+  const stateFile = path.join(f.root, "home", "cleanup-state.json");
+  cleanupTick({ task: f.task, env: f.env, now: NOW, fault: (where) => {
+    if (where === "afterClaim") fs.writeFileSync(stateFile, JSON.stringify({ ...readCleanupState(f.env), approved: true, approvedAt: "x" }));
+  } });
+  const state = readCleanupState(f.env);
+  assert.equal(state.approved, true);
+  assert.equal(state.approvedAt, "x");
+  assert.equal(state.lastCheckAt, NOW);
+  assert.equal(state.lastPreview.files, 1);
+});
+
+test("排程：先認領再規劃，兩個 watcher 不會都清；規劃丟錯也不會每輪重來", async (t) => {
+  const { cleanupTick, readCleanupState, approveCleanup } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  const file = f.put("lines/old/a.png");
+  approveCleanup({ env: f.env, now: NOW - 1000 });
+  let other;
+  const mine = cleanupTick({ task: f.task, env: f.env, now: NOW, fault: (where) => { if (where === "afterClaim") other = cleanupTick({ task: f.task, env: f.env, now: NOW }); } });
+  assert.equal(mine.length, 1);
+  assert.deepEqual(other, []);
+  assert.ok(!fs.existsSync(file));
+  assert.equal(readCleanupState(f.env).approved, true);
+
+  const g = fixture(t);
+  g.put("lines/old/a.png");
+  let planned = 0;
+  const boom = (where) => { if (where === "afterClaim") { planned++; throw new Error("boom"); } };
+  assert.deepEqual(cleanupTick({ task: g.task, env: g.env, now: NOW, fault: boom }), []);
+  assert.deepEqual(cleanupTick({ task: g.task, env: g.env, now: NOW + 3600_000, fault: boom }), []);
+  assert.equal(planned, 1);
+  assert.equal(readCleanupState(g.env).lastCheckAt, NOW);
+  assert.ok(!fs.existsSync(path.join(g.root, "home", "cleanup-state.json.lock")));
+});
