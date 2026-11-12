@@ -472,3 +472,30 @@ test("閒置的未登記資料夾仍保留全部保護：README／keep／引用�
   touch(g.put("lines/other/huge.md", "x".repeat(4 * 1048576 + 1)), 30);
   assert.deepEqual(rels(planTaskClean({ dir: g.task, now: NOW })), []);
 });
+
+test("未登記資料夾裡的瀏覽器 profile 看自己的最新檔：閒置 14 天以上就是候選，即使資料夾其餘部分還在動", (t) => {
+  const f = fixture(t);
+  touch(f.put("lines/busy/new.txt"), 2); touch(f.put("lines/busy/shot.png"), 60); touch(f.put("lines/busy/run.log"), 60);
+  touch(f.put("lines/busy/.r9-chrome-a/Default/a"), 20); touch(f.put("lines/busy/.r9-chrome-a/Default/b"), 40);
+  touch(f.put("lines/busy/.r9-chrome-b/Default/a"), 40); touch(f.put("lines/busy/.r9-chrome-b/Default/b"), 5);
+  touch(f.put("lines/busy/.r9-chrome-c/.keep"), 40); touch(f.put("lines/busy/.r9-chrome-c/d"), 40);
+  touch(f.put("lines/busy/.r9-chrome-d/d"), 40);
+  touch(f.put("lines/busy/history/.r9-chrome-h/d"), 40);
+  const state = JSON.parse(fs.readFileSync(f.task + "/task-state.json", "utf8"));
+  state.reports = [{ id: "r", evidence: ["lines/busy/.r9-chrome-d"] }];
+  fs.writeFileSync(f.task + "/task-state.json", JSON.stringify(state));
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), ["lines/busy/.r9-chrome-a"]);
+  assert.match(plan.candidates[0].why, /瀏覽器 profile 閒置 20 天/);
+  const skipped = Object.fromEntries(plan.protectedSkipped.map((s) => [s.rel, s.why]));
+  assert.equal(skipped["lines/busy/.r9-chrome-c"], "內含 keep 標記");
+  assert.equal(skipped["lines/busy/.r9-chrome-d"], "任務狀態引用");
+  assert.equal(skipped["lines/busy/history/.r9-chrome-h"], "保護目錄");
+  assert.ok(plan.skippedLines.some((s) => s.rel === "lines/busy" && /最近 2 天內/.test(s.why)));
+});
+
+test("已登記且未結案的工作線，其 profile 不因自己閒置而成為候選", (t) => {
+  const f = fixture(t);
+  touch(f.put("lines/open/.r9-chrome-a/d"), 90);
+  assert.deepEqual(rels(planTaskClean({ dir: f.task, now: NOW })), []);
+});

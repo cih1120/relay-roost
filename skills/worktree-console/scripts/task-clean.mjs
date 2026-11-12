@@ -129,21 +129,29 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     plan.bytes += bytes;
   };
   const skip = (full, why) => plan.protectedSkipped.push({ rel: unix(path.relative(notes, full)), why });
-  const walk = (current, inherited, why) => {
+  // unregistered: browser profiles are judged by their own newest file; profilesOnly: the rest of the folder is still active.
+  const walk = (current, inherited, why, { unregistered = false, profilesOnly = false } = {}) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name);
-      if (entry.isSymbolicLink()) { if (IMAGE.test(entry.name) || LOG.test(entry.name) || PROFILE.test(entry.name)) skip(full, "符號連結"); continue; }
+      if (entry.isSymbolicLink()) { if (!profilesOnly && (IMAGE.test(entry.name) || LOG.test(entry.name) || PROFILE.test(entry.name))) skip(full, "符號連結"); continue; }
       if (entry.isDirectory()) {
         const guarded = inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null);
         if (PROFILE.test(entry.name)) {
           const reason = guarded ?? (hasKeep(full) ? "內含 keep 標記" : unsure() ?? (referenced(full) ? "任務狀態引用" : null));
           if (reason) { skip(full, reason); continue; }
+          let reasonWhy = `${why}：瀏覽器 profile`;
+          if (unregistered) {
+            const quiet = now - newestMtime(full);
+            if (quiet < days * DAY) continue;
+            const idle = Math.floor(quiet / DAY);
+            reasonWhy = `瀏覽器 profile 閒置 ${idle} 天`;
+          }
           const size = measure(full);
-          add(full, "profile", size.bytes, size.files, `${why}：瀏覽器 profile`);
-        } else walk(full, guarded, why);
+          add(full, "profile", size.bytes, size.files, reasonWhy);
+        } else walk(full, guarded, why, { unregistered, profilesOnly });
         continue;
       }
-      if (!entry.isFile() || !(IMAGE.test(entry.name) || LOG.test(entry.name))) continue;
+      if (profilesOnly || !entry.isFile() || !(IMAGE.test(entry.name) || LOG.test(entry.name))) continue;
       const reason = inherited ?? (PROTECTED_FILE.some((re) => re.test(entry.name)) ? "保護檔名" : unsure() ?? (referenced(full) ? "任務狀態引用" : null));
       if (reason) { skip(full, reason); continue; }
       add(full, IMAGE.test(entry.name) ? "screenshot" : "log", fs.lstatSync(full).size, 1, `${why}：${IMAGE.test(entry.name) ? "截圖" : "日誌"}`);
@@ -160,9 +168,14 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     if (!within(notes, real)) { plan.skippedLines.push({ rel, why: "在任務資料夾之外" }); continue; }
     if (!line) {
       // Folder names are hand-picked and rarely match a registered line, so an unregistered folder is judged by its newest file.
-      const idle = Math.floor((now - newestMtime(full)) / DAY);
-      if (now - newestMtime(full) < days * DAY) { plan.skippedLines.push({ rel, why: `未登記工作線，最近 ${Math.max(idle, 0)} 天內有檔案更動` }); continue; }
-      walk(full, null, `未登記工作線，資料夾閒置 ${idle} 天`);
+      const quiet = now - newestMtime(full);
+      const idle = Math.floor(quiet / DAY);
+      if (quiet < days * DAY) {
+        plan.skippedLines.push({ rel, why: `未登記工作線，最近 ${Math.max(idle, 0)} 天內有檔案更動` });
+        walk(full, null, "", { unregistered: true, profilesOnly: true });
+        continue;
+      }
+      walk(full, null, `未登記工作線，資料夾閒置 ${idle} 天`, { unregistered: true });
       continue;
     }
     if (line.status !== "closed") { plan.skippedLines.push({ rel, why: "尚未結案" }); continue; }
