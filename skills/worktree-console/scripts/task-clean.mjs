@@ -40,6 +40,19 @@ function hasKeep(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).some((entry) => KEEP.test(entry.name) || (entry.isDirectory() && hasKeep(path.join(dir, entry.name))));
 }
 
+const MD_LIMIT = 4 * 1048576;
+
+function markdownIn(dir, out = []) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory() && !entry.isSymbolicLink()) markdownIn(full, out);
+    else if (entry.isFile() && /\.md$/i.test(entry.name)) { try { if (fs.statSync(full).size <= MD_LIMIT) out.push(fs.readFileSync(full, "utf8")); } catch {} }
+  }
+  return out;
+}
+
 /** Read-only: what a clean would move, and why everything else stays. */
 export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}) {
   const plan = { dir, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
@@ -48,7 +61,11 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
   const found = readState(notes);
   if (!found || !Array.isArray(found.state.lines)) { plan.unsupported = "沒有 task-state.json，無法判定工作線結案時間，整個任務略過。"; return plan; }
   const blob = JSON.stringify(found.state);
-  const referenced = (full) => [unix(path.relative(notes, full)), unix(path.relative(found.root, full)), full].some((ref) => ref && !ref.startsWith("..") && blob.includes(ref));
+  // A file named in the task's README, board.md or a note under its own line folder is still in use by that text.
+  const taskDocs = fs.readdirSync(notes).filter((name) => /^(readme.*|board)\.md$/i.test(name)).map((name) => { try { return fs.readFileSync(path.join(notes, name), "utf8"); } catch { return ""; } }).join("\n");
+  let lineDocs = "";
+  const referenced = (full) => [unix(path.relative(notes, full)), unix(path.relative(found.root, full)), full].some((ref) => ref && !ref.startsWith("..") && blob.includes(ref))
+    || [unix(path.relative(notes, full)), path.basename(full)].some((ref) => taskDocs.includes(ref) || lineDocs.includes(ref));
   const linesRoot = path.join(notes, "lines");
   let folders = [];
   try { folders = fs.readdirSync(linesRoot, { withFileTypes: true }); } catch {}
@@ -94,6 +111,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS } = {}
     if (!Number.isFinite(closed)) { plan.skippedLines.push({ rel, why: "已結案但沒有可用的結案時間，無法判定" }); continue; }
     const age = Math.floor((now - closed) / DAY);
     if (now - closed < days * DAY) { plan.skippedLines.push({ rel, why: `結案才 ${age} 天，未滿 ${days} 天` }); continue; }
+    lineDocs = markdownIn(full).join("\n");
     walk(full, null, `工作線 ${line.id} 結案 ${age} 天`);
   }
   return plan;

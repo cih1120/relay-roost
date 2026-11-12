@@ -260,3 +260,15 @@ test("排程失敗不外洩例外：任務資料夾壞掉或狀態檔損壞照�
   assert.deepEqual(cleanupTick({ task: path.join(f.root, "nope"), env: f.env, now: NOW }), []);
   assert.doesNotThrow(() => cleanupTick({ task: f.task, env: { ...f.env, WORKTREE_CONSOLE_HOME: "/dev/null/x" }, now: NOW }));
 });
+
+test("README、board.md 或該線報告文字提到的檔名與相對路徑算引用中，不成為候選", (t) => {
+  const f = fixture(t);
+  f.put("lines/old/report.md", "截圖 shots/a.png 見上");
+  f.put("lines/old/shots/a.png"); f.put("lines/old/shots/b.png"); f.put("lines/old/c.png"); f.put("lines/old/d.log"); f.put("lines/old/plain.png");
+  f.put("README.md", "詳見 c.png");
+  f.put("board.md", "| 線 | lines/old/d.log |");
+  const plan = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(plan), ["lines/old/plain.png", "lines/old/shots/b.png"]);
+  const skipped = Object.fromEntries(plan.protectedSkipped.map((s) => [s.rel, s.why]));
+  assert.equal(skipped["lines/old/shots/a.png"], "任務狀態引用");
+});
