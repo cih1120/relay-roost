@@ -73,7 +73,7 @@ function markdownIn(dir, out = { texts: [], oversized: false }) {
 }
 
 const decoded = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run); } catch { return run; } });
-const forms = (text) => [...new Set([text, decoded(text)].flatMap((t) => [t, t.normalize("NFC"), t.normalize("NFD")]))];
+const forms = (text) => [...new Set([text, decoded(text)].map((t) => t.normalize("NFC")))];
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
