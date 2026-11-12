@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import { taskIdentity } from "./commander-scope.mjs";
 
 export const CLOSED_DAYS = 14;
@@ -197,10 +198,19 @@ const manifestFile = (id, env) => path.join(homeDir(env), "cleanups", `${id}.jso
 const stamp = (now) => new Date(now).toISOString().replace(/[-:.]/g, "");
 const ID = /^\d{8}T\d{9}Z$/;
 
+function digest(file) {
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(1 << 20);
+  const fd = fs.openSync(file, "r");
+  try { for (let n; (n = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0;) hash.update(buffer.subarray(0, n)); }
+  finally { fs.closeSync(fd); }
+  return hash.digest("hex");
+}
+
 function signature(target) {
   const stat = fs.lstatSync(target);
   if (stat.isSymbolicLink()) return [`L ${fs.readlinkSync(target)}`];
-  if (!stat.isDirectory()) return [`F ${stat.size}`];
+  if (!stat.isDirectory()) return [`F ${stat.size} ${digest(target)}`];
   return fs.readdirSync(target).sort().flatMap((name) => signature(path.join(target, name)).map((line) => `${name}/${line}`));
 }
 

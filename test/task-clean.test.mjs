@@ -153,6 +153,21 @@ test("跨磁碟（EXDEV）先複製核對，核對通過才移除原檔；核對
   assert.equal(fs.readFileSync(path.join(g.task, "lines/old/a.png"), "utf8"), "AAA");
 });
 
+test("跨磁碟複製後內容被換成同樣大小的別的內容，核對失敗、原檔保留", async (t) => {
+  const { applyClean } = await import("../skills/worktree-console/scripts/task-clean.mjs");
+  const g = fixture(t);
+  g.put("lines/old/a.png", "AAA");
+  const plan = planTaskClean({ dir: g.task, now: NOW });
+  const exdev = () => { throw Object.assign(new Error("cross"), { code: "EXDEV" }); };
+  const fsMod = await import("node:fs");
+  const original = fsMod.default.cpSync;
+  fsMod.default.cpSync = (from, to, opts) => { original(from, to, opts); fsMod.default.writeFileSync(to, "BBB"); };
+  try {
+    assert.equal(applyClean(plan, { env: g.env, now: NOW, io: { rename: exdev } }).failed.length, 1);
+  } finally { fsMod.default.cpSync = original; }
+  assert.equal(fs.readFileSync(path.join(g.task, "lines/old/a.png"), "utf8"), "AAA");
+});
+
 function ownFixture(t) {
   const f = fixture(t);
   const transcripts = path.join(f.root, "logs", "transcripts");
