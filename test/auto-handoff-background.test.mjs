@@ -269,3 +269,16 @@ test("背景工作清單只用 description，不把 command 或 prompt 抄進交
   fs.writeFileSync(file, [user("做事"), bare].map((e) => JSON.stringify(e)).join("\n") + "\n");
   assert.deepEqual(backgroundItems(file).map((item) => item.label), [""]);
 });
+
+test("中控台的 watch.mjs 監看不算背景工作：只有它在跑時照常交棒，另有背景 Bash 時仍延後", async () => {
+  const watcher = assistant([{ type: "tool_use", id: "toolu_w", name: "Bash", input: { description: "監看", command: "node /x/skills/worktree-console/scripts/watch.mjs --takeover", run_in_background: true } }], 400_000);
+  const only = rig(base(watcher), { config: ON });
+  const { closed } = await only.handoff();
+  assert.ok(closed);
+  const both = rig(base(watcher, launch("Bash", "toolu_b2")), { config: ON });
+  assert.equal(both.run().json, null);
+  assert.equal(both.event().background, 1);
+  const other = assistant([{ type: "tool_use", id: "toolu_o", name: "Bash", input: { description: "別的", command: "node ./my/watch.mjs", run_in_background: true } }], 400_000);
+  const unrelated = rig(base(other), { config: ON });
+  assert.equal(unrelated.run().json, null, "another project's watch.mjs is still background work");
+});

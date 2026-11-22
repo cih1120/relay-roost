@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handoffHome, interactive, measure, readConfig, readEntries, readJson, throwaway, truthy } from "./auto-handoff.mjs";
+import { handoffHome, handoffLimit, interactive, measure, readConfig, readEntries, readJson, throwaway, truthy } from "./auto-handoff.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const DEFAULT_BANDS = [30, 50, 70];
@@ -37,8 +37,8 @@ export function crossing(bands, percent, notified = []) {
   return { notified: reached, top: fresh.length > 0 ? fresh[fresh.length - 1] : null };
 }
 
-export function noticeText(m, handoffRatio) {
-  const handoff = handoffRatio ? `自動交棒門檻 ${Math.round(handoffRatio * 100)}%，到了會要你寫交棒說明。` : "";
+export function noticeText(m, handoffAt) {
+  const handoff = handoffAt ? `自動交棒門檻 ${Math.round(handoffAt).toLocaleString("en-US")} tokens，到了會要你寫交棒說明。` : "";
   return `（中控台自動訊息，不是使用者的新指令）context 已用 ${m.percent}%（${m.used.toLocaleString("en-US")} / ${m.window.toLocaleString("en-US")} tokens）。${handoff}只是讓你知道用量，不用回覆這則訊息，照原本的工作繼續；用量越高，越該先收斂手上的步驟並把進度寫下來。`;
 }
 
@@ -61,8 +61,8 @@ function postToolOrPrompt(event, input) {
   writeAtomic(stateFile(session), { ...m, at: new Date().toISOString(), size, notified });
   if (top === null) return;
   const cfg = readConfig();
-  const handoffRatio = cfg.enabled === true && interactive(entries) ? cfg.ratio : null;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: noticeText(m, handoffRatio) } }));
+  const handoffAt = cfg.enabled === true && interactive(entries) ? handoffLimit(cfg, m.window) : null;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: noticeText(m, handoffAt) } }));
 }
 
 function newestState() {

@@ -274,20 +274,24 @@ test("--summary over 22 cells is stored in full with a clipped panel copy", (t) 
 
 test("item add refuses an open same-titled sibling with DUPLICATE_TITLE naming its id; --allow-duplicate forces it", (t) => {
   const task = makeTask(t);
+  const add = (...extra) => cli(task, ["item", "add", "--criterion", "完成", "--next", "執行工作", ...extra]);
+  assert.equal(add("--group-title", "大項甲", "--title", "工作 x", "--id", "x").status, 0);
+  const group = task.state().items.find((item) => item.id === "x").parentId;
   const file = path.join(task.root, "task-state.json");
   const before = fs.readFileSync(file);
-  const resend = cli(task, ["item", "add", "--title", " 工作 leaf-a", "--criterion", "完成", "--next", "執行工作"]);
+  const resend = add("--title", " 工作 x", "--parent", group);
   assert.equal(resend.status, 1);
   assert.equal(resend.json.code, "DUPLICATE_TITLE");
-  assert.match(resend.json.message, /leaf-a.*--allow-duplicate/);
+  assert.match(resend.json.message, /x）.*--allow-duplicate/);
   assert.deepEqual(fs.readFileSync(file), before);
-  const forced = cli(task, ["item", "add", "--title", "工作 leaf-a", "--criterion", "完成", "--next", "執行工作", "--allow-duplicate"]);
+  const forced = add("--title", "工作 x", "--parent", group, "--allow-duplicate");
   assert.equal(forced.status, 0, forced.stdout + forced.stderr);
-  assert.equal(task.state().items.filter((item) => item.title === "工作 leaf-a").length, 2);
-  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1", "--group"]).status, 0);
-  assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作", "--parent", "g1"]).status, 0, "another parent");
-  assert.equal(cli(task, ["item", "cancel", "--id", "leaf-b", "--reason", "不做"]).status, 0);
-  assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作"]).status, 0, "the old one is cancelled");
+  assert.equal(task.state().items.filter((item) => item.title === "工作 x").length, 2);
+  assert.equal(cli(task, ["item", "add", "--title", "大項乙", "--id", "g2", "--group"]).status, 0);
+  assert.equal(add("--title", "工作 y", "--id", "y", "--parent", "g2").status, 0);
+  assert.equal(add("--title", "工作 y", "--parent", group).status, 0, "another parent");
+  assert.equal(cli(task, ["item", "cancel", "--id", "y", "--reason", "不做"]).status, 0);
+  assert.equal(add("--title", "工作 y", "--parent", "g2").status, 0, "the old one is cancelled");
 });
 
 // An add that forgot --criterion used to leave an empty group no one closes (ten of them on the fork task, 10-25).
@@ -327,14 +331,99 @@ test("--group-title adds a group and its first leaf in one revision; a duplicate
   assert.equal(task.state().items.filter((item) => item.title === "面板改善").length, 1);
 });
 
-test("a leaf added outside any group is added with a reminder listing the open groups", (t) => {
+test("a leaf without --parent or --group-title is refused with the open groups and the exact form, and writes nothing", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["item", "add", "--title", "大項甲", "--id", "g1", "--group"]).status, 0);
-  const loose = cli(task, ["item", "add", "--title", "獨立小項", "--criterion", "ok", "--next", "做"]);
-  assert.equal(loose.status, 0, loose.stdout + loose.stderr);
-  assert.match(loose.stderr, /提醒（照樣新增）：這個小項沒有掛在大項底下[\s\S]*g1  大項甲/);
-  const grouped = cli(task, ["item", "add", "--title", "掛好的", "--criterion", "ok", "--next", "做", "--parent", "g1"]);
-  assert.equal(grouped.stderr, "");
+  const before = task.state();
+  for (const args of [["item", "add", "--title", "獨立小項", "--criterion", "ok", "--next", "做"],
+    ["run", "start", "--new-item", "--title", "獨立小項", "--criterion", "ok", "--next", "做", "--executor", "codex:w1"]]) {
+    const loose = cli(task, args);
+    assert.equal(loose.status, 1, loose.stdout + loose.stderr);
+    assert.equal(loose.json.code, "GROUP_REQUIRED");
+    assert.match(loose.json.message, /沒有寫入[\s\S]*--group-title <大項> --title <小項>[\s\S]*g1  大項甲/);
+    assert.deepEqual(task.state(), before);
+  }
+  assert.equal(cli(task, ["item", "add", "--title", "掛好的", "--criterion", "ok", "--next", "做", "--parent", "g1"]).status, 0);
+});
+
+test("a root leaf is refused through a --file envelope too, and a leaf cannot be moved out of its group", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["item", "add", "--title", "大項甲", "--id", "g1", "--group"]).status, 0);
+  const file = path.join(task.root, "add.json");
+  fs.writeFileSync(file, JSON.stringify({ commandId: "c1", expectedRevision: task.state().revision, actor: { host: "t", id: "t" },
+    data: { kind: "leaf", title: "檔案小項", nextAction: "做", sourceRef: "README.md", order: 9, completionPolicy: [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }] } }));
+  assert.equal(cli(task, ["item", "add", "--file", file]).json.code, "GROUP_REQUIRED");
+  assert.equal(cli(task, ["item", "add", "--title", "掛好的", "--id", "l1", "--criterion", "ok", "--next", "做", "--parent", "g1"]).status, 0);
+  const move = path.join(task.root, "move.json");
+  fs.writeFileSync(move, JSON.stringify({ commandId: "c2", expectedRevision: task.state().revision, actor: { host: "t", id: "t" }, data: { id: "l1", parentId: null, order: 0 } }));
+  assert.equal(cli(task, ["item", "move", "--file", move]).json.code, "GROUP_REQUIRED");
+  assert.equal(task.state().items.find((item) => item.id === "l1").parentId, "g1");
+});
+
+test("a leaf an answer creates goes under its question's group, else into one 未分組 group, never refused", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["item", "add", "--group-title", "大項甲", "--title", "既有", "--id", "l1", "--criterion", "ok", "--next", "做"]).status, 0);
+  const group = task.state().items.find((item) => item.id === "l1").parentId;
+  const leaf = (title) => ({ command: "item add", data: { kind: "leaf", title, nextAction: "做", sourceRef: "README.md", order: 0, completionPolicy: [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }] } });
+  const answer = (id, item, title) => {
+    assert.equal(cli(task, ["question", "ask", "--text", `題 ${id}`, "--option", "好", "--id", id, ...(item ? ["--item", item] : [])]).status, 0);
+    const file = path.join(task.root, `${id}.json`);
+    fs.writeFileSync(file, JSON.stringify({ commandId: `a-${id}`, expectedRevision: task.state().revision, actor: { host: "t", id: "t" }, data: { id, answer: "好", operations: [leaf(title)] } }));
+    const result = cli(task, ["question", "answer", "--file", file]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return task.state().items.find((item) => item.title === title);
+  };
+  assert.equal(answer("q1", "l1", "跟著題目").parentId, group);
+  const loose = answer("q2", null, "沒有歸屬");
+  const bucket = task.state().items.find((item) => item.id === loose.parentId);
+  assert.deepEqual([bucket.kind, bucket.title], ["group", "未分組"]);
+  assert.equal(answer("q3", null, "也沒有歸屬").parentId, bucket.id, "one 未分組 group, reused");
+});
+
+test("item regroup previews by line, then 【】 tag, then 未分組, writes only with --yes and never touches finished items", (t) => {
+  const task = makeTask(t, { leaves: [] });
+  const policy = [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }];
+  const state = task.state();
+  state.lines = [...(state.lines ?? []), { id: "ln", label: "結帳歷史" }];
+  let order = 1;
+  const leaf = (id, title, extra = {}) => ({ id, kind: "leaf", title, status: "queued", order: order++, nextAction: "做", sourceRef: "README.md", attemptId: `a-${id}`, specRevision: 1, blockedBy: [], completionPolicy: policy, ...extra });
+  state.items.push({ id: "g0", kind: "group", title: "結帳 API", status: "queued", order: 0, nextAction: "依各小項執行", sourceRef: "README.md", attemptId: "a-g0", specRevision: 1, blockedBy: [] });
+  state.items.push(leaf("by-line", "【其他】有線的", { lineId: "ln" }), leaf("by-tag", "【結帳 API】補欄位"), leaf("new-tag", "【報表】匯出"), leaf("plain", "沒標記"), leaf("done", "【報表】已完成", { status: "done" }));
+  fs.writeFileSync(path.join(task.root, "task-state.json"), JSON.stringify(state));
+  const before = fs.readFileSync(path.join(task.root, "task-state.json"), "utf8");
+  const preview = cli(task, ["item", "regroup"]);
+  assert.equal(preview.status, 0, preview.stdout + preview.stderr);
+  assert.match(preview.stdout, /預覽（沒有寫入）：4 個未掛大項的未完成小項 → 4 個大項/);
+  assert.match(preview.stdout, /【結帳 API】沿用 g0（標題【】）· 1 項\n  by-tag  【結帳 API】補欄位 → 補欄位/);
+  assert.match(preview.stdout, /【結帳歷史】新建（工作線）· 1 項\n  by-line  【其他】有線的\n/);
+  assert.match(preview.stdout, /【未分組】新建（無來源）· 1 項/);
+  assert.equal(fs.readFileSync(path.join(task.root, "task-state.json"), "utf8"), before);
+  const applied = cli(task, ["item", "regroup", "--yes"]);
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  const after = task.state();
+  const at = (id) => after.items.find((item) => item.id === id);
+  const groupOf = (id) => at(at(id).parentId);
+  assert.deepEqual([groupOf("by-line").title, groupOf("by-tag").id, at("by-tag").title, groupOf("new-tag").title, at("new-tag").title, groupOf("plain").title],
+    ["結帳歷史", "g0", "補欄位", "報表", "匯出", "未分組"]);
+  assert.equal(at("done").parentId, undefined);
+  assert.equal(at("done").title, "【報表】已完成");
+  assert.match(cli(task, ["item", "regroup"]).stdout, /沒有未掛大項的未完成小項/);
+});
+
+test("item regroup keeps the leaves' order and sends an empty 【】 tag to 未分組", (t) => {
+  const task = makeTask(t, { leaves: [] });
+  const policy = [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }];
+  const state = task.state();
+  const leaf = (id, title, order) => ({ id, kind: "leaf", title, status: "queued", order, nextAction: "做", sourceRef: "README.md", attemptId: `a-${id}`, specRevision: 1, blockedBy: [], completionPolicy: policy });
+  state.items.push(leaf("second", "第二", 5), leaf("first", "第一", 2), leaf("blank", "【 】空標籤", 7));
+  fs.writeFileSync(path.join(task.root, "task-state.json"), JSON.stringify(state));
+  const applied = cli(task, ["item", "regroup", "--yes"]);
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  const after = task.state();
+  const at = (id) => after.items.find((item) => item.id === id);
+  assert.equal(at(at("blank").parentId).title, "未分組");
+  assert.equal(at("blank").title, "【 】空標籤");
+  assert.deepEqual(["first", "second", "blank"].map((id) => at(id).order), [0, 1, 2]);
 });
 
 test("a leaf item add without --next is refused with the full form", (t) => {
@@ -364,14 +453,17 @@ test("run start --new-item adds the leaf and starts its run in one revision", (t
 
 test("run start --new-item that fails leaves no item; it refuses --item, a missing --next and a duplicate title", (t) => {
   const task = makeTask(t);
+  assert.equal(cli(task, ["item", "add", "--group-title", "大項甲", "--title", "既有", "--id", "x", "--criterion", "c", "--next", "n"]).status, 0);
+  const group = task.state().items.find((item) => item.id === "x").parentId;
   const file = path.join(task.root, "task-state.json");
   const before = fs.readFileSync(file);
   const cases = [
-    [["--title", "修登入", "--criterion", "c", "--next", "n", "--mode", "沒有這種模式"], "INVALID_STATE"],
+    [["--title", "修登入", "--criterion", "c", "--next", "n"], "GROUP_REQUIRED"],
+    [["--title", "修登入", "--criterion", "c", "--next", "n", "--group-title", "大項", "--mode", "沒有這種模式"], "INVALID_STATE"],
     [["--title", "修登入", "--criterion", "c", "--next", "n", "--item", "leaf-a"], "INVALID_COMMAND"],
     [["--title", "修登入", "--criterion", "c"], "NEXT_REQUIRED"],
     [["--title", "修登入", "--next", "n"], "INVALID_COMMAND"],
-    [["--title", "工作 leaf-a", "--criterion", "c", "--next", "n"], "DUPLICATE_TITLE"],
+    [["--title", "既有", "--criterion", "c", "--next", "n", "--parent", group], "DUPLICATE_TITLE"],
   ];
   for (const [args, code] of cases) {
     const result = cli(task, ["run", "start", "--new-item", ...args]);
@@ -404,11 +496,22 @@ test("a reduced task keeps the core ★: a rejected report stays unread until ac
   assert.equal(taskStateView(state).reports[0].unread, true);
 });
 
-test("a reduced task applies the same --criterion rule and asks to upgrade for --group-title", (t) => {
+test("a reduced task applies the same --criterion and group rules (flags, --file, item move) and asks to upgrade for --group-title", (t) => {
   const task = makeTask(t, { upgraded: false });
   const before = fs.readFileSync(path.join(task.root, "task-state.json"));
   assert.equal(cli(task, ["item", "add", "--title", "空"]).json.code, "CRITERION_REQUIRED");
+  assert.equal(cli(task, ["item", "add", "--title", "小項", "--criterion", "C", "--next", "N"]).json.code, "GROUP_REQUIRED");
   assert.equal(cli(task, ["item", "add", "--title", "小項", "--criterion", "C", "--next", "N", "--group-title", "大項"]).json.code, "UPGRADE_REQUIRED");
   assert.deepEqual(fs.readFileSync(path.join(task.root, "task-state.json")), before);
-  assert.equal(cli(task, ["item", "add", "--title", "大項", "--group"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--group", "--id", "g1"]).status, 0);
+  const file = path.join(task.root, "add.json");
+  fs.writeFileSync(file, JSON.stringify({ commandId: "c1", expectedRevision: task.state().revision, actor: { host: "t", id: "t" },
+    data: { kind: "leaf", title: "檔案小項", nextAction: "做", sourceRef: "README.md", order: 9, completionPolicy: [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }] } }));
+  assert.equal(cli(task, ["item", "add", "--file", file]).json.code, "GROUP_REQUIRED");
+  assert.equal(cli(task, ["item", "add", "--title", "掛好的", "--id", "l1", "--criterion", "C", "--next", "N", "--parent", "g1"]).status, 0);
+  const moved = cli(task, ["item", "move", "--id", "l1", "--order", "3"]);
+  assert.equal(moved.json.code, "GROUP_REQUIRED");
+  assert.match(moved.json.message, /同一個大項裡排序也要帶它的 --parent/);
+  assert.equal(task.state().items.find((item) => item.id === "l1").parentId, "g1");
+  assert.equal(cli(task, ["item", "move", "--id", "l1", "--order", "3", "--parent", "g1"]).status, 0);
 });

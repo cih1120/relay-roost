@@ -7,6 +7,8 @@ const STARTERS = new Set(["Agent", "Task", "Bash"]);
 const TERMINAL = new Set(["completed", "failed", "killed", "stopped"]);
 const NOTIFICATION = /<task-notification>[\s\S]*?<\/task-notification>/g;
 
+// The console's watcher never finishes on its own, and the successor re-arms it with --takeover; it does not hold a handoff.
+const isWatcher = (b) => b.name === "Bash" && /worktree-console\/scripts\/watch\.mjs\b/.test(String(b.input?.command ?? ""));
 const flag = (v) => v === true || (typeof v === "string" && /^(1|true|yes|on)$/i.test(v.trim()));
 
 // Raw pass-through for extraConfig; the env override wins in both directions.
@@ -50,7 +52,7 @@ export function backgroundItems(file) {
     const content = entry?.type === "assistant" ? entry.message?.content : null;
     if (Array.isArray(content)) {
       for (const b of content) {
-        if (b?.type === "tool_use" && b.id && STARTERS.has(b.name) && flag(b.input?.run_in_background)) {
+        if (b?.type === "tool_use" && b.id && STARTERS.has(b.name) && flag(b.input?.run_in_background) && !isWatcher(b)) {
           running.set(b.id, { id: b.id, tool: b.name, label: String(b.input?.description ?? "").replace(/\s+/g, " ").slice(0, 120) });
         }
       }

@@ -155,19 +155,28 @@ function crosses(model, below, above, config = ON) {
   return res.reason;
 }
 
-test("門檻 200k 上限：80k 以下不動作，以上擋下並要求寫交棒說明到指定檔", () => {
+test("200k 視窗：比例比上限小，80k 以下不動作，以上擋下並要求寫交棒說明到指定檔", () => {
   const reason = crosses(HAIKU, 79_000, 81_000);
-  assert.match(reason, /門檻 40%，上限 200,000 tokens/);
+  assert.match(reason, /門檻 80,000 tokens：視窗 40% 與上限 250,000 取小，視窗 200,000 tokens/);
 });
 
-test("門檻 1M 上限：400k 以下不動作，以上擋下並要求寫交棒說明到指定檔", () => {
-  const reason = crosses(OPUS, 399_000, 401_000);
-  assert.match(reason, /門檻 40%，上限 1,000,000 tokens/);
+test("1M 視窗：40% 是 400k，但上限 250k 先到；250k 以下不動作，以上擋下", () => {
+  const reason = crosses(OPUS, 249_000, 251_000);
+  assert.match(reason, /門檻 250,000 tokens：視窗 40% 與上限 250,000 取小，視窗 1,000,000 tokens/);
 });
 
-test("比例改成 30%：200k 門檻變 60k、1M 門檻變 300k；ratio 指令接受 0.3 與 30", () => {
+test("設定 cap：上限調高後 1M 視窗回到比例門檻 400k；無效值退回預設 250k", () => {
+  const reason = crosses(OPUS, 399_000, 401_000, { enabled: true, cap: 500_000 });
+  assert.match(reason, /門檻 400,000 tokens：視窗 40% 與上限 500,000 取小/);
+  crosses(OPUS, 249_000, 251_000, { enabled: true, cap: -1 });
+  const s = scenario([], { config: { enabled: true, cap: 500_000 } });
+  const status = spawnSync(process.execPath, [hook, "status"], { encoding: "utf8", env: { ...process.env, AUTO_HANDOFF_HOME: s.home } });
+  assert.match(status.stdout, /絕對上限 500,000 tokens/);
+});
+
+test("比例改成 30%：200k 門檻變 60k、1M 門檻變 300k 但仍被 250k 上限壓住；ratio 指令接受 0.3 與 30", () => {
   crosses(HAIKU, 59_000, 61_000, { enabled: true, ratio: 0.3 });
-  crosses(OPUS, 299_000, 301_000, { enabled: true, ratio: 0.3 });
+  crosses(OPUS, 249_000, 251_000, { enabled: true, ratio: 0.3 });
   const s = scenario([], { config: ON });
   const set = spawnSync(process.execPath, [hook, "ratio", "30"], { encoding: "utf8", env: { ...process.env, AUTO_HANDOFF_HOME: s.home } });
   assert.match(set.stdout, /門檻 30%/);

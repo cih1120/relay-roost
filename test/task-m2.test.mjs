@@ -40,7 +40,8 @@ function setup(t, beforeCleanup = async () => {}) {
   fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify({ schemaVersion: 1, taskId: "task-m2", revision: 0, title: "交棒保護", timezone: "Asia/Taipei", createdAt: now, updatedAt: now, items: [], questions: [], decisions: [], authorizations: [], lines: [], runs: [], reports: [], claims: [], events: [] }));
   let serial = 0;
   const command = (name, data, actor = owner) => executeTaskCommand(root, name, { commandId: `test-${++serial}`, expectedRevision: readTask(root).revision, actor, data });
-  command("item add", { id: "leaf", kind: "leaf", title: "驗證交棒", order: 0, nextAction: "執行工作", sourceRef: "spec.md", completionPolicy: [{ criterion: "符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }] });
+  command("item add", { id: "group", kind: "group", title: "交棒大項", order: 0, nextAction: "依各小項執行", sourceRef: "spec.md" });
+  command("item add", { id: "leaf", kind: "leaf", parentId: "group", title: "驗證交棒", order: 0, nextAction: "執行工作", sourceRef: "spec.md", completionPolicy: [{ criterion: "符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }] });
   const request = { owner, role: "commander", sourceGeneration: 0, requestId: "shared-handoff", reason: "接續任務" };
   const start = (mode = "session-bound") => command("run start", { id: "run", itemId: "leaf", mode, owner, executor: mode === "independent" ? executor : owner, hostIds: { pane: "old:pane", session: owner.id, socket: "/tmp/synthetic.sock", scope: "test" } });
   return { root, command, request, start };
@@ -89,7 +90,7 @@ test("M2 新 owner 確認後拒絕舊 owner 改隊列", (t) => {
   confirmed(root, request);
   assert.throws(() => command("item update", { id: "leaf", changes: { nextAction: "舊指令" } }), { code: "OWNER_RETIRED" });
   command("item update", { id: "leaf", changes: { nextAction: "新指令" } }, successor);
-  assert.equal(readTask(root).items[0].nextAction, "新指令");
+  assert.equal(readTask(root).items.find((item) => item.id === "leaf").nextAction, "新指令");
 });
 
 test("M2 獨立 run 在 owner 換代後仍可提交 M1 報告", (t) => {
@@ -97,7 +98,7 @@ test("M2 獨立 run 在 owner 換代後仍可提交 M1 報告", (t) => {
   start("independent");
   const durable = JSON.parse(fs.readFileSync(path.join(root, "runs/run/request.json"), "utf8"));
   assert.deepEqual(durable.owner, owner);
-  assert.equal(durable.attemptId, readTask(root).items[0].attemptId);
+  assert.equal(durable.attemptId, readTask(root).items.find((item) => item.id === "leaf").attemptId);
   confirmed(root, request);
   const result = command("run submit", { id: "run", outcome: "success", evidence: [], review: { reviewer: "使用者", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } }, executor);
   assert.equal(result.result.status, "review");
@@ -427,7 +428,7 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
   const state = readTask(root);
   assert.equal(state.runs[0].status, "completed");
   assert.equal(state.reports[0].history, false);
-  assert.equal(state.items[0].status, "review");
+  assert.equal(state.items.find((item) => item.id === "leaf").status, "review");
   assert.equal(fs.readFileSync(path.join(root, "result.txt"), "utf8"), "交付結果");
   assert.equal(JSON.parse(fs.readFileSync(path.join(host, "state.json"))).panes.length, 1);
 });
@@ -594,7 +595,7 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
       fs.writeFileSync(acceptance, JSON.stringify({ commandId: "驗收補收結果", expectedRevision: readTask(root).revision, actor: successor, data: { id: "補收報告", by: "owner" } }));
       const accepted = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "report", "accept", `--dir=${root}`, `--file=${acceptance}`], { env, encoding: "utf8" });
       assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
-      assert.equal(readTask(root).items[0].status, "done");
+      assert.equal(readTask(root).items.find((item) => item.id === "leaf").status, "done");
     }
     fs.rmSync(path.join(root, ".console", "inbox"));
   }

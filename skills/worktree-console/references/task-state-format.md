@@ -9,7 +9,7 @@
 Fork schema 透過具名的 `validateFields`／`displayLimit`／`extraCollections` 呼叫同一驗證流程；store 接受 `validate`，generated 接受 `boardPrefix`／`extraFiles`，不載入擴充模組。
 Fork commands 保留 queue owner、durable run 與 claim 命令，item／report 操作委派同一核心，不複製完成演算法。
 
-三步：`task-mode enable --todo-graph` → `task-new <名稱>` 並由 agent 執行 `task item add` → `task-todos`。
+三步：`task-mode enable --todo-graph` → `task-new <名稱>` 並由 agent 執行 `task item add`（小項一定掛在大項下）→ `task-todos`。
 任務模式的 `task-todos --dir <資料夾>` 與 `--dir=<資料夾>` 都覆蓋目前綁定；重複指定取最後值，依該目錄的正本選核心或 fork 執行器。Fork 保留執行異常並補收 durable 結果；生成或收集失敗將原因輸出 stderr，退出碼為 2。
 新任務只有 README、task-state、`.console/config.json` 與生成 board；不預建工作線或待答／決策台帳。
 Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduced 狀態補成完整 fork 形狀（questions／decisions／authorizations／lines／runs／claims 補 `[]`），commandId `task-upgrade:<taskId>:<revision>`；已是完整形狀時重跑不再寫入（有升級紀錄時回 `replay:true`）；違反 fork 限制時列出每項並不寫入，`--check` 只列不寫。

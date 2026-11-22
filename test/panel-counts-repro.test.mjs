@@ -24,7 +24,7 @@ function startedTask(t, mode = "independent") {
   console("task-mode", "enable", "--todo-graph");
   console("task-bind", task.root);
   command("line", "add", "--id", "line-1", "--label", "重現工作線");
-  command("item", "add", "--id", "leaf", "--title", "重現項目", "--criterion", "人工驗收", "--next", "執行重現");
+  command("item", "add", "--id", "leaf", "--group-title", "重現大項", "--title", "重現項目", "--criterion", "人工驗收", "--next", "執行重現");
   command("item", "update", "--id", "leaf", "--line", "line-1");
   command("run", "start", "--item", "leaf", "--id", "run-1", "--executor", "codex:w1", "--mode", mode);
   const model = () => taskBoardModel({ folder: readTaskFolder(task.root) });
@@ -38,13 +38,14 @@ function startedTask(t, mode = "independent") {
     assert.match(board(), /✶ 1 份回報未核對/);
     return report.id;
   };
-  return { ...task, command, model, board, submit };
+  const leafItem = () => task.state().items.find(item => item.id === "leaf");
+  return { ...task, command, model, board, submit, leafItem };
 }
 
 test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應為一", t => {
   const task = startedTask(t);
   assert.equal(task.state().runs[0].status, "running");
-  assert.equal(task.state().items[0].lineId, "line-1");
+  assert.equal(task.leafItem().lineId, "line-1");
   const model = task.model();
   assert.deepEqual(model.buckets.lines.map(line => [line.name, line.state, line.executor]), [["重現工作線", "working", "w1"]]);
   assert.deepEqual(model.buckets.runs.map(run => run.state), ["running"]);
@@ -59,7 +60,7 @@ test("待驗收 run 回報直接 accept 後，board 未核對數應由一降至�
   task.command("report", "accept", "--id", id, "--by", "owner");
   assert.equal(task.state().reports[0].acceptance.status, "accepted");
   assert.equal(task.state().reports[0].ack, true);
-  assert.equal(task.state().items[0].status, "done");
+  assert.equal(task.leafItem().status, "done");
   const board = task.board();
   t.diagnostic(board);
   assert.doesNotMatch(board, /✶ \d+ 份回報未核對/);
@@ -70,11 +71,11 @@ test("待驗收 run 回報先 ack 再 accept，board 未核對數歸零且項目
   const task = startedTask(t);
   const id = task.submit();
   task.command("report", "ack", "--id", id);
-  assert.equal(task.state().items[0].status, "review");
+  assert.equal(task.leafItem().status, "review");
   assert.equal(task.model().unacked, 0);
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
   task.command("report", "accept", "--id", id, "--by", "owner");
-  assert.equal(task.state().items[0].status, "done");
+  assert.equal(task.leafItem().status, "done");
   assert.equal(task.state().reports[0].ack, true);
   assert.equal(task.model().unacked, 0);
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
@@ -98,7 +99,7 @@ for (const { title, hostIds, sessions, self, workers, secondRunner } of [
   test(title, t => {
     const task = startedTask(t);
     if (secondRunner) {
-      task.command("item", "add", "--id", "leaf-2", "--title", "第二個項目", "--criterion", "人工驗收", "--next", "執行重現");
+      task.command("item", "add", "--id", "leaf-2", "--parent", task.leafItem().parentId, "--title", "第二個項目", "--criterion", "人工驗收", "--next", "執行重現");
       task.command("run", "start", "--item", "leaf-2", "--id", "run-2", "--executor", "codex:w2", "--mode", "independent");
     }
     const folder = readTaskFolder(task.root);
@@ -138,7 +139,7 @@ for (const ack of [false, true]) {
     task.command("report", "reject", "--id", id, "--by", "owner", "--reason", "缺少邊界結果");
     assert.equal(task.state().reports[0].acceptance.status, "rejected");
     assert.equal(task.state().reports[0].ack, true);
-    assert.equal(task.state().items[0].status, "blocked");
+    assert.equal(task.leafItem().status, "blocked");
     assert.equal(task.model().unacked, 0);
   });
 }

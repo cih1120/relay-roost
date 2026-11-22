@@ -242,7 +242,7 @@ test("noteInstructions 是可讀檔案的路徑時，接上檔案內容（去掉
 test("status 在設了新鍵時列出它們，沒設時輸出跟原來相同", () => {
   const plain = rig("orca");
   const before = plain.run("status").out;
-  assert.equal(before, `auto-handoff：開啟，門檻 40%（設定檔 ${path.join(plain.home, "config.json")}）`);
+  assert.equal(before, `auto-handoff：開啟，門檻 40%，絕對上限 250,000 tokens（取小；設定檔 ${path.join(plain.home, "config.json")}）`);
   const set = rig("orca", { config: { claudeArgs: ["--model", "opus"], afterNote: "echo hi", noteInstructions: "7. x" } });
   const out = set.run("status").out;
   assert.match(out, /claudeArgs.*--model opus/);

@@ -39,7 +39,8 @@ function world(t) {
   fs.writeFileSync(socket, "");
   const now = new Date().toISOString();
   fs.writeFileSync(path.join(state, "task-state.json"), JSON.stringify({ schemaVersion: 1, taskId: "task-claim-role", revision: 0, title: "交棒分流", timezone: "Asia/Taipei", createdAt: now, updatedAt: now, items: [], questions: [], decisions: [], authorizations: [], lines: [], runs: [], reports: [], claims: [], events: [] }));
-  executeTaskCommand(state, "item add", { commandId: "seed", expectedRevision: 0, actor: stale, data: { id: "leaf", kind: "leaf", title: "交棒", order: 0, nextAction: "執行工作", sourceRef: "spec.md", completionPolicy: [{ criterion: "符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }] } });
+  executeTaskCommand(state, "item add", { commandId: "seed-group", expectedRevision: 0, actor: stale, data: { id: "group", kind: "group", title: "交棒大項", order: 0, nextAction: "依各小項執行", sourceRef: "spec.md" } });
+  executeTaskCommand(state, "item add", { commandId: "seed", expectedRevision: 1, actor: stale, data: { id: "leaf", kind: "leaf", parentId: "group", title: "交棒", order: 0, nextAction: "執行工作", sourceRef: "spec.md", completionPolicy: [{ criterion: "符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }] } });
   const prepared = prepareHandoff(state, { owner: stale, role: "commander", sourceGeneration: 0, requestId: `handoff:${stale.id}`,
     hostIds: { pane: "w1:p24", session: stale.id, socket, scope: "test" } });
   recordHandoff(state, prepared.claim.id, stale, { phase: "unknown", hostIds: { successorPane: "w1:p25" } });

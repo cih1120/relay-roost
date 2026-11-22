@@ -9,6 +9,7 @@ import { executeTaskCommand } from "../skills/worktree-console/scripts/task-comm
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { validateTaskState } from "../skills/worktree-console/scripts/task-schema.mjs";
 
+const leafOf = (state) => state.items.find((item) => item.id === "leaf");
 const actor = { host: "synthetic", id: "測試執行者" };
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 const review = () => ({ reviewer: "使用者", revisitAt: new Date(Date.now() + 86400000).toISOString(), nextAction: "請核對結果" });
@@ -22,7 +23,8 @@ function setup(t) {
   fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify(state));
   let serial = 0;
   const cmd = (command, data) => executeTaskCommand(root, command, { commandId: `command-${++serial}`, expectedRevision: readTask(root).revision, actor, data });
-  const leaf = (policy) => cmd("item add", { id: "leaf", kind: "leaf", title: "合併進 integ", order: 0, nextAction: "合併到 integ", sourceRef: "spec.md", completionPolicy: policy });
+  cmd("item add", { id: "group", kind: "group", title: "合併大項", order: 0, nextAction: "完成小項", sourceRef: "spec.md" });
+  const leaf = (policy) => cmd("item add", { id: "leaf", kind: "leaf", parentId: "group", title: "合併進 integ", order: 0, nextAction: "合併到 integ", sourceRef: "spec.md", completionPolicy: policy });
   const submit = (id, evidence = [], extra = {}) => cmd("report submit", { id, itemId: "leaf", outcome: "success", evidence, ...extra });
   return { root, cmd, leaf, submit };
 }
@@ -60,9 +62,9 @@ test("an unmerged commit is refused and the item is blocked", (t) => {
   task.leaf(policy(r));
   task.submit("r1");
   const state = readTask(task.root, validateTaskState);
-  assert.equal(state.items[0].status, "blocked");
+  assert.equal(leafOf(state).status, "blocked");
   assert.deepEqual(state.reports[0].unmetCriteria, ["feature 已進 integ"]);
-  assert.equal(state.items[0].nextAction, "補足報告中的完成條件");
+  assert.equal(leafOf(state).nextAction, "補足報告中的完成條件");
 });
 
 test("a merged commit completes the item", (t) => {
@@ -73,7 +75,7 @@ test("a merged commit completes the item", (t) => {
   const result = task.submit("r1");
   const state = readTask(task.root, validateTaskState);
   assert.equal(result.result.status, "done");
-  assert.equal(state.items[0].status, "done");
+  assert.equal(leafOf(state).status, "done");
   assert.equal(state.reports[0].acceptance.status, "accepted");
   assert.deepEqual(state.reports[0].unmetCriteria, []);
 });
@@ -85,7 +87,7 @@ test("a squash merge completes only with the named squash commit whose patch mat
   task.leaf(policy(r, { strategy: "squash" }));
   task.submit("r1", [`git:${squash}`]);
   const state = readTask(task.root, validateTaskState);
-  assert.equal(state.items[0].status, "done");
+  assert.equal(leafOf(state).status, "done");
   assert.equal(state.reports[0].acceptance.status, "accepted");
 });
 
@@ -100,7 +102,7 @@ test("a squash commit with a different patch stays unmet", (t) => {
   task.leaf(policy(r, { strategy: "squash" }));
   task.submit("r1", [`git:${unrelated}`]);
   const state = readTask(task.root, validateTaskState);
-  assert.equal(state.items[0].status, "blocked");
+  assert.equal(leafOf(state).status, "blocked");
   assert.deepEqual(state.reports[0].unmetCriteria, ["feature 已進 integ"]);
 });
 
@@ -110,12 +112,12 @@ test("accept re-checks: a branch reset after submit blocks acceptance", (t) => {
   mergeIntoInteg(r);
   task.leaf([...policy(r), { criterion: "人工確認", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }]);
   task.submit("r1", [], { review: review() });
-  assert.equal(readTask(task.root, validateTaskState).items[0].status, "review");
+  assert.equal(leafOf(readTask(task.root, validateTaskState)).status, "review");
   git(r.dir, "checkout", "main");
   git(r.dir, "branch", "-f", "integ", r.base);
   assert.throws(() => task.cmd("report accept", { id: "r1", by: "owner" }), { code: "UNMET_CRITERIA" });
   const state = readTask(task.root, validateTaskState);
-  assert.equal(state.items[0].status, "review");
+  assert.equal(leafOf(state).status, "review");
   assert.equal(state.reports[0].acceptance.status, "pending");
 });
 
@@ -129,7 +131,7 @@ test("a squash merge onto an integ that moved on after the fork point still comp
   const squash = squashIntoInteg(r);
   task.leaf(policy(r, { strategy: "squash" }));
   task.submit("r1", [`git:${squash}`]);
-  assert.equal(readTask(task.root, validateTaskState).items[0].status, "done");
+  assert.equal(leafOf(readTask(task.root, validateTaskState)).status, "done");
 });
 
 test("a named squash commit that is not on the branch stays unmet even when its patch matches", (t) => {
@@ -142,6 +144,6 @@ test("a named squash commit that is not on the branch stays unmet even when its 
   task.leaf(policy(r, { strategy: "squash" }));
   task.submit("r1", [`git:${squash}`]);
   const state = readTask(task.root, validateTaskState);
-  assert.equal(state.items[0].status, "blocked");
+  assert.equal(leafOf(state).status, "blocked");
   assert.deepEqual(state.reports[0].unmetCriteria, ["feature 已進 integ"]);
 });

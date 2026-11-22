@@ -249,19 +249,20 @@ test('Herdr pane 綁定 A 後 task-new B，之後新增項目只落在 B', t => 
   const created = runIn(s, 'w:console', 'task-new', '新任務 B');
   assert.equal(created.status, 0, created.stdout + created.stderr);
   const b = JSON.parse(created.stdout).task;
-  const added = runIn(s, 'w:console', 'task', 'item', 'add', '--id', 'b-item', '--title', 'B 的項目', '--criterion', '驗收');
+  assert.equal(runIn(s, 'w:console', 'task', 'item', 'add', '--id', 'b-group', '--group', '--title', 'B 的大項').status, 0);
+  const added = runIn(s, 'w:console', 'task', 'item', 'add', '--id', 'b-item', '--parent', 'b-group', '--title', 'B 的項目', '--criterion', '驗收');
   assert.equal(added.status, 0, added.stdout + added.stderr);
-  assert.deepEqual(readTask(b).items.map(item => item.id), ['b-item']);
+  assert.deepEqual(readTask(b).items.map(item => item.id), ['b-group', 'b-item']);
   assert.deepEqual(readTask(s.root).items, a.items);
   assert.equal(readTask(s.root).revision, a.revision);
 });
 
 test('兩個無工作線的完成項驗收通過即已核對，board 與 Focus 完成分區均無未核對星號', t => {
   const s = doneStarsScenario(); t.after(s.cleanup);
-  assert.match(s.board(), /✓ 已完成 2(?:\n|$)/);
+  assert.match(s.board(), /✓ 已完成 3(?:\n|$)/);
   assert.doesNotMatch(s.board(), /✶ \d+ 份回報未核對/);
   const done = s.payload.taskBoard.sections.find(section => section.key === 'done');
-  assert.deepEqual(done.cards.map(card => [card.line, card.star]), [[null, 0], [null, 0]]);
+  assert.deepEqual(done.cards.map(card => [card.line, card.star]), [[null, 0], [null, 0], [null, 0]]);
   assert.equal(done.stars, 0);
   assert.equal(s.payload.taskBoard.unacked, 0);
 });
@@ -292,10 +293,11 @@ test('Herdr 每種 task-bind 寫法都只綁定本 pane：-- 與 --json 換到 B
     const bound = runIn(s, 'w:console', 'task-bind', ...spelling);
     assert.equal(bound.status, 0, bound.stdout + bound.stderr);
     assert.equal(JSON.parse(bound.stdout).task, fs.realpathSync(b));
-    const added = runIn(s, 'w:console', 'task', 'item', 'add', '--id', `b-${index}`, '--title', 'B 的項目', '--criterion', '驗收');
+    assert.equal(runIn(s, 'w:console', 'task', 'item', 'add', '--id', `g-${index}`, '--group', '--title', `B 的大項 ${index}`).status, 0);
+    const added = runIn(s, 'w:console', 'task', 'item', 'add', '--id', `b-${index}`, '--parent', `g-${index}`, '--title', 'B 的項目', '--criterion', '驗收');
     assert.equal(added.status, 0, added.stdout + added.stderr);
   }
-  assert.deepEqual(readTask(b).items.map(item => item.id), ['b-0', 'b-1']);
+  assert.deepEqual(readTask(b).items.map(item => item.id), ['g-0', 'b-0', 'g-1', 'b-1']);
   assert.deepEqual(readTask(s.root).items, a.items);
   const rejected = runIn(s, 'w:console', 'task-bind', s.root, '--dir', s.root);
   assert.equal(rejected.status, 1, rejected.stdout);

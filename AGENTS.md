@@ -144,6 +144,7 @@ are English.
 
 - `console.mjs task --help`（或 `task help`、任一 `task …` 帶 `-h`）在找任務之前印 `task-help.mjs` 的指令表，未綁定也可用。
 - 交易鎖只在持有者確認存活（「另一個交易仍在執行」）時重試，共 3 次、間隔 `TASK_LOCK_RETRY_MS`（預設 500ms）；身分不明、回收競爭等其他 LOCKED 立即失敗。重試不改 commandId 與 revision 檢查。測試在 `test/task-help-lock.test.mjs`。
+- 小項一定在大項底下（2026-11-22 Morgan「結構保證：細項必屬大項」）：`item add`／`run start --new-item` 沒有 `--parent`／`--group-title`、`item move` 把小項移到根層，一律 `GROUP_REQUIRED` 不寫入；fork 在 `applyTyped`，精簡版在 `executeCoreOrRename`，旗標、`--file` 都擋。回答題目建立的小項放進該題項目所屬大項，否則放進唯一的「未分組」大項（接在最後），不失敗。`task item regroup` 一次性搬移舊的根層未完成小項（工作線 → 開頭【…】標籤 → 未分組，預設只預覽，`--yes` 才寫，完成與取消不動）。不靠標題規則。測試在 `test/task-commands-records.test.mjs`。
 
 ## Task home (fork)
 
@@ -168,7 +169,8 @@ are English.
 - 新 Claude 以 `-n` 命名；接手確認與全部來源／目的端範圍核對通過後，新 tab 用相同名稱、舊 tab 標為 `（已交接）`。舊 tab label 與改名目標由新鮮 snapshot 解析 pane 所屬 tab，不信任 `HERDR_TAB_ID`；每次改名前重新解析，只有沒有其他 pane 的專屬 tab 才改名。無法核實、共用 tab 或命名失敗只記入交棒 event 的 `namingErrors`，照常交棒。Orca 路徑暫維持原行為。
 - 三個選填設定（`hooks/handoff-config.mjs`，上游檔只留呼叫點）：`claudeArgs`／`AUTO_HANDOFF_CLAUDE_ARGS` 加進新 `claude` 的啟動參數；`afterNote` 在說明與附錄寫完後執行並可改接手指令裡的說明路徑，任何失敗退回原路徑且只記 event（`afterNote.outcome`），不擋交棒；`noteInstructions` 接在要求寫說明的那段話後。全不設時 argv、路徑、文字與加入前逐字相同；`skills/handoff/SKILL.md` 有完整說明。測試在 `test/auto-handoff-config.test.mjs`。
 - 選填 `effortFromNote`／`AUTO_HANDOFF_EFFORT_FROM_NOTE`（邏輯在 `hooks/handoff-config.mjs`）：值是預設 effort；非總指揮的接手者帶 `--effort`，取最終說明的第一行 `Effort:`，無效或缺少時用預設值，並取代 `claudeArgs` 裡的 `--effort`；綁定任務的總指揮維持 `COMMANDER_SUCCESSOR_ARGS`，不改 `claudeArgs`、不記 event。其他接手者 event 記 `effort`／`effortIgnored`。不設時 argv 逐字不變。測試在 `test/auto-handoff-config.test.mjs`。
-- 選填 `waitForBackground`／`AUTO_HANDOFF_WAIT_FOR_BACKGROUND`（邏輯在 `hooks/handoff-background.mjs`）：只對 context 門檻觸發，本 session 還有背景 Agent／Task／Bash（`run_in_background` 且沒有終態 `<task-notification>`）時延後，連續 `waitForBackgroundMax`（預設 20）次後放行；event 記 `deferred`／`background`／`deferrals`／`backgroundWait`。不設時行為不變。測試在 `test/auto-handoff-background.test.mjs`。
+- context 門檻是 `min(ratio × 視窗, cap)`（`handoffLimit`，`cap` 預設 250,000 tokens，2026-11-22 Morgan「250k，監看不擋換手」）；用量提示與交棒說明寫出門檻 tokens。
+- 選填 `waitForBackground`／`AUTO_HANDOFF_WAIT_FOR_BACKGROUND`（邏輯在 `hooks/handoff-background.mjs`）：只對 context 門檻觸發，本 session 還有背景 Agent／Task／Bash（`run_in_background` 且沒有終態 `<task-notification>`）（指令含 `watch.mjs` 的監看不算）時延後，連續 `waitForBackgroundMax`（預設 20）次後放行；event 記 `deferred`／`background`／`deferrals`／`backgroundWait`。不設時行為不變。測試在 `test/auto-handoff-background.test.mjs`。
 
 ## Cleanup (fork)
 

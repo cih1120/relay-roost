@@ -12,7 +12,7 @@ import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -109,7 +109,11 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       for (const op of data.operations ?? []) {
         keys(op, ["command", "data"]);
         if (!["item add", "item update", "item move", "item reopen", "item cancel", "item wait", "item park", "item resume", "decision record"].includes(op.command)) fail("INVALID_COMMAND", "回答只接受項目與決策 typed operations");
-        results.push(typedOperation(root, state, op.command, op.data, now, actor, fault));
+        // A leaf an answer creates is placed, never refused: under its question's item's group, else 未分組.
+        const placed = op.command === "item add" && op.data?.kind === "leaf" && op.data.parentId == null && op.data.group === undefined;
+        const home = placed ? answerGroup(state, question) : null;
+        const order = home?.id ? Math.max(-1, ...state.items.filter((item) => item.parentId === home.id).map((item) => item.order)) + 1 : op.data?.order;
+        results.push(typedOperation(root, state, op.command, placed ? { ...Object.fromEntries(Object.entries(op.data).filter(([key]) => key !== "parentId")), order, ...(home.id ? { parentId: home.id } : { group: home.title }) } : op.data, now, actor, fault));
       }
       if (results.length) question.applied = data.operations.map((op, i) => ({ command: op.command, id: results[i]?.id }));
       question.appliedDigest = operationsDigest(data.operations);
@@ -133,8 +137,27 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
         if (!allowDuplicate) checkDuplicateTitle(state, row);
         return { ...applyTaskOperation(root, state, command, row, now), groupId };
       }
+      if (row.kind === "leaf" && row.parentId === undefined) groupRequired(state, command);
       if (!allowDuplicate) checkDuplicateTitle(state, row);
       return applyTaskOperation(root, state, command, row, now);
+    }
+    case "item regroup": {
+      keys(data, []);
+      const created = new Map();
+      const moved = [];
+      for (const move of regroupPlan(state)) {
+        let groupId = move.groupId ?? created.get(move.group);
+        if (!groupId) {
+          const order = Math.max(-1, ...state.items.filter((item) => item.parentId === undefined).map((item) => item.order)) + 1;
+          groupId = typedOperation(root, state, "item add", { kind: "group", title: move.group, nextAction: "依各小項執行", sourceRef: "item regroup", order }, now, actor, fault).id;
+          created.set(move.group, groupId);
+        }
+        const order = Math.max(-1, ...state.items.filter((item) => item.parentId === groupId).map((item) => item.order)) + 1;
+        applyTaskOperation(root, state, "item move", { id: move.id, parentId: groupId, order }, now);
+        if (move.title !== move.from) applyTaskOperation(root, state, "item update", { id: move.id, changes: { title: move.title } }, now);
+        moved.push({ id: move.id, groupId });
+      }
+      return { moved, groups: [...created.values()] };
     }
     case "run start": {
       keys(data, ["id", "itemId", "newItem", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);
@@ -219,6 +242,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     default:
       if (FORK_COMMANDS.includes(command)) return forkOperation(root, state, command, data, now);
       if (command === "item update" && data?.changes && "lineId" in data.changes) return bindItemLine(root, state, data, now);
+      if (command === "item move" && data?.parentId === null && state.items.find((item) => item.id === data.id)?.kind === "leaf") groupRequired(state, command);
       if (command === "item reopen" && data.attemptId && state.runs.some((run) => run.itemId === data.id && run.attemptId === data.attemptId)) fail("REUSED_ATTEMPT", "重開不可重用 attempt");
       return applyTaskOperation(root, state, command, data, now);
   }
@@ -292,6 +316,18 @@ async function runFlagCommand(root, operation, values, execute) {
 }
 // Closing a line and settling acks change what the panel shows; both preview first and write only when asked.
 const PREVIEW_COMMANDS = Object.freeze({
+  async "item regroup"({ root, values, execute }) {
+    if (values.yes || values.file) return runFlagCommand(root, "item regroup", values, execute);
+    const moves = regroupPlan(readTask(root, validateTaskState));
+    if (!moves.length) { console.log("沒有未掛大項的未完成小項。"); return 0; }
+    const by = new Map();
+    for (const move of moves) by.set(move.group, [...(by.get(move.group) ?? []), move]);
+    const why = { line: "工作線", tag: "標題【】", none: "無來源" };
+    console.log([`預覽（沒有寫入）：${moves.length} 個未掛大項的未完成小項 → ${by.size} 個大項；確認後加 --yes。已完成與取消的不動。`,
+      ...[...by].flatMap(([group, list]) => [`【${group}】${list[0].groupId ? `沿用 ${list[0].groupId}` : "新建"}（${why[list[0].source]}）· ${list.length} 項`,
+        ...list.map((move) => `  ${move.id}  ${move.from}${move.title !== move.from ? ` → ${move.title}` : ""}`)])].join("\n"));
+    return 0;
+  },
   async "line close"({ root, values, execute }) {
     if (values.yes || values.file) return runFlagCommand(root, "line close", values, execute);
     const state = readTask(root, validateTaskState);

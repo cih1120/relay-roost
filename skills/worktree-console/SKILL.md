@@ -53,7 +53,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 
 ## 主動回報（watcher）
 
-用 Bash `run_in_background: true`、`timeout: 7200000` 執行：
+用 Bash `run_in_background: true`、`timeout: 3600000` 執行（watcher 50 分鐘逾時，比 prompt 快取的一小時短）：
 
 ```bash
 node <base>/scripts/watch.mjs [--baseline "<上一輪最後一行 baseline: 後面的內容>"] [--takeover] [--takeover-global]

@@ -44,7 +44,8 @@ const { values } = parseArgs({
 
 const INTERVAL = Number(process.env.WATCH_INTERVAL_MS || 10_000);
 const SCOPE_RETRY_INTERVAL = Number(process.env.WATCH_SCOPE_RETRY_MS || 200);
-const TIMEOUT = Number(process.env.WATCH_TIMEOUT_MS || 110 * 60_000);
+// Under the one-hour prompt cache, so a timeout wakes the console on a warm cache.
+const TIMEOUT = Number(process.env.WATCH_TIMEOUT_MS || 50 * 60_000);
 
 // Resolve the console session from the first snapshot before choosing its lock.
 let scope = null;

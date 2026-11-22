@@ -113,8 +113,9 @@ export async function unknownScenario() {
 // Two done items without a working line, each with an accepted but unacked report.
 export function doneStarsScenario() {
   const s = scenario(5);
+  s.cli('task', 'item', 'add', '--id', 'done-group', '--group', '--title', '完成大項');
   for (const id of ['first', 'second']) {
-    s.cli('task', 'item', 'add', '--id', id, '--title', `完成項 ${id}`, '--criterion', '人工驗收');
+    s.cli('task', 'item', 'add', '--id', id, '--parent', 'done-group', '--title', `完成項 ${id}`, '--criterion', '人工驗收');
     const report = JSON.parse(s.cli('task', 'report', 'submit', '--item', id, '--reviewer', 'owner')).result.id;
     s.cli('task', 'report', 'accept', '--id', report, '--by', 'owner');
   }

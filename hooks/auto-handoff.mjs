@@ -62,6 +62,8 @@ function requireHandoff(input, destination = false) {
 const SMALL_WINDOW = 200_000;
 const LARGE_WINDOW = 1_000_000;
 const DEFAULT_RATIO = 0.4;
+// A 1M window at 40% would let a session grow to 400k, paying for that context on every wake-up; the absolute cap wins.
+const DEFAULT_CAP = 250_000;
 const NOTE_STOPS = 2;
 const TAIL_BYTES = 4 * 1024 * 1024;
 const NATIVE_1M = /claude-(opus-4-[78]|opus-5|sonnet-5|fable-5|mythos)/i;
@@ -109,8 +111,11 @@ const eventFile = (id) => scopeStatePath(handoffHome(), path.join("events", `${i
 export function readConfig() {
   const c = readJson(configFile(), {});
   const ratio = Number(c.ratio);
-  return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO, ...extraConfig(c) };
+  const cap = Number(c.cap);
+  return { enabled: c.enabled, ratio: ratio > 0 && ratio < 1 ? ratio : DEFAULT_RATIO, cap: Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_CAP, ...extraConfig(c) };
 }
+/** The token count that triggers the automatic handoff: the ratio of the window, but never past the cap. */
+export const handoffLimit = (cfg, window) => Math.min(cfg.ratio * window, cfg.cap);
 
 const successorArgs = (session, { note, bound = false } = {}) => {
   const cfg = readConfig();
@@ -351,8 +356,10 @@ export function appendix({ reason, cwd, question, goal }) {
   ].join("\n");
 }
 
+// Older pending records carry only the ratio.
+const limitText = (p) => (p.cap ? `${Math.round(Math.min(p.ratio * p.window, p.cap)).toLocaleString("en-US")} tokens：視窗 ${Math.round(p.ratio * 100)}% 與上限 ${p.cap.toLocaleString("en-US")} 取小` : `${Math.round(p.ratio * 100)}%`);
 function askReason(p) {
-  const why = p.manual ? "使用者要求現在交棒" : p.cache ? "prompt 快取快到期，使用者還沒回來" : `context 用量 ${p.percent}%（門檻 ${Math.round(p.ratio * 100)}%，上限 ${p.window.toLocaleString("en-US")} tokens）`;
+  const why = p.manual ? "使用者要求現在交棒" : p.cache ? "prompt 快取快到期，使用者還沒回來" : `context 用量 ${p.percent}%（門檻 ${limitText(p)}，視窗 ${p.window.toLocaleString("en-US")} tokens）`;
   return [
     `自動交棒：${why}。不要再開始新的工作；把交棒說明用 Write 寫到 ${p.note}（Markdown），寫完就結束這一輪，不必回覆其他內容。`,
     "交棒說明是給接手的新 session 看的，要讓它不回頭問就能接著做，至少包含：",
@@ -860,7 +867,7 @@ async function stop(input) {
     const cfg = readConfig();
     if (!manual && !cache) {
       if (optedOut() || cfg.enabled !== true || !m || throwaway(input.cwd)) return;
-      if (m.used < cfg.ratio * m.window) return;
+      if (m.used < handoffLimit(cfg, m.window)) return;
     }
     if (!manual) {
       const term = terminalOf();
@@ -884,6 +891,7 @@ async function stop(input) {
       percent: m?.percent ?? null,
       window: m?.window ?? null,
       ratio: cfg.ratio,
+      cap: cfg.cap,
       question: cache ? cacheHit.question : !manual && isQuestion(last) ? last : null,
     };
     if (manual) st.consumed = trigger;
@@ -1004,7 +1012,7 @@ function sessionStart() {
         hookEventName: "SessionStart",
         additionalContext: [
           "auto-handoff（自動交棒）還沒設定過。先照常處理使用者的要求，在你這個 session 第一則回覆的最後用一句話問使用者一次：",
-          "「要不要開啟自動交棒？開啟後 context 用到模型上限的 40% 時，會先寫交棒說明，再自動開新 session 接手並關掉舊的（Orca 與 herdr 以外只寫說明並提示你）。」",
+          "「要不要開啟自動交棒？開啟後 context 用到模型上限的 40%（最多 250k tokens）時，會先寫交棒說明，再自動開新 session 接手並關掉舊的（Orca 與 herdr 以外只寫說明並提示你）。」",
           `使用者回答要就執行 \`${cmd} enable\`，不要就執行 \`${cmd} disable\`；答案會永久記住，之後的 session 不再問。比例可用 \`${cmd} ratio 0.3\` 調整。`,
         ].join("\n"),
       },
@@ -1035,7 +1043,7 @@ function configure(command, value) {
   }
   if (command !== "status") writeJson(configFile(), c);
   const cfg = readConfig();
-  console.log(`auto-handoff：${cfg.enabled === true ? "開啟" : cfg.enabled === false ? "關閉" : "未設定"}，門檻 ${Math.round(cfg.ratio * 100)}%（設定檔 ${configFile()}）`);
+  console.log(`auto-handoff：${cfg.enabled === true ? "開啟" : cfg.enabled === false ? "關閉" : "未設定"}，門檻 ${Math.round(cfg.ratio * 100)}%，絕對上限 ${cfg.cap.toLocaleString("en-US")} tokens（取小；設定檔 ${configFile()}）`);
   const extras = [describeExtras(cfg), describeBackground(cfg)].filter(Boolean).join("\n");
   if (extras) console.log(extras);
 }

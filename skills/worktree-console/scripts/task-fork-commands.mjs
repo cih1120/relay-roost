@@ -1,6 +1,6 @@
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
-import { fail, commitTask } from "./task-store.mjs";
+import { fail, commitTask, readTask } from "./task-store.mjs";
 import { generateCoreViews } from "./task-core-generated.mjs";
 import { sameIdentity } from "./task-claims.mjs";
 import { applyTaskOperation, canonical, executeCoreCommand } from "./task-core-commands.mjs";
@@ -21,7 +21,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
   report: { type: "string" }, none: { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" }, class: { type: "string" },
 });
-const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile", "item regroup"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
 export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item add" && values["group-title"] !== undefined) || (operation === "item update" && (values.line !== undefined || values["no-line"] || values["blocked-by"] !== undefined || values["clear-blocked"]))
   || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined);
@@ -95,13 +95,48 @@ export function checkItemShape(v, command) {
   if (!v.criterion && !v.group) fail("CRITERION_REQUIRED", `小項要 --criterion <完成條件>；開大項用 --group-title <大項名稱> 與第一個小項一起建立：task ${command} --group-title <大項> --title <小項> --criterion <完成條件> --next <下一步>（只建空大項才用 --group）`);
   if (v["group-title"] !== undefined && v.parent !== undefined) fail("INVALID_COMMAND", "--group-title 與 --parent 不可同時使用：大項只在根層");
 }
-// Leaves outside any group are most of what the panel lists unsorted; for now a reminder, not a refusal.
-function warnUngrouped(v, state) {
-  if (v.group || v.parent !== undefined || v["group-title"] !== undefined) return;
-  const groups = state.items.filter((item) => item.kind === "group" && !["done", "cancelled"].includes(item.status));
+// Every leaf lives under a group: the task model refuses a root leaf, so no wording rule is needed to keep the panel sorted.
+export const UNGROUPED_TITLE = "未分組";
+const openGroups = (state) => state.items.filter((item) => item.kind === "group" && item.parentId === undefined && !["done", "cancelled"].includes(item.status));
+export function groupRequired(state, command, { reduced = false } = {}) {
+  const groups = openGroups(state);
   const list = groups.slice(0, 8).map((item) => `  ${item.id}  ${item.title}`);
-  console.error(["提醒（照樣新增）：這個小項沒有掛在大項底下。掛到既有大項用 --parent <id>，開新大項用 --group-title <大項名稱>。",
-    ...(list.length ? ["未結案的大項：", ...list, ...(groups.length > 8 ? [`  還有 ${groups.length - 8} 個`] : [])] : [])].join("\n"));
+  fail("GROUP_REQUIRED", ["小項一定要掛在大項底下，這次沒有寫入。",
+    command === "item move" ? "移動小項要帶 --parent <大項 id>；在同一個大項裡排序也要帶它的 --parent。"
+      : reduced ? `掛到既有大項：task ${command} --parent <大項 id> …；還沒有大項就先 task item add --group --title <大項>，或 task-upgrade 後用 --group-title。`
+      : `掛到既有大項：task ${command} --parent <大項 id> …；開新大項：task ${command} --group-title <大項> --title <小項> --criterion <完成條件> --next <下一步>`,
+    ...(list.length ? ["未結案的大項：", ...list, ...(groups.length > 8 ? [`  還有 ${groups.length - 8} 個`] : [])] : ["目前沒有未結案的大項。"])].join("\n"));
+}
+function requireGroup(v, state, command) {
+  if (!v.group && v.parent === undefined && v["group-title"] === undefined) groupRequired(state, command);
+}
+/** The group a leaf created by an answer goes into: its question's item's group, else the one 未分組 group. */
+export function answerGroup(state, question) {
+  for (const id of question?.affectedItemIds ?? []) {
+    const item = state.items.find((entry) => entry.id === id);
+    if (item?.kind === "group" && !["done", "cancelled"].includes(item.status)) return { id: item.id };
+    const parent = item?.parentId && state.items.find((entry) => entry.id === item.parentId);
+    if (parent && !["done", "cancelled"].includes(parent.status)) return { id: parent.id };
+  }
+  const bucket = openGroups(state).find((item) => item.title === UNGROUPED_TITLE);
+  return bucket ? { id: bucket.id } : { title: UNGROUPED_TITLE };
+}
+const TAG = /^\s*【([^】]+)】\s*(.*)$/;
+/**
+ * One-time migration of open root leaves: each goes under its line's group, else the group its leading 【…】 tag names (the tag
+ * leaves the title), else 未分組. Same-titled open root groups are reused. Done and cancelled items are never touched.
+ */
+export function regroupPlan(state) {
+  const groups = openGroups(state);
+  const moves = [];
+  for (const item of [...state.items].sort((a, b) => a.order - b.order)) {
+    if (item.kind !== "leaf" || item.parentId !== undefined || ["done", "cancelled"].includes(item.status)) continue;
+    const line = item.lineId && state.lines?.find((entry) => entry.id === item.lineId);
+    const tag = TAG.exec(item.title);
+    const [source, group, title] = line ? ["line", line.label, item.title] : tag && tag[1].trim() && tag[2].trim() ? ["tag", tag[1].trim(), tag[2].trim()] : ["none", UNGROUPED_TITLE, item.title];
+    moves.push({ id: item.id, from: item.title, title, group, source, groupId: groups.find((entry) => entry.title === group)?.id ?? null });
+  }
+  return moves;
 }
 const itemData = (v, state) => ({
   kind: v.criterion ? "leaf" : "group", title: v.title, nextAction: v.next ?? "依完成條件執行", sourceRef: v.source ?? "README.md",
@@ -132,7 +167,7 @@ export function forkFlagEnvelope(operation, v, state) {
     case "item add":
       checkItemShape(v, "item add");
       if (v.criterion) needNext(v, "item add");
-      warnUngrouped(v, state);
+      requireGroup(v, state, "item add");
       return { data: { ...(v.id ? { id: v.id } : {}), ...itemData(v, state) } };
     case "run start": {
       const data = { itemId: v.item, executor: identity(v.executor, CLI_ACTOR), mode: v.mode ?? "independent" };
@@ -141,7 +176,7 @@ export function forkFlagEnvelope(operation, v, state) {
         if (!v.criterion) fail("INVALID_COMMAND", "--new-item 須附 --title 與 --criterion");
         checkItemShape(v, "run start --new-item");
         needNext(v, "run start --new-item");
-        warnUngrouped(v, state);
+        requireGroup(v, state, "run start --new-item");
         delete data.itemId;
         data.newItem = itemData(v, state);
       }
@@ -164,6 +199,7 @@ export function forkFlagEnvelope(operation, v, state) {
       return { data: v.confirm ? { id: v.id, action: "confirm", ...(v.evidence !== undefined ? { evidence: path.resolve(v.evidence) } : {}) }
         : { id: v.id, action: "void", ...one("reason"), ...(v.authorization !== undefined ? { authorizationId: v.authorization } : {}) } };
     case "run abort": return { data: { id: v.id, reason: v.reason } };
+    case "item regroup": return { data: {} };
     case "rename": return { data: { title: v.title } };
     case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "question answer": return { data: { id: v.id, answer: v.answer, ...answerOperations(v) } };
@@ -379,8 +415,15 @@ function askQuestion(state, data) {
   return add(state, "questions", question);
 }
 
+// Reduced tasks take core envelopes (flags or --file) that never pass the fork checks; the group rule holds there too.
+function rootLeafGuard(state, command, data) {
+  const leaf = command === "item add" ? data.kind === "leaf" : state.items.find((item) => item.id === data.id)?.kind === "leaf";
+  // For a move, a missing parentId keeps the current parent; only null takes the leaf to the root.
+  if (leaf && (command === "item add" ? data.parentId == null : data.parentId === null)) groupRequired(state, command, { reduced: true });
+}
 /** Reduced (core) states only know the title change among the fork commands; the title is a core field. */
 export function executeCoreOrRename(root, command, envelope = {}, options = {}) {
+  if (command === "item add" || command === "item move") rootLeafGuard(readTask(root), command, envelope.data ?? {});
   if (command !== "rename") return executeCoreCommand(root, command, envelope, options);
   keys(envelope, ["commandId", "expectedRevision", "actor", "data"]);
   keys(envelope.actor, ["host", "id"]); text(envelope.actor.host, "actor.host"); text(envelope.actor.id, "actor.id");

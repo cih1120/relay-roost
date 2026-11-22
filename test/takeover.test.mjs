@@ -255,7 +255,9 @@ test("watcher running, session renamed and the panel polled make a complete take
 test("a stale item untouched since this generation's receipt holds the takeover until it is disposed of", (t) => {
   const f = fixture(t);
   const task = (...args) => spawnSync(process.execPath, [script, "task", ...args, "--dir", f.task], { env: f.env, encoding: "utf8" });
-  const added = task("item", "add", "--title", "驗收面板", "--criterion", "畫面正確", "--next", "等 Morgan reload 後驗", "--id", "wait-1");
+  const group = task("item", "add", "--group", "--title", "面板", "--id", "group-1");
+  assert.equal(group.status, 0, group.stdout + group.stderr);
+  const added = task("item", "add", "--parent", "group-1", "--title", "驗收面板", "--criterion", "畫面正確", "--next", "等 Morgan reload 後驗", "--id", "wait-1");
   assert.equal(added.status, 0, added.stdout + added.stderr);
   success(f.run());
   finish(f);

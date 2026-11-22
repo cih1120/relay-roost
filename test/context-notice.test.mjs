@@ -157,9 +157,11 @@ test("視窗大小：1M 模型同樣的用量百分比小很多，200k 以上的
   assert.match(noticeOf(proven.run("post-tool-use")).additionalContext, /已用 40%（400,000 \/ 1,000,000 tokens）/);
 });
 
-test("自動交棒開啟時訊息附上交棒門檻，沒開就不提；headless session 不會交棒也不提", () => {
+test("自動交棒開啟時訊息附上交棒門檻 tokens（1M 視窗取 250k 上限），沒開就不提；headless session 不會交棒也不提", () => {
   const on = scenario([reply(SONNET, 70_000)], { config: { enabled: true, ratio: 0.4 } });
-  assert.match(noticeOf(on.run("post-tool-use")).additionalContext, /自動交棒門檻 40%/);
+  assert.match(noticeOf(on.run("post-tool-use")).additionalContext, /自動交棒門檻 80,000 tokens/);
+  const large = scenario([reply(SONNET, 400_000)], { config: { enabled: true, ratio: 0.4 } });
+  assert.match(noticeOf(large.run("post-tool-use")).additionalContext, /自動交棒門檻 250,000 tokens/);
   const off = scenario([reply(SONNET, 70_000)]);
   assert.doesNotMatch(noticeOf(off.run("post-tool-use")).additionalContext, /交棒/);
   const headless = scenario([reply(SONNET, 70_000, "sdk-cli")], { config: { enabled: true } });
