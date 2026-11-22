@@ -185,6 +185,22 @@ function confirmFromTranscript(claim, chain, evidence, now, actor) {
   return { id: claim.id, phase: claim.phase, successor, match };
 }
 
+export const WORKER_CLAIM_LAPSE_MS = 6 * 3_600_000;
+/**
+ * Why a worker line's newest handoff can be voided without Morgan: its line is closed, or nobody took it over (no
+ * successor recorded) within WORKER_CLAIM_LAPSE_MS. A recorded successor may be working, so that one still needs
+ * --confirm or an authorisation. A commander claim never lapses.
+ */
+export function lapsedWorkerClaim(state, claim, now) {
+  if (!claim.role?.startsWith("worker:") || ["confirmed", "void"].includes(claim.phase)) return null;
+  if (claim.generation !== Math.max(...state.claims.filter((entry) => entry.role === claim.role).map((entry) => entry.generation))) return null;
+  const name = claim.role.slice("worker:".length);
+  if ((state.lines ?? []).some((line) => (line.id === name || line.label === name) && line.status === "closed")) return "工作線已關，交棒不再需要接手";
+  const asked = Date.parse(claim.handoffRequest?.requestedAt);
+  if (!claim.successor && Number.isFinite(asked) && Date.parse(now) - asked >= WORKER_CLAIM_LAPSE_MS) return `交棒 ${Math.floor((Date.parse(now) - asked) / 3_600_000)} 小時沒有接手者`;
+  return null;
+}
+
 /** Settles an unconfirmed claim on evidence or an explicit authorisation; never deletes it, changes its owner or skips a generation. */
 export function reconcileClaim(state, data, now, actor) {
   if (!data || typeof data !== "object") fail("INVALID_COMMAND", "指令資料必須是物件");
@@ -196,6 +212,12 @@ export function reconcileClaim(state, data, now, actor) {
   const latest = Math.max(...state.claims.filter((entry) => entry.role === claim.role).map((entry) => entry.generation));
   if (["confirmed", "void"].includes(claim.phase) || claim.generation !== latest) fail("CLAIM_SETTLED", `claim ${claim.id}（第 ${claim.generation} 代，${claim.phase}）不是該鏈未決的最新一代`);
   if (data.action === "confirm") return confirmFromTranscript(claim, state.claims.filter((entry) => entry.role === claim.role && entry !== claim), data.evidence, now, actor);
+  const lapsed = data.authorizationId === undefined && lapsedWorkerClaim(state, claim, now);
+  if (lapsed) {
+    claim.phase = "void"; claim.voidedAt = now; claim.voidedBy = actor; claim.reason = data.reason?.trim() ? data.reason : lapsed; claim.lapsed = lapsed;
+    delete claim.nextAction;
+    return { id: claim.id, phase: claim.phase, lapsed };
+  }
   if (typeof data.reason !== "string" || !data.reason.trim()) fail("INVALID_COMMAND", "--void 須附 --reason");
   const auth = state.authorizations.find((entry) => entry.id === data.authorizationId);
   if (!auth) fail("NOT_FOUND", `找不到授權：${data.authorizationId}`);

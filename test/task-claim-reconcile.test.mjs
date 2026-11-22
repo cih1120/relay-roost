@@ -174,3 +174,36 @@ test("--confirm refuses a transcript whose session is already on the chain", (t)
   assert.equal(reconcile(task, ["--confirm", "--evidence", evidence]).json.code, "CLAIM_EVIDENCE");
   assert.equal(claim(task).phase, "unknown");
 });
+
+// rules-fix and fable-maint (11-22): a worker's handoff no one took over sat in alerts until Morgan named an authorisation.
+test("a worker handoff with no successor lapses after six hours and is voided by the next read, without an authorisation", (t) => {
+  const task = pendingClaim(t, { role: "worker:a" });
+  const read = cli(task, ["read"]);
+  assert.equal(read.status, 0, read.stdout + read.stderr);
+  const row = claim(task);
+  assert.equal(row.phase, "void");
+  assert.match(row.lapsed, /^交棒 \d+ 小時沒有接手者$/);
+  assert.deepEqual([row.voidedBy, row.authorizationId], [{ host: "local", id: "task-reconcile" }, undefined]);
+  assert.doesNotMatch(cli(task, ["digest"]).stdout, /\[要核對\] 交棒/);
+  const next = reserveCommanderHandoff(task.root, { owner: OWNER, role: "worker:a", requestId: "handoff:again", hostIds: { pane: "w1:p50" } }, () => true);
+  assert.deepEqual([next.claim.generation, next.claim.supersedes], [2, "claim-1"]);
+});
+
+test("a closed line lapses its worker handoff at once; a recorded successor or a commander claim still needs evidence or an authorisation", (t) => {
+  const fresh = pendingClaim(t, { role: "worker:a" });
+  const file = path.join(fresh.root, "task-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.claims.find((entry) => entry.id === "claim-1").handoffRequest.requestedAt = new Date().toISOString();
+  state.lines.push({ id: "a", label: "a", status: "closed", closedAt: new Date().toISOString() });
+  fs.writeFileSync(file, JSON.stringify(state));
+  const voided = reconcile(fresh, ["--void"]);
+  assert.equal(voided.status, 0, voided.stdout + voided.stderr);
+  assert.equal(claim(fresh).lapsed, "工作線已關，交棒不再需要接手");
+  const working = pendingClaim(t, { role: "worker:b", successor: { host: "herdr", id: SUCCESSOR } });
+  assert.equal(cli(working, ["read"]).status, 0);
+  assert.equal(claim(working).phase, "unknown");
+  assert.equal(reconcile(working, ["--void"]).json.code, "INVALID_COMMAND");
+  const commander = pendingClaim(t);
+  assert.equal(cli(commander, ["read"]).status, 0);
+  assert.equal(claim(commander).phase, "unknown");
+});

@@ -152,7 +152,7 @@ export function forkFlagEnvelope(operation, v, state) {
         ...(v.attempt ? { attemptId: v.attempt } : {}), ...(v["spec-revision"] ? { specRevision: Number(v["spec-revision"]) } : {}), ...review(v) } };
     case "report ack": return v.settled ? { data: { settled: true, ...(v.id ? { id: v.id } : {}) } } : null;
     case "claim reconcile":
-      if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由>)");
+      if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由> | --void 結清無人接手的工作線交棒)");
       return { data: v.confirm ? { id: v.id, action: "confirm", ...(v.evidence !== undefined ? { evidence: path.resolve(v.evidence) } : {}) }
         : { id: v.id, action: "void", ...one("reason"), ...(v.authorization !== undefined ? { authorizationId: v.authorization } : {}) } };
     case "run abort": return { data: { id: v.id, reason: v.reason } };

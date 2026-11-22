@@ -7,7 +7,7 @@ import { RECONCILE_COMMANDS } from "./task-reconcile.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded, isMechanicalVerifier } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
-import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcileClaim } from "./task-claims.mjs";
+import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcileClaim, lapsedWorkerClaim } from "./task-claims.mjs";
 import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
@@ -263,6 +263,17 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
         const current = readTask(root, validateTaskState);
         commit(transaction(root, "run submit", { ...submission, expectedRevision: current.revision }, { ...options, recovering: true }));
       } catch (error) { collectionErrors.push(`run ${run.id}：${error.message}`); }
+    }
+    // A worker handoff nobody took over (or whose line closed) is settled here, as a run result is collected: it never
+    // waits in alerts for an authorisation Morgan has to give.
+    const opened = new Date().toISOString();
+    for (const claim of (initial.claims ?? []).filter((entry) => lapsedWorkerClaim(initial, entry, opened))) {
+      try {
+        const current = readTask(root, validateTaskState);
+        const live = current.claims.find((entry) => entry.id === claim.id);
+        if (!live || !lapsedWorkerClaim(current, live, new Date().toISOString())) continue;
+        commit(transaction(root, "claim reconcile", { commandId: `claim:${claim.id}:lapse`, expectedRevision: current.revision, actor: { host: "local", id: "task-reconcile" }, data: { id: claim.id, action: "void" } }, options));
+      } catch (error) { collectionErrors.push(`claim ${claim.id}：${error.message}`); }
     }
     const state = readTask(root, validateTaskState);
     const viewErrors = transaction(root, "read", {}, options).generate(state);

@@ -105,7 +105,10 @@ export function validateTaskState(state) {
     if (claim.supersedes !== undefined) string(claim.supersedes, `${path}.supersedes`);
     if (claim.phase === "void") {
       time(claim.voidedAt, `${path}.voidedAt`); identity(claim.voidedBy, `${path}.voidedBy`);
-      displayText(claim.reason, `${path}.reason`); reference(claim.authorizationId, `${path}.authorizationId`, "authorizations");
+      displayText(claim.reason, `${path}.reason`);
+      // A lapsed worker handoff is voided without an authorisation and says why instead.
+      if (claim.lapsed !== undefined) displayText(claim.lapsed, `${path}.lapsed`);
+      else reference(claim.authorizationId, `${path}.authorizationId`, "authorizations");
     }
     if (claim.reconciled !== undefined && record(claim.reconciled, `${path}.reconciled`)) {
       time(claim.reconciled.at, `${path}.reconciled.at`); identity(claim.reconciled.by, `${path}.reconciled.by`);
