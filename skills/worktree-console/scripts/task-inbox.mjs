@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { herdr } from "../../../hooks/auto-handoff.mjs";
-import { scopePaths, taskIdentity } from "./commander-scope.mjs";
+import { processStamp, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { taskFolderReason } from "./task-home.mjs";
 import { holdFile } from "./task-store.mjs";
-import { isConsole } from "./lib.mjs";
+import { consoleHome, isConsole } from "./lib.mjs";
 import { received } from "./cache-idle.mjs";
 
 // A worker's report lives in the task until the commander's watcher hands it over, so a stale pane id,
@@ -109,15 +109,25 @@ export function currentCommanderPane(task, env = process.env) {
   const candidates = consoles.length ? consoles : live;
   const chosen = newestTakeover(root, live) ?? (candidates.length === 1 ? candidates[0] : null);
   if (!chosen) return { reason: `這個任務有 ${candidates.length} 個總指揮分頁，無法判斷送給誰` };
-  return { pane: chosen.handle, session: chosen.session_id };
+  return { pane: chosen.handle, session: chosen.session_id, task: chosen.task };
 }
 
-// Morgan may be answering a menu or typing in the commander's pane; a worker's report waits until that pane has stopped.
+// A worker's report waits while the commander's pane is working, in a menu or a permission prompt (blocked), or unreadable
+// (anomaly). With no agent to read at all there is no pane to protect, and the report is handed over.
 const FREE_STATES = new Set(["done", "idle"]);
 export function inboxHold(manager, handle) {
   if (!handle) return null;
   const state = manager.agentOf?.(handle)?.state;
   return state && !FREE_STATES.has(state) ? state : null;
+}
+
+// Only a live watcher hands reports over; one whose pid now belongs to another process does not count.
+function watcherRunning(keys) {
+  return keys.some((key) => {
+    let lock;
+    try { lock = JSON.parse(fs.readFileSync(scopeStatePath(consoleHome(), "watcher.json", { key }), "utf8")); } catch { return false; }
+    return Number.isInteger(lock?.pid) && lock.pid > 1 && processStamp(lock.pid) === lock.stamp;
+  });
 }
 
 /** `console.mjs notify`: only stores the report; the commander's watcher hands it over once that pane is idle. Only an explicit `--id` makes a resend the same message. */
@@ -139,7 +149,7 @@ export function notify({ dir, line, text, report, id }, env = process.env) {
     let message = readMessage(file);
     if (message?.delivered) { console.log(`已送達過（${message.delivered.at}，${message.delivered.pane ?? message.delivered.via}）`); return 0; }
     try {
-      message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null, attempts: [] };
+      message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null };
       writeAtomic(file, message);
     } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
     // Typed in by a version that still prompted the commander: a rerun only confirms, and the watcher hands over the rest.
@@ -151,8 +161,9 @@ export function notify({ dir, line, text, report, id }, env = process.env) {
       return 0;
     }
     const target = currentCommanderPane(task, env);
-    const who = target.pane ? `總指揮 ${target.pane}` : `目前找不到總指揮：${target.reason}`;
-    console.log(`已存進任務收件匣（${who}）；總指揮的 watcher 在它閒置時轉交，不會打進它的分頁`);
+    const who = target.pane ? `目前判定的總指揮 ${target.pane}` : `目前找不到總指揮：${target.reason}`;
+    const watching = watcherRunning([...new Set([target.task, target.task && real(target.task), task].filter(Boolean))]);
+    console.log(`已存進任務收件匣（${who}）；不會打進總指揮分頁。${watching ? "這個任務的 watcher 在跑，總指揮閒置時轉交" : "這個任務現在沒有 watcher 在跑，要等總指揮重新掛上 watcher 才會轉交"}`);
     return 0;
   } finally { release(); }
 }

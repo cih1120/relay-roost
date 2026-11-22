@@ -6,7 +6,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { makeTask, consoleScript } from "./fixtures/task-cli.mjs";
-import { ackInbox, claimInbox, claimMessage, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+import { ackInbox, claimInbox, claimMessage, inboxHold, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+import { processStamp, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 
 const inboxModule = fileURLToPath(new URL("../skills/worktree-console/scripts/task-inbox.mjs", import.meta.url));
 // What the watcher does: claim, print, then mark.
@@ -30,18 +31,17 @@ function world(t, { registered = "cmd-s", live = "cmd-s", status = "idle" } = {}
     agents: [{ pane_id: "w1:p9", agent: "claude", agent_status: status, agent_session: { kind: "id", value: live } }],
   }));
   fs.writeFileSync(path.join(registry, "commander.json"), JSON.stringify({ host: "herdr", handle: "w1:p9", scope: { socket_path: "/fixture/herdr.sock", session: "fixture" }, task: task.root, session_id: registered }));
-  const env = { ...task.env, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: fakeHerdr, FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, CLAUDE_CODE_SESSION_ID: "worker-s", CLAUDE_PROJECTS_DIR: path.join(task.home, "projects"), FAKE_HERDR_TRANSCRIPTS: path.join(task.home, "projects"), NOTIFY_ACK_MS: "300" };
+  const env = { ...task.env, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: fakeHerdr, FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, CLAUDE_CODE_SESSION_ID: "worker-s", CLAUDE_PROJECTS_DIR: path.join(task.home, "projects"), FAKE_HERDR_TRANSCRIPTS: path.join(task.home, "projects") };
   const notify = (...args) => spawnSync(process.execPath, [consoleScript, "notify", "--dir", task.root, ...args], { env: { ...env, ...notify.env }, encoding: "utf8" });
   const sends = () => { try { return fs.readFileSync(path.join(herdr, "sends.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
   const messages = () => fs.readdirSync(path.join(task.root, ".console", "inbox")).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(task.root, ".console", "inbox", name), "utf8")));
   // The commander's transcript as the fake herdr writes it when a prompt lands.
   const transcript = path.join(task.home, "projects", "fake-project", `${live}.jsonl`);
-  const said = (minutesAgo) => { fs.mkdirSync(path.dirname(transcript), { recursive: true }); fs.appendFileSync(transcript, JSON.stringify({ type: "assistant", timestamp: new Date(Date.now() - minutesAgo * 60_000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "好" }] } }) + "\n"); };
-  return { task, notify, sends, messages, transcript, said };
+  return { task, notify, sends, messages, transcript };
 }
 const REPORT = ["--line", "takeover-panel", "--text", "好了", "--report", "/notes/lines/takeover-panel/report.md"];
 
-const STORED = /已存進任務收件匣（總指揮 w1:p9）；總指揮的 watcher 在它閒置時轉交，不會打進它的分頁/;
+const STORED = /已存進任務收件匣（目前判定的總指揮 w1:p9）；不會打進總指揮分頁。/;
 
 for (const status of ["idle", "done", "blocked", "working"]) {
   test(`notify only stores the report and never types into the commander's pane (${status})`, (t) => {
@@ -282,3 +282,22 @@ test("a console bound by hand after the last takeover makes the takeover receipt
   assert.match(result.stdout, /已存進任務收件匣（目前找不到總指揮：這個任務有 2 個總指揮分頁/, result.stdout);
 });
 
+
+test("notify says whether a watcher is running for the task, and a lock left by a dead watcher does not count", (t) => {
+  const w = world(t);
+  assert.match(w.notify(...REPORT).stdout, /這個任務現在沒有 watcher 在跑，要等總指揮重新掛上 watcher 才會轉交/);
+  const lock = scopeStatePath(w.task.env.WORKTREE_CONSOLE_HOME, "watcher.json", { key: w.task.root });
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, token: "dead", scope: w.task.root, stamp: "gone" }));
+  assert.match(w.notify(...REPORT).stdout, /沒有 watcher 在跑/);
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "live", scope: w.task.root, stamp: processStamp(process.pid) }));
+  assert.match(w.notify(...REPORT).stdout, /這個任務的 watcher 在跑，總指揮閒置時轉交/);
+  assert.deepEqual(w.sends(), []);
+});
+
+test("the watcher holds a report for a working, blocked or unreadable commander pane and hands it over when idle, done or without an agent", () => {
+  const manager = (state) => ({ agentOf: (handle) => (handle === "w1:p9" && state ? { state } : null) });
+  for (const state of ["working", "blocked", "anomaly"]) assert.equal(inboxHold(manager(state), "w1:p9"), state);
+  for (const state of ["done", "idle", null]) assert.equal(inboxHold(manager(state), "w1:p9"), null, String(state));
+  assert.equal(inboxHold(manager("working"), null), null, "no pane of its own");
+});
