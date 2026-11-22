@@ -52,6 +52,10 @@ function confirmed(root, request) {
   return prepared.claim.id;
 }
 
+// Run notices go to the task inbox for the commander's watcher; they are never typed into a pane.
+const inboxTexts = (root) => { const dir = path.join(root, ".console", "inbox"); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")).text) : []; };
+const typedNotices = (host) => (fs.existsSync(path.join(host, "sends.jsonl")) ? fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : []).filter((entry) => /執行中斷|執行狀態未確認/.test(entry.text));
+
 test("M2 relay 與 auto-handoff 並行只產生一個 successor", async (t) => {
   const { root, request } = setup(t);
   let launches = 0;
@@ -292,8 +296,8 @@ for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "
     assert.equal(JSON.parse(fs.readFileSync(event)).status, "done");
     await waitForProcessExit(ids.sourcePid);
     await waitForProcessExit(ids.childPid);
-    const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
-    assert.ok(sends.some((entry) => entry.pane !== "old:pane" && /執行中斷/.test(entry.text)));
+    assert.deepEqual(typedNotices(host), []);
+    assert.ok(inboxTexts(root).some((text) => /執行中斷/.test(text)));
   } else {
     const second = stop();
     assert.equal(second.status, 0, second.stderr);
@@ -488,7 +492,7 @@ for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺
   if (mode === "rebind") fs.mkdirSync(otherTask);
   const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test",
     HERDR_BIN: fake, FAKE_HERDR_DIR: host, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(root, "receipts"),
-    ...(mode === "death" ? { FAKE_HERDR_CLOSE_RUN_REQUEST: closeRequest } : { FAKE_HERDR_REBIND_AFTER_NOTICE: otherTask }) };
+    ...(mode === "death" ? { FAKE_HERDR_CLOSE_RUN_REQUEST: closeRequest } : {}) };
   const ids = await isolatedSource(t, root, env);
   const processStart = spawnSync("ps", ["-p", String(ids.childPid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
   // The launch receipt arrives after the close preflight, while the child is still alive.
@@ -500,7 +504,8 @@ for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺
   acceptHandoff(root, prepared.claim.id, successor);
   fs.writeFileSync(closeRequest, JSON.stringify({ root, receipt: { verified: true,
     hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: ids.childPid, processStart } } }));
-  fs.writeFileSync(path.join(registry, "source.json"), JSON.stringify({ host: "herdr", handle: "old:pane", task: root,
+  // rebind: the same session's pane was bound to another task by the time the source worker would close it.
+  fs.writeFileSync(path.join(registry, "source.json"), JSON.stringify({ host: "herdr", handle: "old:pane", task: mode === "rebind" ? otherTask : root,
     scope: { socket_path: socket, session: "test" }, session_id: owner.id, at: new Date().toISOString() }));
   fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
     panes: ["old:pane", "next:pane"].map((pane_id) => ({ pane_id, cwd: root, tab_id: pane_id, workspace_id: "w1" })),
@@ -524,8 +529,8 @@ for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺
   assert.equal(readTask(root).claims[0].sourceProtection?.phase, "completed");
   assert.equal(readTask(root).runs[0].status, "interrupted");
   assert.equal(taskBoardModel({ folder: readTaskFolder(root) }).runAlerts[0].status, "interrupted");
-  const sends = fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
-  assert.ok(sends.some((entry) => entry.pane === "next:pane" && /執行中斷.*\n下一步：核對日誌並重開工作/.test(entry.text)));
+  assert.deepEqual(typedNotices(host), []);
+  assert.ok(inboxTexts(root).some((text) => /執行中斷.*\n下一步：核對日誌並重開工作/.test(text)));
 });
 
 for (const phase of ["closing", "notifying", "source-notifying", "completed"]) test(phase === "completed" ? "M2 通知失敗後 CLI 補收結果與驗收，恢復交棒不再通知" : `M2 產品入口恢復原 claim：${phase}，普通 Stop 不重送失敗通知`, async (t) => {
@@ -568,9 +573,9 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
   const goal = path.join(root, "goal.txt");
   fs.writeFileSync(goal, "/goal 接續原任務");
   if (phase !== "closing") {
-    const blocked = JSON.parse(fs.readFileSync(path.join(host, "state.json")));
-    blocked.agents.find((agent) => agent.pane_id === "next:pane").agent_status = "blocked";
-    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(blocked));
+    // An inbox that cannot be written is what makes the notice fail now.
+    fs.mkdirSync(path.join(root, ".console"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".console", "inbox"), "");
     const failed = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
       "handoff", "--path", root, "--from", "old:pane", "--file", goal], { env, encoding: "utf8" });
     assert.equal(failed.status, 1);
@@ -591,8 +596,7 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
       assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
       assert.equal(readTask(root).items[0].status, "done");
     }
-    blocked.agents.find((agent) => agent.pane_id === "next:pane").agent_status = "idle";
-    fs.writeFileSync(path.join(host, "state.json"), JSON.stringify(blocked));
+    fs.rmSync(path.join(root, ".console", "inbox"));
   }
   if (sourcePresent) {
     const transcript = path.join(root, "source.jsonl");
@@ -603,7 +607,7 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
     const stopped = spawnSync(process.execPath, [fileURLToPath(new URL("../hooks/auto-handoff.mjs", import.meta.url)), "stop"],
       { env, encoding: "utf8", input: JSON.stringify({ session_id: owner.id, transcript_path: transcript, cwd: root }) });
     assert.equal(stopped.status, 0, stopped.stderr);
-    assert.equal(fs.existsSync(path.join(host, "sends.jsonl")), false, "普通 Stop 不可補送失敗通知");
+    assert.deepEqual([typedNotices(host), inboxTexts(root)], [[], []], "普通 Stop 不可補送失敗通知");
     assert.equal(readTask(root).claims[0].sourceProtection.phase, "notifying");
   }
   const replay = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)),
@@ -615,8 +619,8 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
   assert.equal(recovered.claims[0].sourceProtection.phase, "completed");
   assert.equal(recovered.runs[0].status, phase === "completed" ? "completed" : "interrupted");
   assert.equal(recovered.runs[0].pendingNotice, undefined);
-  const sends = fs.existsSync(path.join(host, "sends.jsonl")) ? fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : [];
-  assert.equal(sends.filter((entry) => entry.pane === "next:pane" && /執行中斷/.test(entry.text)).length, phase === "completed" ? 0 : 1);
+  assert.deepEqual(typedNotices(host), []);
+  assert.equal(inboxTexts(root).filter((text) => /執行中斷/.test(text)).length, phase === "completed" ? 0 : 1);
   const calls = fs.readFileSync(path.join(host, "calls.log"), "utf8").trim().split("\n").map(JSON.parse);
   assert.equal(calls.some((call) => call[0] === "tab" && call[1] === "create" || call[0] === "agent" && call[1] === "start"), false);
 });

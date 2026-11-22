@@ -190,11 +190,6 @@ if (cmd === "agent prompt") {
   const registryDir = process.env.COMMANDER_REGISTRY_DIR;
   const registryHandles = registryDir && fs.existsSync(registryDir) ? fs.readdirSync(registryDir).filter((n) => n.endsWith(".json")).map((n) => { try { return JSON.parse(fs.readFileSync(path.join(registryDir, n), "utf8")).handle; } catch { return null; } }) : [];
   fs.appendFileSync(path.join(dir, "sends.jsonl"), `${JSON.stringify({ via: "prompt", pane: agent.pane_id, text, registryHandles })}\n`);
-  if (process.env.FAKE_HERDR_REBIND_AFTER_NOTICE && text.startsWith("工作 ")) {
-    const file = path.join(process.env.COMMANDER_REGISTRY_DIR, "source.json");
-    const entry = JSON.parse(fs.readFileSync(file, "utf8"));
-    fs.writeFileSync(file, JSON.stringify({ ...entry, task: process.env.FAKE_HERDR_REBIND_AFTER_NOTICE }));
-  }
   if (text.startsWith("/goal ")) {
     fs.writeFileSync(screenFile(agent.pane_id), process.env.FAKE_HERDR_PASTE ? "❯ [Pasted text #1 +3 lines]\n  paste again to expand\n" : "⎿ Goal set: …\n❯\n");
   } else converse(agent, text);

@@ -130,6 +130,17 @@ function watcherRunning(keys) {
   });
 }
 
+/** A system notice for the commander, stored like a worker's report; the same `id` stored again is the same message. Throws when it cannot be written. */
+export function storeNotice(task, { id, line, text }) {
+  fs.mkdirSync(inboxDir(task), { recursive: true });
+  const release = claimMessage(task, id);
+  if (!release) return;
+  try {
+    const file = path.join(inboxDir(task), `${id}.json`);
+    if (!readMessage(file)) writeAtomic(file, { id, line, text, report: null, from: { pane: null, session: null }, createdAt: new Date().toISOString(), delivered: null });
+  } finally { release(); }
+}
+
 /** `console.mjs notify`: only stores the report; the commander's watcher hands it over once that pane is idle. Only an explicit `--id` makes a resend the same message. */
 export function notify({ dir, line, text, report, id }, env = process.env) {
   // A notes folder whose README points at the state folder stands for that state folder.

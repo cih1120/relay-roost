@@ -1,12 +1,14 @@
 // Detached from the source pane: closing that pane must not kill the protection observer.
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readTask, withTaskLock, atomicWrite } from "./task-store.mjs";
 import { closeTaskSource } from "./task-handoff.mjs";
 import { inspectLocalRun } from "./task-runs.mjs";
 import { runHerdr } from "./herdr.mjs";
 import { checkMutation, readCommanderScope, normalize } from "./commander-scope.mjs";
 import { validateTaskState } from "./task-schema.mjs";
+import { storeNotice } from "./task-inbox.mjs";
 import { dispatchBlock, dispatchGuardOn, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
 const [root, claimId, eventFile] = process.argv.slice(2);
@@ -53,16 +55,10 @@ const manager = {
 };
 const protection = await closeTaskSource({ root, owner: claim.owner, claim }, {
   inspectRun(run) { return inspectLocalRun(run, snapshot()); },
+  // The commander's watcher hands this over once its pane is idle; nothing is typed into a pane someone may be using.
   notify(notice) {
-    if (delegated === null) throw new Error("工作線交棒缺少委任範圍");
-    const actor = delegated ?? { selfHandle: ids.successorPane, sessionId: claim.successor.id };
-    const scope = readCommanderScope(actor);
-    if (delegated ? normalize(scope.task) !== normalize(root) : scope.task && normalize(scope.task) !== normalize(root)) throw new Error("接手 pane 已綁定其他任務");
-    const allowed = checkMutation(manager, { handle: ids.successorPane }, { sessionId: claim.successor.id }, actor);
-    if (!allowed.ok) throw new Error(allowed.reason);
-    const sent = runHerdr(["agent", "prompt", ids.successorPane,
-      `工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`]);
-    if (!sent.ok) throw new Error(sent.error?.message ?? "通知接手端失敗");
+    const id = `run-notice-${createHash("sha256").update(JSON.stringify([claimId, notice])).digest("hex").slice(0, 16)}`;
+    storeNotice(root, { id, line: "run 異常", text: `工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}` });
   },
   close() {
     // A replay after a successful close only resumes observation, never closes a replacement session.
