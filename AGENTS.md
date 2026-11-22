@@ -14,12 +14,13 @@
   this checkout's CLI and writes the untracked
   `test/fixtures/generated/task-m3b-focus.mjs` the Focus tests import; a bare
   `claude plugin test .` without that capture cannot load them.
-- Every `test/*.test.mjs` starts with `import "./fixtures/isolate-env.mjs";`
+- Every `test/*.test.mjs` first imports `test/fixtures/isolate-env.mjs`
   (strips HERDR_/ORCA_ variables, points HOME and every state directory at a
   temp folder); `test/check-isolation.test.mjs` fails when one does not.
 - A check against a real herdr goes through `test/live-check.mjs` only:
   `export RELAY_ROOST_HOME="$(mktemp -d)"` first (it refuses to run without it,
-  outside a temp folder, or on a real state directory), then `run -- <cmd>`,
+  outside a temp folder, or on a real state directory), then `run -- <cmd>`
+  (no HERDR_/ORCA_ variables or session id, so it cannot reach a real pane),
   `tab-create`, `send-keys`／`send-text` (only to panes this sandbox opened)
   and `teardown`. `RELAY_ROOST_HOME` alone also moves the activity log
   (`$RELAY_ROOST_HOME/log`).
@@ -76,7 +77,7 @@ are English.
 
 ## Presence (fork)
 
-- `presence.mjs` 共用資料目錄（`state-dirs.mjs` 的 `dataHome`）下的 `presence.json`；指令是 `console.mjs owner`（舊名 `owner` 仍可用），文字用 config 的 `ownerName`。離線只由明確 `owner online` 清除，該指令也清除不交接。檔案遺失或損壞視為在線。
+- `presence.mjs` 共用資料目錄（`state-dirs.mjs` 的 `dataHome`）下的 `presence.json`；指令是 `console.mjs owner`，文字用 config 的 `ownerName`。離線只由明確 `owner online` 清除，該指令也清除不交接。檔案遺失或損壞視為在線。
 - 離線或不交接時，自動交棒仍寫說明但不開接班對話；watcher 暫停快取交棒（不交接時保留續命，離線時連第一次續命也不送），手動交棒照常。離線對所有 session 拒絕 AskUserQuestion，不登記選單；一般訊息先提醒本人執行 `owner online`，自動訊息維持離線。
 - 離線不是授權：推送、部署、合併、改設定仍等本人明確點頭。測試在 `test/presence.test.mjs` 與三個讀取入口原有測試檔。
 

@@ -62,15 +62,14 @@ export function checkOutcome(outcome) {
   if (!OUTCOMES.includes(outcome)) fail("INVALID_OUTCOME", `--outcome 只接受 ${OUTCOMES.join("|")}；觀察到的結果寫在 --summary <≤22 格>`);
 }
 const COMMANDER_REVIEWER = "總指揮";
-// The owner is stored under the configured name; `owner` is the role's name from before it was configurable.
-const OWNER_ALIASES = new Set(["owner", "owner"]);
+// The owner is stored under the configured name.
 /** The canonical reviewer for a known role name, null for anything else. */
 export function reviewerRole(value) {
   if (typeof value !== "string") return null;
   const key = value.trim().toLowerCase();
   if (key === "commander" || key === COMMANDER_REVIEWER) return COMMANDER_REVIEWER;
   const owner = ownerName();
-  return OWNER_ALIASES.has(key) || key === owner.toLowerCase() ? owner : null;
+  return key === "owner" || key === owner.toLowerCase() ? owner : null;
 }
 export function reviewOf(review) {
   if (review === undefined) return review;

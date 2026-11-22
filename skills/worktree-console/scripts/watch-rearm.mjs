@@ -4,6 +4,7 @@ import { pendingInbox } from "./task-inbox.mjs";
 import { pendingReports } from "./task-digest.mjs";
 import { activeRun } from "./task-runs.mjs";
 import { readTask } from "./task-store.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 const QUIET = new Set(["done", "idle"]);
 
@@ -44,7 +45,8 @@ export function watchVerdict(task, rows, { isSelf = () => false, panes = null, p
     else moving = true;
   }
   const reviewerOf = (report) => state.items.find((item) => item.id === report.itemId)?.review?.reviewer;
-  const forCommander = pendingReports(state).filter((report) => [undefined, "總指揮"].includes(reviewerOf(report)));
+  const owner = ownerName();
+  const forCommander = pendingReports(state).filter((report) => reviewerOf(report) !== owner);
   const busy = rows.some((row) => row.sessions.some((x) => x.agent && !x.archived && !isSelf(x) && !QUIET.has(x.status?.kind)));
   return { idle: !moving && !forCommander.length && !pendingInbox(task).length && !busy, stalled, signatures };
 }

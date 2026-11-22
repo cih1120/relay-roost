@@ -178,7 +178,7 @@ function postToolUse(input) {
 export function reminderText(root, open, unfinished = new Set()) {
   const list = open.slice(0, REMIND_MAX).map((q) => `${q.text}（${q.id}${unfinished.has(q.id) ? "，選單沒有完成" : ""}）`).join("；");
   const more = open.length > REMIND_MAX ? `，另有 ${open.length - REMIND_MAX} 題` : "";
-  return `（中控台自動提醒，不是使用者的新指令）任務待回答 ${open.length} 題：${list}${more}。如果這則訊息是在回答其中一題，先執行 \`node ${quote(CONSOLE_SCRIPT)} task question answer --dir ${quote(root)} --id <id> --answer '<她的原話>'\`，再照答案做事；不是就忽略這則提醒。`;
+  return `（中控台自動提醒，不是使用者的新指令）任務待回答 ${open.length} 題：${list}${more}。如果這則訊息是在回答其中一題，先執行 \`node ${quote(CONSOLE_SCRIPT)} task question answer --dir ${quote(root)} --id <id> --answer '<本人的原話>'\`，再照答案做事；不是就忽略這則提醒。`;
 }
 
 function userPrompt(input) {

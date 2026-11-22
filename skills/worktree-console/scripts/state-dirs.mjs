@@ -16,6 +16,8 @@ export function legacyHint(env, home, exists) {
   const logOld = `${home}/.worktree-console`;
   const moveLog = !env.RELAY_ROOST_LOG_DIR && !env.WORKTREE_CONSOLE_LOG_DIR && exists(logOld) && !exists(logNow);
   const link = `ln -s ${quote(old)} ${quote(now)}${moveLog ? ` && ln -s ${quote(logOld)} ${quote(logNow)}` : ""}`;
-  const vars = `RELAY_ROOST_HOME=${quote(old)}${moveLog ? ` RELAY_ROOST_LOG_DIR=${quote(logOld)}` : ""}`;
+  // RELAY_ROOST_HOME alone would put the log in <old>/log, so the variable route always names the old log when there is one.
+  const keepLog = !env.RELAY_ROOST_LOG_DIR && !env.WORKTREE_CONSOLE_LOG_DIR && exists(logOld);
+  const vars = `RELAY_ROOST_HOME=${quote(old)}${keepLog ? ` RELAY_ROOST_LOG_DIR=${quote(logOld)}` : ""}`;
   return `提示：設定在舊位置 ${old}，relay-roost 改讀 ${now}。要沿用就設 ${vars}，或執行 ${link}。`;
 }

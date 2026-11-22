@@ -869,7 +869,7 @@ async function stop(input) {
         if (fs.existsSync(eventFile(session))) updateEvent(session, { status: "held", held: "delivered" });
         if (st.deliveredNotice === handIn) return;
         writeJson(stateFile(session), { ...st, deliveredNotice: handIn });
-        return tellUser("本 session 已交出成果（run／report submit），不自動換人；還要繼續做就用 /worktree-console:handoff 手動交棒。");
+        return tellUser("本 session 已交出成果（run／report submit），不自動換人；還要繼續做就用 /relay-roost:handoff 手動交棒。");
       }
     }
     if (holdForDispatch(session, st, !manual && !cache)) return;
