@@ -47,7 +47,7 @@ test("item start works on a reduced (core) task", (t) => {
 
 test("item start refuses a group, a started leaf, a cancelled leaf and an unknown id", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["item", "add", "--id", "grp", "--title", "群組"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--id", "grp", "--title", "群組", "--group"]).status, 0);
   const group = cli(task, ["item", "start", "--id", "grp"]);
   assert.equal(group.status, 1);
   assert.equal(group.json.code, "ITEM_START");

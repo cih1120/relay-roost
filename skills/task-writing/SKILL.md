@@ -8,7 +8,7 @@ description: Create and update worktree-console tasks, completion criteria, repo
 ## First use: three steps
 
 1. When asked to enable todo graphs, run `console.mjs task-mode enable --todo-graph`.
-2. Create the requested task with `task-new <title>`. Add items with `task item add --title <verb + object> --criterion <observable completion condition> --next <first step>` (a fork task refuses a leaf without `--next`, and an open same-titled sibling with `DUPLICATE_TITLE` unless `--allow-duplicate`); use a group only when it has children (`--parent <group-id>`). Write purpose, scope and specification links in README, not progress.
+2. Create the requested task with `task-new <title>`. Add items with `task item add --title <verb + object> --criterion <observable completion condition> --next <first step>` (a fork task refuses a leaf without `--next`, and an open same-titled sibling with `DUPLICATE_TITLE` unless `--allow-duplicate`); put a leaf under its group with `--parent <group-id>`, or open a new group together with its first leaf with `--group-title <group name>` (the same flags work on `run start --new-item`). A fork task refuses an add without `--criterion` (`CRITERION_REQUIRED`) unless `--group` asks for an empty group, and reminds on stderr when a leaf has no group. Write purpose, scope and specification links in README, not progress.
 3. Run `task-todos`. Show the actual task folder, leaf progress and committed timeline. No manual JSON editing or session registry is needed.
 4. `task-new` creates a reduced state; before runs, questions or claims, convert it once with `task-upgrade [--dir <folder>]` (`--check` only lists fork-limit violations; titles allow 30 cells).
 

@@ -31,7 +31,7 @@ function holdLock(root, ms) {
   const child = spawn(process.execPath, ["--input-type=module", "-e", `import { withTaskLock } from ${JSON.stringify(store)}; withTaskLock(${JSON.stringify(root)}, () => { process.stdout.write("held\\n"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms}); });`]);
   return new Promise((resolve, reject) => { child.stdout.on("data", () => resolve(child)); child.on("error", reject); child.on("exit", (code) => reject(new Error(`holder exited ${code}`))); });
 }
-const add = (task, id, env = {}) => spawnSync(process.execPath, [consoleScript, "task", "item", "add", "--title", id, "--id", id, "--dir", task.root], { encoding: "utf8", env: { ...task.env, ...env } });
+const add = (task, id, env = {}) => spawnSync(process.execPath, [consoleScript, "task", "item", "add", "--title", id, "--id", id, "--group", "--dir", task.root], { encoding: "utf8", env: { ...task.env, ...env } });
 
 test("a command waiting on a live transaction retries and goes through once it is released", async (t) => {
   const task = makeTask(t);

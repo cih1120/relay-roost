@@ -284,10 +284,57 @@ test("item add refuses an open same-titled sibling with DUPLICATE_TITLE naming i
   const forced = cli(task, ["item", "add", "--title", "工作 leaf-a", "--criterion", "完成", "--next", "執行工作", "--allow-duplicate"]);
   assert.equal(forced.status, 0, forced.stdout + forced.stderr);
   assert.equal(task.state().items.filter((item) => item.title === "工作 leaf-a").length, 2);
-  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1", "--group"]).status, 0);
   assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作", "--parent", "g1"]).status, 0, "another parent");
   assert.equal(cli(task, ["item", "cancel", "--id", "leaf-b", "--reason", "不做"]).status, 0);
   assert.equal(cli(task, ["item", "add", "--title", "工作 leaf-b", "--criterion", "完成", "--next", "執行工作"]).status, 0, "the old one is cancelled");
+});
+
+// An add that forgot --criterion used to leave an empty group no one closes (ten of them on the fork task, 10-25).
+test("item add without --criterion is refused unless --group asks for a group, and writes nothing", (t) => {
+  const task = makeTask(t);
+  const file = path.join(task.root, "task-state.json");
+  const before = fs.readFileSync(file);
+  const result = cli(task, ["item", "add", "--title", "加入 skill"]);
+  assert.equal(result.status, 1);
+  assert.equal(result.json.code, "CRITERION_REQUIRED");
+  assert.match(result.json.message, /--group-title <大項名稱>/);
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(cli(task, ["run", "start", "--new-item", "--title", "x", "--criterion", "ok", "--next", "做", "--group", "--executor", "codex:w1"]).json.code, "INVALID_COMMAND", "--group with a criterion is refused");
+  const group = cli(task, ["item", "add", "--title", "空大項", "--group"]);
+  assert.equal(group.status, 0, group.stdout + group.stderr);
+  assert.equal(task.state().items.find((item) => item.title === "空大項").kind, "group");
+});
+
+test("--group-title adds a group and its first leaf in one revision; a duplicate leaf leaves no group behind", (t) => {
+  const task = makeTask(t);
+  const before = task.state().revision;
+  const added = cli(task, ["item", "add", "--group-title", "面板改善", "--title", "擋空大項", "--criterion", "CLI 測試通過", "--next", "寫測試"]);
+  assert.equal(added.status, 0, added.stdout + added.stderr);
+  assert.doesNotMatch(added.stderr, /沒有掛在大項底下/);
+  const state = task.state();
+  assert.equal(state.revision, before + 1);
+  const group = state.items.find((item) => item.title === "面板改善"), leaf = state.items.find((item) => item.title === "擋空大項");
+  assert.deepEqual([group.kind, group.parentId, leaf.kind, leaf.parentId], ["group", undefined, "leaf", group.id]);
+  assert.equal(added.json.result.groupId, group.id);
+  const started = cli(task, ["run", "start", "--new-item", "--group-title", "第二組", "--title", "修登入", "--criterion", "ok", "--next", "等回報", "--executor", "codex:w1"]);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const second = task.state();
+  assert.equal(second.items.find((item) => item.title === "修登入").parentId, second.items.find((item) => item.title === "第二組").id);
+  assert.equal(cli(task, ["item", "add", "--group-title", "第一組", "--parent", group.id, "--title", "y", "--criterion", "ok", "--next", "做"]).json.code, "INVALID_COMMAND");
+  const twice = cli(task, ["item", "add", "--group-title", "面板改善", "--title", "別的", "--criterion", "ok", "--next", "做"]);
+  assert.equal(twice.json.code, "DUPLICATE_TITLE");
+  assert.equal(task.state().items.filter((item) => item.title === "面板改善").length, 1);
+});
+
+test("a leaf added outside any group is added with a reminder listing the open groups", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["item", "add", "--title", "大項甲", "--id", "g1", "--group"]).status, 0);
+  const loose = cli(task, ["item", "add", "--title", "獨立小項", "--criterion", "ok", "--next", "做"]);
+  assert.equal(loose.status, 0, loose.stdout + loose.stderr);
+  assert.match(loose.stderr, /提醒（照樣新增）：這個小項沒有掛在大項底下[\s\S]*g1  大項甲/);
+  const grouped = cli(task, ["item", "add", "--title", "掛好的", "--criterion", "ok", "--next", "做", "--parent", "g1"]);
+  assert.equal(grouped.stderr, "");
 });
 
 test("a leaf item add without --next is refused with the full form", (t) => {
@@ -298,12 +345,12 @@ test("a leaf item add without --next is refused with the full form", (t) => {
   assert.equal(result.json.code, "NEXT_REQUIRED");
   assert.match(result.json.message, /task item add --title 寫測試 --criterion <完成條件> --next </);
   assert.equal(task.state().revision, before);
-  assert.equal(cli(task, ["item", "add", "--title", "大項"]).status, 0, "a group needs no --next");
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--group"]).status, 0, "a group needs no --next");
 });
 
 test("run start --new-item adds the leaf and starts its run in one revision", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1"]).status, 0);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--id", "g1", "--group"]).status, 0);
   const before = task.state().revision;
   const started = cli(task, ["run", "start", "--new-item", "--title", "修登入", "--criterion", "登入測試通過", "--parent", "g1", "--next", "等 w1 回報", "--executor", "codex:w1", "--id", "run-1"]);
   assert.equal(started.status, 0, started.stdout + started.stderr);

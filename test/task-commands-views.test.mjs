@@ -130,7 +130,7 @@ test("the board lists each line with bound leaves done/total and the current lea
 
 test("a line bound on a group counts the group's leaves on the board", (t) => {
   const task = makeTask(t, { leaves: [] });
-  cli(task, ["item", "add", "--id", "g", "--title", "群組"]);
+  cli(task, ["item", "add", "--id", "g", "--title", "群組", "--group"]);
   cli(task, ["item", "add", "--id", "c1", "--title", "子一", "--parent", "g", "--criterion", "ok", "--next", "做完"]);
   cli(task, ["item", "add", "--id", "c2", "--title", "子二", "--parent", "g", "--criterion", "ok", "--next", "做完"]);
   cli(task, ["line", "add", "--label", "群線", "--id", "l1"]);
@@ -141,7 +141,7 @@ test("a line bound on a group counts the group's leaves on the board", (t) => {
 test("group bound to a line, child unbound with --no-line: totals drop in board and panel line card", (t) => {
   const task = makeTask(t, { leaves: [] });
   for (const args of [
-    ["item", "add", "--id", "g", "--title", "群組"],
+    ["item", "add", "--id", "g", "--title", "群組", "--group"],
     ["item", "add", "--id", "c1", "--title", "子一", "--parent", "g", "--criterion", "ok", "--next", "做完"],
     ["item", "add", "--id", "c2", "--title", "子二", "--parent", "g", "--criterion", "ok", "--next", "做完"],
     ["line", "add", "--label", "群線", "--id", "l1"],

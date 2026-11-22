@@ -18,7 +18,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
   confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
-  report: { type: "string" }, none: { type: "string" },
+  report: { type: "string" }, none: { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" },
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
@@ -80,10 +80,26 @@ export function checkDuplicateTitle(state, row) {
 const needNext = (v, command) => {
   if (v.next === undefined) fail("NEXT_REQUIRED", `小項須附下一步：task ${command} --title ${v.title ?? "<名稱>"} --criterion <完成條件> --next <動詞＋對象，≤26 格>`);
 };
+// A group is asked for by name (--group); an add that forgot --criterion used to leave an empty group nobody closes.
+function checkItemShape(v, command) {
+  if (v.group && v.criterion) fail("INVALID_COMMAND", "--group 建的是大項，不帶 --criterion；要大項加第一個小項用 --group-title <大項名稱>");
+  if (v.group && v["group-title"] !== undefined) fail("INVALID_COMMAND", "--group 與 --group-title 擇一");
+  if (!v.criterion && !v.group) fail("CRITERION_REQUIRED", `小項要 --criterion <完成條件>；開大項用 --group-title <大項名稱> 與第一個小項一起建立：task ${command} --group-title <大項> --title <小項> --criterion <完成條件> --next <下一步>（只建空大項才用 --group）`);
+  if (v["group-title"] !== undefined && v.parent !== undefined) fail("INVALID_COMMAND", "--group-title 與 --parent 不可同時使用：大項只在根層");
+}
+// Leaves outside any group are most of what the panel lists unsorted; for now a reminder, not a refusal.
+function warnUngrouped(v, state) {
+  if (v.group || v.parent !== undefined || v["group-title"] !== undefined) return;
+  const groups = state.items.filter((item) => item.kind === "group" && !["done", "cancelled"].includes(item.status));
+  const list = groups.slice(0, 8).map((item) => `  ${item.id}  ${item.title}`);
+  console.error(["提醒（照樣新增）：這個小項沒有掛在大項底下。掛到既有大項用 --parent <id>，開新大項用 --group-title <大項名稱>。",
+    ...(list.length ? ["未結案的大項：", ...list, ...(groups.length > 8 ? [`  還有 ${groups.length - 8} 個`] : [])] : [])].join("\n"));
+}
 const itemData = (v, state) => ({
   kind: v.criterion ? "leaf" : "group", title: v.title, nextAction: v.next ?? "依完成條件執行", sourceRef: v.source ?? "README.md",
   order: v.order === undefined ? Math.max(-1, ...state.items.filter((item) => item.parentId === v.parent).map((item) => item.order)) + 1 : Number(v.order),
   ...(v.parent ? { parentId: v.parent } : {}),
+  ...(v["group-title"] !== undefined ? { group: v["group-title"] } : {}),
   ...(v.criterion ? { completionPolicy: [{ criterion: v.criterion, target: v.target ?? v.criterion, evidenceType: v["evidence-type"] ?? "report", verifier: v.verifier ?? "human" }] } : {}),
   ...(v["allow-duplicate"] ? { allowDuplicate: true } : {}),
 });
@@ -106,14 +122,18 @@ export function forkFlagEnvelope(operation, v, state) {
   const one = (name) => (v[name] === undefined ? {} : { [name]: v[name] });
   switch (operation) {
     case "item add":
+      checkItemShape(v, "item add");
       if (v.criterion) needNext(v, "item add");
+      warnUngrouped(v, state);
       return { data: { ...(v.id ? { id: v.id } : {}), ...itemData(v, state) } };
     case "run start": {
       const data = { itemId: v.item, executor: identity(v.executor, CLI_ACTOR), mode: v.mode ?? "independent" };
       if (v["new-item"]) {
         if (v.item !== undefined) fail("INVALID_COMMAND", "--new-item 與 --item 不可同時使用");
         if (!v.criterion) fail("INVALID_COMMAND", "--new-item 須附 --title 與 --criterion");
+        checkItemShape(v, "run start --new-item");
         needNext(v, "run start --new-item");
+        warnUngrouped(v, state);
         delete data.itemId;
         data.newItem = itemData(v, state);
       }
