@@ -27,10 +27,10 @@ import { sweepDisposable } from "./disposable.mjs";
 import { loadFocus, modsActive } from "./focus.mjs";
 import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, sessionFor } from "./log.mjs";
 import { gitScene } from "./git-scene.mjs";
-import { acquireWatcher, checkMutation, taskIdentity } from "./commander-scope.mjs";
+import { acquireWatcher, checkMutation, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { ackInbox, claimInbox, messageText } from "./task-inbox.mjs";
 import { cleanupTick } from "./task-clean-schedule.mjs";
-import { nothingToWatch } from "./watch-rearm.mjs";
+import { idleStopText, readSignatures, watchVerdict, writeSignatures } from "./watch-rearm.mjs";
 import { consoleHome } from "./lib.mjs";
 import { unboundInTaskFolder } from "./task-home.mjs";
 import { acquireCommanderActionLock } from "./commander-actions.mjs";
@@ -241,9 +241,10 @@ for (;;) {
   }
   baseline = current;
   if (Date.now() - started >= TIMEOUT) {
-    console.log(nothingToWatch(inboxTask, data.rows, isSelf)
-      ? "[watch] idle-stop：任務沒有在跑的 run、待驗收的回報或收件匣訊息，也沒有在動的 session；不再監看，開線、派工或等回報時再掛"
-      : "[watch] timeout");
+    const signaturesFile = scopeStatePath(consoleHome(), "watch-runs.json", scope);
+    const verdict = watchVerdict(inboxTask, data.rows, { isSelf, panes: new Set(data.terminals.map((t) => t.handle)), previous: readSignatures(signaturesFile) });
+    writeSignatures(signaturesFile, verdict.signatures);
+    console.log(verdict.idle ? idleStopText(verdict.stalled) : "[watch] timeout");
     console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }

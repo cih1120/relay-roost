@@ -124,6 +124,11 @@ are English.
 - 有任務的 `board` 用 `task-view.mjs`：首屏顯示任務、worker 數（看板一小時以上沒改時註明幾時前改）、前三項待決定，再來是 ★ 未核對數與未歸線報告（可直接 task-ack）。依等你、等待授權、卡住、異常、工作中、閒置、未連、不明、完成／已交接排序；卡點寫明等擁有者（名字取自 config 的 `ownerName`，預設「使用者」：`<名>（`、`<名> 試用／決定…`、`等 <名>`、`pending-owner`／`pending-hannah`）才歸等你，只提到對方的歸卡住。session 先依 receipt 歸線，再以 worktree 實體路徑備援；console 自己不成卡片，本視窗顯示它所在的列名，否則「總指揮」。時間是距狀態變化。每次只用已載入事實（handle、alive、狀態、報告雜湊；不額外跑 git）刷新 `.console/live-state.json`（正本任務沒有機械事實、不寫），無任務維持上游輸出。
 - 專注側欄在 `focus.taskBoard` 存在時只有「工作線」（t）與「待辦」（g）兩分頁（decisions 10-07：待決／全部／封存／閒置分頁移除），分頁列是牆面樣式：選中分頁以 │ 與 ⋄ 圍住、下緣 ┘ └ 開口，未選分頁保留同寬空格不跳動；熱鍵掛在隱藏按鈕上，標籤不畫 `t:`。開面板預設顯示工作線；卡片只讀、完成分區收合，沿用文字看板順序與共用主題。工作線的待決是 `╭ ⋄ 待決 · N` 框、區段標題是「⋄ 字樣 ╌╌╌」；數字粗、標籤淡（待決 · N、n/m 項、已完成 N 項、時間線 · N、還有 N 項）。項目樹整棵放在最急成員的狀態分區（待回答＞受阻＞待驗收＞進行＞待辦／停泊），子項以累積的 ├─／╰─ 跟在父項下、各自保留狀態符號，群組顯示整棵樹的最急狀態。待辦分頁照 round15-todo-spec §2–§4：摘要列、樹（完成子項收起只留 ✶、超過四項留需要處理的再補到三項並列「還有 N 項」）、「已完成 N 項」與「時間線 · N」（預設展開、最近 20 筆）；不加動畫。`console.mjs focus` 僅在已綁定且任務資料夾可讀時攜帶 JSON-safe `taskBoard`，與 `board` 共用模型建構及 live-state 新鮮度；無任務維持原分頁。動畫可見性與首要身分沿用上方「Theme and status icon (fork)」規則，切走、關閉或停用專注模式時停止。
 
+## Staleness (fork)
+
+- `task-staleness.mjs` 是過時判斷的唯一來源：`itemTouchedAt`（看板的「幾時前」也用它）從 committed events 推每項最後被動到的時間；`staleItems` 依序分六類（空大項、待驗收已過期、寫著在等、自己做卻停著、下一步日期已過、排隊太久；門檻 `STALE_LIMITS`），waiting／parked、有 open question 指名的待驗收、有在跑 run 的項目不算。`task digest` 的 alerts 只印一行 `[過時] … → task sweep`，過時項目不再各自印「[到期]」；`task sweep [--class]` 只讀、逐項印處置指令；takeover 的「過時項目」列只數本代接手紀錄之前最後被動到的過時項目。測試在 `test/task-staleness.test.mjs`、`test/takeover.test.mjs`。
+- watcher 逾時時 `watchVerdict`（`watch-rearm.mjs`）判定能否停：執行分頁已不在、或分頁 session 的狀態＋起始時間與上一次逾時相同（存在 scope 的 `watch-runs.json`）的 run 不算在動，列進 idle-stop 要求當輪 abort／submit；只等 Morgan 驗收的回報不擋停止。測試在 `test/watch-rearm.test.mjs`。
+
 ## Task CLI help and lock (fork)
 
 - `console.mjs task --help`（或 `task help`、任一 `task …` 帶 `-h`）在找任務之前印 `task-help.mjs` 的指令表，未綁定也可用。

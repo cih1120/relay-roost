@@ -4,6 +4,7 @@ import { activeRun } from "./task-runs.mjs";
 import { fail } from "./task-store.mjs";
 import { currentReport, superseded } from "./task-completion.mjs";
 import { readPresence } from "./presence.mjs";
+import { STALE_CLASSES, staleItems, staleSummary } from "./task-staleness.mjs";
 
 const MAX_LINES = 45;
 const COLUMNS = 100;
@@ -74,7 +75,11 @@ function alertRows(state, now, presence) {
   for (const item of items.filter((entry) => ["waiting", "blocked", "parked"].includes(entry.status) && list(entry.blockedBy).length && entry.blockedBy.every(done))) {
     rows.push(row(short(item.id), `[可恢復] ${item.title} · 相依都已完成 → task item resume 或改下一步`));
   }
-  const open = items.filter((item) => !["done", "cancelled"].includes(item.status));
+  // Stale items are one summary row (`task sweep` lists them); a passed date on one of them is not repeated below.
+  const stale = staleItems(state, now);
+  if (stale.length) rows.push(row("stale", `[過時] ${staleSummary(stale)} → task sweep`));
+  const staleIds = new Set(stale.map((entry) => entry.id));
+  const open = items.filter((item) => !["done", "cancelled"].includes(item.status) && !staleIds.has(item.id));
   for (const item of open) {
     const passed = ["dueAt", "revisitAt"].filter((field) => item[field] && Date.parse(item[field]) <= now);
     if (!passed.length) continue;
@@ -190,4 +195,27 @@ export const DIGEST_COMMANDS = Object.freeze({
     console.error(JSON.stringify({ ok: false, code: "VIEW_ERROR", message: result.viewErrors.join("；"), errors: result.viewErrors }));
     return 2;
   },
+  // Lists only; every disposal is the commander's own typed command, one item at a time.
+  async sweep({ root, values, execute }) {
+    const result = await execute(root, "read");
+    if (result.collectionErrors?.length) {
+      console.log(JSON.stringify({ ok: false, viewErrors: result.viewErrors, collectionErrors: result.collectionErrors }));
+      return 2;
+    }
+    console.log(renderSweep(result.state, { dir: root, cls: values.class }));
+    return 0;
+  },
 });
+
+/** `task sweep [--class <類>]`: each stale item with its age and the commands that dispose of it. */
+export function renderSweep(state, { now = Date.now(), dir, cls } = {}) {
+  const key = cls === undefined ? undefined : Object.keys(STALE_CLASSES).find((k) => k === cls || STALE_CLASSES[k] === cls);
+  if (cls !== undefined && !key) fail("INVALID_COMMAND", `--class 必須是 ${Object.entries(STALE_CLASSES).map(([k, label]) => `${k}（${label}）`).join("、")} 其中之一`);
+  const stale = staleItems(state, now).filter((entry) => !key || entry.cls === key);
+  if (!stale.length) return key ? `沒有「${STALE_CLASSES[key]}」的項目。` : "沒有過時項目。";
+  return [
+    `過時項目 ${stale.length} 項：${staleSummary(stale)}`,
+    `每項選一條處置（指令前面接 console.mjs task，後面接 --dir ${shellQuote(dir)}）；改成 item wait／park 的項目不再列出。`,
+    ...stale.flatMap((entry) => [`- [${entry.label}] ${flat(entry.title)}（${entry.id}）· ${entry.ageDays} 天沒動`, ...entry.commands.map((command) => `    ${command}`)]),
+  ].join("\n");
+}

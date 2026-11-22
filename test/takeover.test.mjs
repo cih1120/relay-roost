@@ -36,7 +36,7 @@ test("takeover binds, names the tab and prints a receipt with the next generatio
   const result = f.run(); success(result);
   assert.equal(JSON.parse(fs.readFileSync(f.binding)).task, f.task);
   assert.equal(f.state().panes[0].label, "測試｜總指揮 v8");
-  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/9 owner=2 status=incomplete/);
+  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=9\/10 owner=2 status=incomplete/);
   assert.match(result.stdout, /現況：ok/);
 });
 test("rerun in the same session keeps the generation and changes nothing", (t) => {
@@ -215,7 +215,7 @@ test("a fresh takeover without the console skill registers the pane, completes a
   finish(f, { panel: "w1:p77" });
   const result = f.run(); success(result);
   assert.match(result.stdout, /- 面板：ok（已登記為中控台；這個分頁的 mod 有在輪詢/);
-  assert.match(result.stdout, /ok=11\/11 owner=0 status=complete/);
+  assert.match(result.stdout, /ok=12\/12 owner=0 status=complete/);
   assert.ok(JSON.parse(fs.readFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "utf8")).includes("w1:p1"));
   assert.equal(focusOf(f).active, true);
   // The watcher and board register a console through isConsoleSession: the receipt is enough there too.
@@ -239,7 +239,25 @@ test("watcher running, session renamed and the panel polled make a complete take
   assert.match(result.stdout, /- 面板：ok（本分頁最近有面板輪詢/);
   assert.match(result.stdout, /- Claude session 名稱：ok/);
   assert.match(result.stdout, /- watcher：ok/);
-  assert.match(result.stdout, /ok=11\/11 owner=0 status=complete/);
+  assert.match(result.stdout, /ok=12\/12 owner=0 status=complete/);
+});
+test("a stale item untouched since this generation's receipt holds the takeover until it is disposed of", (t) => {
+  const f = fixture(t);
+  const task = (...args) => spawnSync(process.execPath, [script, "task", ...args, "--dir", f.task], { env: f.env, encoding: "utf8" });
+  const added = task("item", "add", "--title", "驗收面板", "--criterion", "畫面正確", "--next", "等 Morgan reload 後驗", "--id", "wait-1");
+  assert.equal(added.status, 0, added.stdout + added.stderr);
+  success(f.run());
+  finish(f);
+  const held = f.run(); success(held);
+  assert.match(held.stdout, /- 過時項目：要你做：.*task sweep --dir .*逐項處置（1 項：寫著在等 1/);
+  assert.match(held.stdout, /status=incomplete/);
+  const sweep = task("sweep");
+  assert.equal(sweep.status, 0, sweep.stderr);
+  assert.match(sweep.stdout, /- \[寫著在等\] 驗收面板（wait-1）· 0 天沒動\n    item wait --id wait-1 --on/);
+  assert.equal(task("item", "update", "--id", "wait-1", "--next", "寫驗收腳本").status, 0);
+  const done = f.run(); success(done);
+  assert.match(done.stdout, /- 過時項目：ok/);
+  assert.match(done.stdout, /status=complete/);
 });
 test("a session renamed to something else still has /rename to do", (t) => {
   const f = fixture(t); success(f.run());

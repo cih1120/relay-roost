@@ -9,7 +9,8 @@ import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
 import { commanderReceipt, noteFolderCandidates, readTakeoverReceipts, takeoverReceiptsFile, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
-import { holdFile, withTaskLock } from "./task-store.mjs";
+import { holdFile, readTask, withTaskLock } from "./task-store.mjs";
+import { staleItems, staleSummary } from "./task-staleness.mjs";
 import { adoptConsole, consoleHome } from "./lib.mjs";
 import { loadFocus, modsActive, modsActiveIn, pollSeen } from "./focus.mjs";
 import { transcriptOf } from "./cache-idle.mjs";
@@ -182,7 +183,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
     console.log("takeover 只能在 Herdr 分頁裡用（需要 HERDR_ENV、HERDR_PANE_ID 與絕對路徑的 HERDR_SOCKET_PATH）。");
     return 1;
   }
-  let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = false;
+  let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = false, since = null;
   const pane = env.HERDR_PANE_ID, session = env.CLAUDE_CODE_SESSION_ID || "";
   // Rows only Morgan can do (a slash command) are listed apart and never hold the status at incomplete.
   const forMorgan = [];
@@ -224,6 +225,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
         const existing = session && receipts.find((r) => r.session === session && r.pane === pane && r.socket === env.HERDR_SOCKET_PATH && r.scope === (env.HERDR_SESSION ?? ""));
         if (existing) {
           gen = existing.gen;
+          since = Date.parse(existing.at);
           tabName = name === undefined ? existing.name : `${base}｜總指揮 v${gen}`;
           if (tabName !== existing.name) { existing.name = tabName; atomic(takeoverReceiptsFile(task), JSON.stringify(receipts, null, 2) + "\n"); }
           return;
@@ -232,7 +234,9 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
         tabName = `${base}｜總指揮 v${gen}`;
         // The launched session runs takeover itself and arrives at this same number; the launcher only names it.
         if (launch) return;
-        receipts.push({ gen, session, pane, socket: env.HERDR_SOCKET_PATH, scope: env.HERDR_SESSION ?? "", at: new Date().toISOString(), name: tabName });
+        const at = new Date().toISOString();
+        since = Date.parse(at);
+        receipts.push({ gen, session, pane, socket: env.HERDR_SOCKET_PATH, scope: env.HERDR_SESSION ?? "", at, name: tabName });
         atomic(takeoverReceiptsFile(task), JSON.stringify(receipts, null, 2) + "\n");
       });
     });
@@ -278,6 +282,13 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       const result = spawnSync(process.execPath, [path.join(scripts, "console.mjs"), "task", "digest", "--dir", task], { env, encoding: "utf8" });
       if (result.status !== 0) throw new Error(result.error?.message ?? (result.stderr.trim().split("\n").slice(-5).join("\n") || "digest 失敗"));
       process.stdout.write(result.stdout);
+    });
+    // Every stale item is either touched in this generation or legitimately waiting/parked before the takeover is done.
+    if (!launch) step("過時項目", () => {
+      if (!fs.existsSync(path.join(task, "task-state.json"))) return "略過（Markdown 任務）";
+      if (since === null) return "略過（代數未確認）";
+      const left = staleItems(readTask(task)).filter((entry) => entry.touchedAt < since);
+      return left.length ? `要你做：node ${quote(path.join(scripts, "console.mjs"))} task sweep --dir ${quote(task)}，逐項處置（${left.length} 項：${staleSummary(left)}）` : "ok";
     });
   }
   if (forMorgan.length) console.log(["請 Morgan 做（只有她能打，不算進 status）：", ...forMorgan].join("\n"));

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { makeTask, cli } from "./fixtures/task-cli.mjs";
-import { nothingToWatch } from "../skills/worktree-console/scripts/watch-rearm.mjs";
+import { idleStopText, nothingToWatch, watchVerdict } from "../skills/worktree-console/scripts/watch-rearm.mjs";
 
 const rows = (...kinds) => [{ sessions: kinds.map((kind, i) => ({ paneKey: `p${i}`, agent: {}, status: { kind } })) }];
 
@@ -38,5 +38,49 @@ test("no task, a Markdown task or an unreadable state keeps today's re-arm", (t)
   const task = makeTask(t, { upgraded: false });
   assert.equal(nothingToWatch(task.root, []), false, "core state has no runs to judge by");
   fs.writeFileSync(path.join(task.root, "task-state.json"), "{");
+  assert.equal(nothingToWatch(task.root, []), false);
+});
+
+// 結帳 commander v60 woke 70 times over a five-day holiday: two runs still said running (their workers had stopped on
+// an error) and every pending report waited on Morgan, so the task never counted as quiet.
+function holiday(t) {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-gone"]).status, 0);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-b", "--executor", "codex:w2", "--id", "run-still"]).status, 0);
+  const file = path.join(task.root, "task-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.runs.find((run) => run.id === "run-gone").hostIds = { pane: "w9:p1" };
+  state.runs.find((run) => run.id === "run-still").hostIds = { pane: "w9:p2" };
+  fs.writeFileSync(file, JSON.stringify(state));
+  const worker = [{ sessions: [{ paneKey: "p2", handle: "w9:p2", agent: { stateStartedAt: 1000 }, status: { kind: "done" } }] }];
+  return { task, worker };
+}
+
+test("a run whose host pane is gone, or looked the same at two timeouts, does not keep the watcher armed and is listed", (t) => {
+  const { task, worker } = holiday(t);
+  const panes = new Set(["w9:p2"]);
+  const first = watchVerdict(task.root, worker, { panes, previous: {} });
+  assert.equal(first.idle, false, "run-still has not been seen twice yet");
+  assert.deepEqual(first.signatures, { "run-gone": "gone", "run-still": "done@1000" });
+  assert.deepEqual(first.stalled.map((run) => [run.id, run.why]), [["run-gone", "執行分頁已不在"]]);
+  const second = watchVerdict(task.root, worker, { panes, previous: first.signatures });
+  assert.equal(second.idle, true);
+  assert.deepEqual(second.stalled.map((run) => run.id), ["run-gone", "run-still"]);
+  const text = idleStopText(second.stalled);
+  assert.match(text, /^\[watch\] idle-stop：/);
+  assert.match(text, /run abort --id <run> --reason <理由> 或 task run submit/);
+  assert.match(text, /- 工作 leaf-b（run-still）：執行分頁兩輪沒有變化/);
+  const moved = [{ sessions: [{ ...worker[0].sessions[0], agent: { stateStartedAt: 2000 } }] }];
+  assert.equal(watchVerdict(task.root, moved, { panes, previous: first.signatures }).idle, false, "the worker moved");
+  assert.equal(nothingToWatch(task.root, worker), false, "without pane facts every active run still counts");
+});
+
+test("a report only Morgan can accept does not keep the watcher armed; one for the commander does", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-1"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(nothingToWatch(task.root, []), true);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-b", "--executor", "codex:w1", "--id", "run-2"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "run-2", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "總指揮"]).status, 0);
   assert.equal(nothingToWatch(task.root, []), false);
 });

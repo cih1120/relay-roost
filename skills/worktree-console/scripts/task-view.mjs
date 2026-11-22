@@ -7,6 +7,7 @@ import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
+import { itemTouchedAt } from "./task-staleness.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
@@ -179,23 +180,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     const sections = [];
     const unreadOf = item => view.reports.filter(report => report.itemId === item.id && report.unread).length;
     const itemById = firstById(folder.state.items);
-    // One pass over the timeline: the last event touching each item, and the last touching each item's children.
-    const reportById = firstById(view.reports);
-    const lastOwn = new Map();
-    const lastChild = new Map();
-    view.timeline.forEach((event, index) => {
-      if (event.command === "report ack") return;
-      const report = reportById.get(event.result?.id);
-      if (report?.historical) return;
-      const affected = itemById.get(report?.itemId ?? event.result?.id ?? event.entity?.id);
-      if (!affected) return;
-      lastOwn.set(affected.id, index);
-      lastChild.set(affected.parentId, index);
-    });
-    function changedAt(item) {
-      const index = Math.max(lastOwn.get(item.id) ?? -1, item.kind === "group" ? lastChild.get(item.id) ?? -1 : -1);
-      return Date.parse(view.timeline[index]?.occurredAt ?? folder.state.createdAt);
-    }
+    const changedAt = itemTouchedAt({ items: folder.state.items, reports: view.reports, events: view.timeline, createdAt: folder.state.createdAt });
     // Rails grow by one column group per depth, so a grandchild keeps its parent's trunk instead of restarting at ├─.
     function addItem(section, item, rails = "", continuation = "") {
       const at = changedAt(item);
