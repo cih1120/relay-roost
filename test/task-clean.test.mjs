@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { planTaskClean, renderPlan } from "../skills/worktree-console/scripts/task-clean.mjs";
 
 const consolePath = path.resolve("skills/worktree-console/scripts/console.mjs");
-const NOW = Date.parse("2026-11-12T00:00:00Z");
+// The CLI cases run on the real clock, so every age is measured from now, not from a fixed date.
+const NOW = Date.now();
 const ago = (days) => new Date(NOW - days * 86400000).toISOString();
 
 function fixture(t) {
@@ -337,7 +338,7 @@ test("--approve 印出最近一次預覽的檔數與大小，狀態記下 approv
   cleanupTick({ task: f.task, env: f.env, now: NOW });
   const run = spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env });
   assert.equal(run.status, 0);
-  assert.match(run.stdout, /最近一次預覽（2026-11-12T00:00:00\.000Z）：1 個檔、2\.0 MiB/);
+  assert.ok(run.stdout.includes(`最近一次預覽（${new Date(NOW).toISOString()}）：1 個檔、2.0 MiB`), run.stdout);
   assert.match(run.stdout, /已同意自動清理/);
   assert.ok(Number.isFinite(Date.parse(readCleanupState(f.env).approvedAt)));
 });
