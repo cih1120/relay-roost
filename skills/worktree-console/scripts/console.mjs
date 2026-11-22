@@ -95,7 +95,8 @@ async function exitFlushed(code) {
   process.exit(code);
 }
 // presence parses its own flags; the shared parser below would reject --no-handoff and --reason.
-if (command === "owner") await exitFlushed((await import("./presence.mjs")).presenceMain(rest));
+// `owner` is the name the command had before the owner name was configurable.
+if (command === "owner" || command === "owner") await exitFlushed((await import("./presence.mjs")).presenceMain(rest));
 if (command === "notify") {
   let parsed;
   try { parsed = parseArgs({ args: rest, strict: true, options: { dir: { type: "string" }, line: { type: "string" }, text: { type: "string" }, report: { type: "string" }, id: { type: "string" } } }); }

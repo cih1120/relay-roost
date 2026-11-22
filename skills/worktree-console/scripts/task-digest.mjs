@@ -4,6 +4,7 @@ import { activeRun } from "./task-runs.mjs";
 import { fail } from "./task-store.mjs";
 import { currentReport, superseded } from "./task-completion.mjs";
 import { readPresence } from "./presence.mjs";
+import { ownerName } from "./owner-name.mjs";
 import { STALE_CLASSES, staleItems, staleSummary } from "./task-staleness.mjs";
 
 const MAX_LINES = 45;
@@ -61,7 +62,7 @@ function alertRows(state, now, presence) {
   const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
   const rows = [];
   if (presence?.offline) {
-    rows.push(row("presence", `[離線] Morgan 離線（自 ${presence.since ?? "不明"}${presence.reason ? `，${presence.reason}` : ""}）${presence.noHandoff ? "，不交接" : ""}；不問她、不開選單，對外動作仍等她`));
+    rows.push(row("presence", `[離線] ${ownerName()} 離線（自 ${presence.since ?? "不明"}${presence.reason ? `，${presence.reason}` : ""}）${presence.noHandoff ? "，不交接" : ""}；不問本人、不開選單，對外動作仍等本人`));
   } else if (presence?.noHandoff) {
     rows.push(row("presence", "[不交接] 自動交棒暫停：只寫交棒說明、不開接班對話"));
   }

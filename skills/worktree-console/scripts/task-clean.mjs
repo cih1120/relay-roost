@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { noteFolderCandidates, taskIdentity } from "./commander-scope.mjs";
+import { dataHome, logHome } from "./state-dirs.mjs";
 
 export const CLOSED_DAYS = 14;
 export const OWN_DAYS = 30;
@@ -226,7 +227,7 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
   return out;
 }
 
-const logDir = (env) => path.resolve(env.WORKTREE_CONSOLE_LOG_DIR || path.join(os.homedir(), ".worktree-console"));
+const logDir = (env) => path.resolve(logHome(env, os.homedir()));
 
 /** Byte offset where the kept part of the audit log starts: the first line from the last `days` days, else the last `max` bytes. */
 export function auditSplit(buffer, { now, days = OWN_DAYS, max = AUDIT_ROTATE_BYTES } = {}) {
@@ -278,7 +279,7 @@ export function planOwnClean({ env = process.env, now = Date.now() } = {}) {
   return plan;
 }
 
-const homeDir = (env) => path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"));
+const homeDir = (env) => path.resolve(dataHome(env, os.homedir()));
 const trashDir = (env) => path.resolve(env.WORKTREE_CONSOLE_TRASH_DIR || path.join(os.homedir(), ".Trash"));
 const manifestFile = (id, env) => path.join(homeDir(env), "cleanups", `${id}.json`);
 const stamp = (now) => new Date(now).toISOString().replace(/[-:.]/g, "");

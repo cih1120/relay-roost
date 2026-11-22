@@ -61,7 +61,7 @@ test("fractions, reference dates and 等 inside a phrase are not stale; a runnin
     leaf("retry", "queued", { nextAction: "處理 timeout 等 error handling 再 retry" }),
     leaf("run", "doing", { nextAction: "11/20 前交付" }),
     leaf("due", "queued", { nextAction: "11/20 前交付" }),
-    leaf("after", "queued", { nextAction: "先寫草稿，等結帳跑滿之後再驗" }),
+    leaf("after", "queued", { nextAction: "先寫草稿，等夜間批次跑滿之後再驗" }),
   ], { events: ["frac", "ref", "table", "retry", "run", "due", "after"].map((id) => touch(id, 1)), runs: [{ id: "r1", itemId: "run", status: "running", startedAt: daysAgo(1) }] });
   assert.deepEqual(classes(s), { due: "next-date-passed", after: "says-waiting" });
 });
@@ -92,7 +92,7 @@ test("digest folds stale items into one alerts row; only an overdue review loses
 });
 
 test("sweep lists each stale item with its commands, filters by class and refuses an unknown one", () => {
-  const s = state([leaf("old", "queued"), leaf("says", "queued", { nextAction: "等結帳跑滿 3 天" })]);
+  const s = state([leaf("old", "queued"), leaf("says", "queued", { nextAction: "等夜間批次跑滿 3 天" })]);
   const out = renderSweep(s, { dir: "/t", now: NOW });
   assert.match(out, /^過時項目 2 項：寫著在等 1（最久 60 天） · 排隊太久 1（最久 60 天）\n/);
   assert.match(out, /- \[排隊太久\] 工作 old（old）· 60 天沒動\n    item park --id old --until <ISO 時間>\n    item cancel --id old --reason/);

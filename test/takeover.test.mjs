@@ -76,7 +76,7 @@ test("--launch spawns claude -n with the takeover prompt", (t) => {
   const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 6), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high"]); assert.ok(args[6].startsWith(TAKEOVER_HEAD)); assert.ok(args[6].includes(f.task)); assert.equal(f.state().panes[0].label, "原分頁"); assert.equal(fs.existsSync(path.join(f.task, ".console/takeovers.json")), false); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
 });
 
-// One pane can run several Claude sessions in a row; herdr then still names the first one (11-03 結帳總指揮).
+// One pane can run several Claude sessions in a row; herdr then still names the first one (seen on a real commander).
 test("takeover reports this session to herdr when herdr still names an older one", (t) => {
   const f = fixture(t);
   fs.writeFileSync(path.join(f.herdr, "state.json"), JSON.stringify({ ...f.state(), agents: [{ agent: "claude", pane_id: "w1:p1", agent_status: "idle", agent_session: { kind: "id", value: "session-old" } }] }));
@@ -195,11 +195,11 @@ function finish(f, { panel = true, title = "測試｜總指揮 v1" } = {}) {
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", sessionId: "session-one", customTitle: title }) + "\n");
 }
-test("no poll from this pane's mod asks Morgan for /reload-plugins, apart from the rows that hold the status", (t) => {
+test("no poll from this pane's mod asks the owner for /reload-plugins, apart from the rows that hold the status", (t) => {
   const f = fixture(t); success(f.run());
   finish(f, { panel: "w1:p8" });
   const result = f.run(); success(result);
-  assert.match(result.stdout, /請 Morgan 做（只有她能打，不算進 status）：\n- 面板：\/reload-plugins.*目前在輪詢的是同任務的別的分頁/);
+  assert.match(result.stdout, /請 使用者 做（只有本人能打，不算進 status）：\n- 面板：\/reload-plugins.*目前在輪詢的是同任務的別的分頁/);
   assert.doesNotMatch(result.stdout, /- 面板：要你做/);
   assert.match(result.stdout, /owner=1 status=complete/);
 });
@@ -273,7 +273,7 @@ test("a stale item untouched since this generation's receipt holds the takeover 
 test("a session renamed to something else still has /rename to do", (t) => {
   const f = fixture(t); success(f.run());
   finish(f, { title: "別的名字" });
-  assert.match(f.run().stdout, /請 Morgan 做（只有她能打，不算進 status）：\n(?:- .*\n)*- Claude session 名稱：\/rename 測試｜總指揮 v1/);
+  assert.match(f.run().stdout, /請 使用者 做（只有本人能打，不算進 status）：\n(?:- .*\n)*- Claude session 名稱：\/rename 測試｜總指揮 v1/);
 });
 test("--locate lists notes folders whose home is here, with their state folder and newest handoff, and changes nothing", (t) => {
   const f = fixture(t);

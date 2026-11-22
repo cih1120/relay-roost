@@ -265,7 +265,7 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
       } catch (error) { collectionErrors.push(`run ${run.id}：${error.message}`); }
     }
     // A worker handoff nobody took over (or whose line closed) is settled here, as a run result is collected: it never
-    // waits in alerts for an authorisation Morgan has to give.
+    // waits in alerts for an authorisation the owner has to give.
     const opened = new Date().toISOString();
     for (const claim of (initial.claims ?? []).filter((entry) => lapsedWorkerClaim(initial, entry, opened))) {
       try {

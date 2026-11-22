@@ -168,8 +168,8 @@ const QUESTIONS = [
   "已經整理好了。\n\n- 第一點\n- 第二點\n\n這樣可以嗎？（建議可以）",
 ];
 const NOT_QUESTIONS = [
-  "plan 寫好了：[plan.md](obsidian://open?path=%2FUsers%2Fowner%2Fplan.md)",
-  "報告在 obsidian://open?path=%2FUsers%2Fowner%2Freport.md 。",
+  "plan 寫好了：[plan.md](obsidian://open?path=%2FUsers%2Fme%2Fplan.md)",
+  "報告在 obsidian://open?path=%2FUsers%2Fme%2Freport.md 。",
   "權限被擋下來了：git push 需要你確認。要繼續嗎？",
   "權限被擋下來了。請你決定要不要繼續？",
   "要不要繼續？",
@@ -178,7 +178,7 @@ const NOT_QUESTIONS = [
   "要先修哪個？\n\n我先去跑測試。\n\n跑完會回報。\n\n報告寫在 lines/x。",
   "為什麼會漏掉問題？\n\n因為原本沒有掛上 Stop hook。\n\n修正已完成，測試結果寫在報告。",
   "要不要把「面板直接回答」排在後面一起做？接得上。\n\n另外，卡片提到的事我記下了：\n- 狀況：停在權限確認。\n- 原因：暫存目錄不在工作目錄。",
-  "這條是結帳轉來的。措辭你看看 OK 嗎？OK 就說「commit」。\n\n「驗過了」那兩項也還在等你。",
+  "這條是結帳線轉來的。措辭你看看 OK 嗎？OK 就說「commit」。\n\n「驗過了」那兩項也還在等你。",
   "**要你決定一件事**（面板「待回答」也有這題）：要不要併進 integ？",
   "跑了這段：\n\n```\nwhy?\n```\n\n全部通過。",
   "檢查 `foo?bar` 的參數後已修好。",
@@ -277,7 +277,7 @@ test("使用者訊息先附離線提醒再附待回答提醒", (t) => {
   cli(c, ["question", "ask", "--text", "要選哪個", "--id", "q-offline"]);
   fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
   const text = c.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext;
-  assert.match(text, /^（中控台自動提醒）Morgan 目前標記離線/);
+  assert.match(text, /^（中控台自動提醒）使用者 目前標記離線/);
   assert.ok(text.indexOf("owner online") < text.indexOf("任務待回答"));
   const worker = commander(t, { registered: false, bound: false, enabled: false });
   fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
@@ -317,7 +317,7 @@ test("選單裡指向別處的題目或選項，關閉後以 PostToolUse 提醒�
   c.run("pre-tool-use", input);
   const { out } = c.run("post-tool-use", input);
   assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUse");
-  assert.match(out.hookSpecificOutput.additionalContext, /2 處 Morgan 單獨看會看不懂/);
+  assert.match(out.hookSpecificOutput.additionalContext, /2 處 使用者 單獨看會看不懂/);
   assert.match(out.hookSpecificOutput.additionalContext, /上一則/);
   assert.equal(c.questions()[0].status, "answered", "the answer is still recorded");
   c.run("pre-tool-use", menu());

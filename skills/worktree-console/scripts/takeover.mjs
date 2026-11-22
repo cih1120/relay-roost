@@ -14,6 +14,7 @@ import { staleItems, staleSummary } from "./task-staleness.mjs";
 import { adoptConsole, consoleHome } from "./lib.mjs";
 import { loadFocus, modsActive, modsActiveIn, pollSeen } from "./focus.mjs";
 import { transcriptOf } from "./cache-idle.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 function atomic(file, text) {
@@ -154,7 +155,8 @@ export function locate(env = process.env, cwd = process.cwd()) {
   return 0;
 }
 
-const OWNER = "請 Morgan 做：";
+// Rows only the owner can do start with this marker; the printed heading uses the configured name.
+const OWNER_ONLY = "owner-only:";
 const PANEL_WAIT_MS = 20_000;
 
 // The receipt registers this pane as a console itself, then watches a little while for the mod's next poll to draw the
@@ -172,7 +174,7 @@ async function panelRow(env, pane, session, verified) {
     focus = loadFocus(scope);
   }
   if (modsActiveIn(focus, pane)) return "ok（本分頁最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）";
-  if (!pollSeen(pane)) return `${OWNER}/reload-plugins（這個分頁 90 秒內沒有面板輪詢，這個 session 沒有載入魔改版 mod）${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
+  if (!pollSeen(pane)) return `${OWNER_ONLY}/reload-plugins（這個分頁 90 秒內沒有面板輪詢，這個 session 沒有載入魔改版 mod）${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
   if (receipt) return "ok（已登記為中控台；這個分頁的 mod 有在輪詢，下一次輪詢、最多 60 秒內畫出面板）";
   return `要你做：${verified ? "載入 worktree-console skill 讓面板開始輪詢（本 session 不是最新一代的接手紀錄，無法自動登記）" : "先讓身分核對通過（console.mjs identity --sync）"}，幾秒後重跑 takeover 確認`;
 }
@@ -185,12 +187,12 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
   }
   let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = false, since = null;
   const pane = env.HERDR_PANE_ID, session = env.CLAUDE_CODE_SESSION_ID || "";
-  // Rows only Morgan can do (a slash command) are listed apart and never hold the status at incomplete.
-  const forMorgan = [];
+  // Rows only the owner can do (a slash command) are listed apart and never hold the status at incomplete.
+  const forOwner = [];
   const step = (label, action) => {
     try {
       const result = action() ?? "ok";
-      if (result.startsWith(OWNER)) { forMorgan.push(`- ${label}：${result.slice(OWNER.length)}`); return; }
+      if (result.startsWith(OWNER_ONLY)) { forOwner.push(`- ${label}：${result.slice(OWNER_ONLY.length)}`); return; }
       count++;
       if (result.startsWith("ok") || result.startsWith("略過")) ok++;
       console.log(`- ${label}：${result}`);
@@ -270,7 +272,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       const panel = await panelRow(env, pane, session, verified);
       step("面板", () => panel);
     }
-    if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `${OWNER}/rename ${tabName}`);
+    if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `${OWNER_ONLY}/rename ${tabName}`);
     step("前任", () => {
       if (!gen) return "略過（代數未確認）";
       const fresh = snapshot();
@@ -292,9 +294,9 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       return left.length ? `要你做：node ${quote(path.join(scripts, "console.mjs"))} task sweep --dir ${quote(task)}，逐項處置（${left.length} 項：${staleSummary(left)}）` : "ok";
     });
   }
-  if (forMorgan.length) console.log(["請 Morgan 做（只有她能打，不算進 status）：", ...forMorgan].join("\n"));
+  if (forOwner.length) console.log([`請 ${ownerName(env)} 做（只有本人能打，不算進 status）：`, ...forOwner].join("\n"));
   // Exit codes stay as they were; whether anything is left to do is on the receipt line.
-  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count} owner=${forMorgan.length} status=${failed ? "failed" : ok === count ? "complete" : "incomplete"}`);
+  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count} owner=${forOwner.length} status=${failed ? "failed" : ok === count ? "complete" : "incomplete"}`);
   if (launch && !failed && tabName) {
     const result = spawnSync(env.WTC_CLAUDE_BIN || "claude", ["-n", tabName, ...COMMANDER_SUCCESSOR_ARGS, takeoverText(task, tabName, notes)], { env, stdio: "inherit" });
     if (result.error) console.error(`啟動 Claude 失敗：${result.error.message}`);

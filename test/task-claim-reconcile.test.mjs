@@ -175,7 +175,7 @@ test("--confirm refuses a transcript whose session is already on the chain", (t)
   assert.equal(claim(task).phase, "unknown");
 });
 
-// rules-fix and fable-maint (11-22): a worker's handoff no one took over sat in alerts until Morgan named an authorisation.
+// Seen on two real lines: a worker's handoff no one took over sat in alerts until the owner named an authorisation.
 test("a worker handoff with no successor lapses after six hours and is voided by the next read, without an authorisation", (t) => {
   const task = pendingClaim(t, { role: "worker:a" });
   const read = cli(task, ["read"]);

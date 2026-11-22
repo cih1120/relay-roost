@@ -12,7 +12,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
   item start --id <id> [--next <下一步>] [--undo] | item move --id <id> --order <n> [--parent <群組>]
   item cancel|item reopen --id <id> --reason <理由> | item wait|item park|item resume --id <id>
 報告與驗收
-  report submit --item <id> --evidence <報告路徑> --reviewer <commander|Morgan>
+  report submit --item <id> --evidence <報告路徑> --reviewer <commander|owner>
   report accept --id <報告> --by <角色> | report reject --id <報告> --reason <未達條件> | report ack [--settled]
 外派（fork）
   run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item --title <名稱> --criterion <條件> [--parent <群組>|--group-title <新大項>]]

@@ -8,6 +8,7 @@ import { displayWidth, clipWidth, hasControl } from "./display-width.mjs";
 import { datetime } from "./task-core-schema.mjs";
 import { DISPLAY_LIMITS } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
 export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add", "line close", "line reopen", "item wait", "item park", "item resume"]);
@@ -60,13 +61,21 @@ export const OUTCOMES = Object.freeze(["success", "partial", "failed"]);
 export function checkOutcome(outcome) {
   if (!OUTCOMES.includes(outcome)) fail("INVALID_OUTCOME", `--outcome 只接受 ${OUTCOMES.join("|")}；觀察到的結果寫在 --summary <≤22 格>`);
 }
-const REVIEWERS = { commander: "總指揮", "總指揮": "總指揮", owner: "Morgan" };
+const COMMANDER_REVIEWER = "總指揮";
+// The owner is stored under the configured name; `owner` is the role's name from before it was configurable.
+const OWNER_ALIASES = new Set(["owner", "owner"]);
 /** The canonical reviewer for a known role name, null for anything else. */
-export const reviewerRole = (value) => (typeof value === "string" ? REVIEWERS[value.trim().toLowerCase()] ?? null : null);
+export function reviewerRole(value) {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase();
+  if (key === "commander" || key === COMMANDER_REVIEWER) return COMMANDER_REVIEWER;
+  const owner = ownerName();
+  return OWNER_ALIASES.has(key) || key === owner.toLowerCase() ? owner : null;
+}
 export function reviewOf(review) {
   if (review === undefined) return review;
   const reviewer = reviewerRole(review?.reviewer);
-  if (!reviewer) fail("UNKNOWN_REVIEWER", "--reviewer 只接受 commander（總指揮）或 Morgan");
+  if (!reviewer) fail("UNKNOWN_REVIEWER", `--reviewer 只接受 commander（總指揮）或 owner（${ownerName()}）`);
   return { ...review, reviewer };
 }
 const review = (v) => (v.reviewer ? { review: { reviewer: v.reviewer, revisitAt: v.revisit ?? new Date(Date.now() + 86400000).toISOString(), nextAction: v.next ?? "核對完成證據" } } : {});

@@ -16,7 +16,7 @@ Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduc
 Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
 位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${RELAY_ROOST_HOME:-~/.config/relay-roost}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
-`task report accept --id <report-id> --by <role>` 由指定驗收者完成，同一交易也將報告標為已核對（ack）；fork 的 reject 同樣標 ack，ack 不代替 accept。fork 的 `--reviewer`／`--by` 只認 commander／總指揮（存成「總指揮」）與 owner／Morgan（存成「Morgan」），提交時其他角色回 `UNKNOWN_REVIEWER`。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
+`task report accept --id <report-id> --by <role>` 由指定驗收者完成，同一交易也將報告標為已核對（ack）；fork 的 reject 同樣標 ack，ack 不代替 accept。fork 的 `--reviewer`／`--by` 只認 commander／總指揮（存成「總指揮」）與 owner（存成 config 的 `ownerName`，預設「使用者」；舊名 owner 與目前的名字也認得），提交時其他角色回 `UNKNOWN_REVIEWER`。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
 `task-bind` 只接受已驗證的 state folder；失效綁定拒絕並提示重新綁定，不退回全機。Markdown-only 預覽匯入與 Focus 接線留 M3b／後續 PR。
 文字時間線只列正本 committed events；read 持交易鎖補建指定 board，生成失敗不撤回事實。
 
@@ -143,7 +143,7 @@ node skills/worktree-console/scripts/console.mjs task --dir /path/to/task valida
 | `notes-sync --notes <資料夾>` | 只原子更新筆記資料夾的 panel-status.md，包含同 revision 摘要、待回答全文與對帳差異；內容相同不重寫，拒絕覆寫沒有 GENERATED 首行的手寫檔案。筆記資料夾須在任務正本資料夾外。 |
 
 Fork 每次提交後，項目已完成或取消、或同項目已有較新目前報告時，仍待驗收的舊報告轉為歷史。fork 狀態（有 runs）的 digest reports 段與 ★ 只算目前 attempt 仍待驗收的報告，其餘未核對的併成一行 `+N history`；reduced 狀態的 ★ 維持核心規則。runner 結果補收（durable 或 `submission.json`）接受舊的 `failure`（記成 failed）與自由格式驗收者。
-| `digest` | 與 `task read` 一樣先對帳（取鎖、可能提交待收的 run 結果），旗標 `--dir`、`--section <alerts\|lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations>`（`due` 是 alerts 的舊名）；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。第一段 `alerts` 逐列標分類：`[要處理]` 中斷或未確認的 run、`[要核對]` 未確認的交棒 claim、`[可恢復]` 相依都完成的等待／受阻／停泊項、`[到期]`／`[到期·合法等待]` 過了 dueAt／revisitAt（提醒核對，不是關閉理由）、`[離線]` Morgan 離線或不交接。 |
+| `digest` | 與 `task read` 一樣先對帳（取鎖、可能提交待收的 run 結果），旗標 `--dir`、`--section <alerts\|lines\|doing\|review\|blocked\|waiting\|queued\|parked\|runs\|reports\|questions\|authorizations>`（`due` 是 alerts 的舊名）；第一行 `open leaves: N`（非 done／cancelled 的 leaf 數），超過行數預算的群組印剩餘數與 `--section` 指令。reduced 狀態沒有資料的區段不印。第一段 `alerts` 逐列標分類：`[要處理]` 中斷或未確認的 run、`[要核對]` 未確認的交棒 claim、`[可恢復]` 相依都完成的等待／受阻／停泊項、`[到期]`／`[到期·合法等待]` 過了 dueAt／revisitAt（提醒核對，不是關閉理由）、`[離線]` 使用者離線或不交接。 |
 | `read`／`validate` | 不需 envelope；在鎖內補收本機 durable run 結果、讀取／驗證並重試事件鏡像與生成；read 回同 revision 的 state。 |
 
 `run abort` 不會停止已啟動的 runner，也不檢查是誰在中止。CLI exit code 2 表示「已提交、但某個視圖寫失敗」，不要重送該指令（重送會多出一筆重複紀錄）；用 `read` 重試生成。`run submit` flags 只有在 run 的 executor 是 CLI 預設（local:task-cli）時才可省略 `--executor`。

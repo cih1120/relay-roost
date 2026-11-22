@@ -23,7 +23,7 @@ function hostSignature(run, rows, panes, selfHandle) {
  * Whether a timed-out watcher may stop instead of being re-armed: a bound fork task with no run moving, no report
  * waiting for the commander's acceptance, nothing in its inbox and no session of its own still working or waiting.
  * A run whose host pane is gone, or whose pane looked the same at two timeouts in a row, is not moving: it is listed
- * in `stalled` for the commander to abort or submit. Reports only Morgan can accept are hers to answer, not something
+ * in `stalled` for the commander to abort or submit. Reports only the owner can accept are theirs to answer, not something
  * to watch. `panes` (live pane handles) and `previous` (signatures from the last timeout) are optional; without them
  * every active run counts as moving. Anything unreadable keeps watching and leaves the saved signatures alone.
  */
@@ -44,7 +44,7 @@ export function watchVerdict(task, rows, { isSelf = () => false, panes = null, p
     else moving = true;
   }
   const reviewerOf = (report) => state.items.find((item) => item.id === report.itemId)?.review?.reviewer;
-  const forCommander = pendingReports(state).filter((report) => reviewerOf(report) !== "Morgan");
+  const forCommander = pendingReports(state).filter((report) => [undefined, "總指揮"].includes(reviewerOf(report)));
   const busy = rows.some((row) => row.sessions.some((x) => x.agent && !x.archived && !isSelf(x) && !QUIET.has(x.status?.kind)));
   return { idle: !moving && !forCommander.length && !pendingInbox(task).length && !busy, stalled, signatures };
 }

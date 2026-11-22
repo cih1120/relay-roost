@@ -3,12 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { applyClean, mib, planOwnClean, planTaskClean } from "./task-clean.mjs";
 import { holdFile } from "./task-store.mjs";
+import { dataHome } from "./state-dirs.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const CHECK_EVERY = DAY;
 export const CLEAN_EVERY = 7 * DAY;
 
-const stateFile = (env) => path.join(path.resolve(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console")), "cleanup-state.json");
+const stateFile = (env) => path.join(path.resolve(dataHome(env, os.homedir())), "cleanup-state.json");
 
 export function readCleanupState(env = process.env) {
   try {

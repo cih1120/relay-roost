@@ -41,7 +41,7 @@ test("no task, a Markdown task or an unreadable state keeps today's re-arm", (t)
   assert.equal(nothingToWatch(task.root, []), false);
 });
 
-// 結帳 commander v60 woke 70 times over a five-day holiday: two runs still said running (their workers had stopped on
+// A real commander woke 70 times over a five-day holiday: two runs still said running (their workers had stopped on
 // an error) and every pending report waited on Morgan, so the task never counted as quiet.
 function holiday(t) {
   const task = makeTask(t);

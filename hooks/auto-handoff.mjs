@@ -15,6 +15,7 @@ import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } fr
 import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, shellArgs, withNoteEffort } from "./handoff-config.mjs";
 import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
 import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
+import { ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -936,7 +937,7 @@ async function stop(input) {
     st.done = true;
     writeJson(stateFile(session), st);
     updateEvent(session, { status: "held", held: presence.offline ? "offline" : "no-handoff" });
-    return tellUser(`Morgan 離線／要求不交接：交棒說明已寫好 ${handoffNote}，不開接班對話。她回來後再決定。`);
+    return tellUser(`${ownerName()} 離線／要求不交接：交棒說明已寫好 ${handoffNote}，不開接班對話。本人回來後再決定。`);
   }
   const term = terminalOf();
   const oldHandle = term?.handle;

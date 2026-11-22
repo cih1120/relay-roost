@@ -1,5 +1,6 @@
 import { taskStateView } from "./task-core-generated.mjs";
 import { activeRun } from "./task-runs.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 const DAY = 86_400_000;
 export const STALE_LIMITS = Object.freeze({ queuedDays: 14, doingDays: 3, emptyGroupHours: 1 });
@@ -62,7 +63,7 @@ function commands(cls, item, report) {
     case "empty-group": return [`item add --parent ${id} --title <小項> --criterion <完成條件> --next <下一步>`, `item cancel --id ${id} --reason <為什麼不做>`];
     case "review-overdue": return item.review?.reviewer === "總指揮" && report
       ? [`report accept --id ${report.id} --by 總指揮`, `report reject --id ${report.id} --reason <未達的條件>`]
-      : [`question ask --item ${id} --text <請 Morgan 驗收什麼> --option 通過 --option 退回`, `item update --id ${id} --next <在等 Morgan 驗收什麼>`];
+      : [`question ask --item ${id} --text <請 ${ownerName()} 驗收什麼> --option 通過 --option 退回`, `item update --id ${id} --next <在等 ${ownerName()} 驗收什麼>`];
     case "says-waiting": return [`item wait --id ${id} --on <在等誰／什麼> --until <ISO 時間>`, `item update --id ${id} --next <現在就能做的下一步>`];
     case "self-started-idle": return [`item start --id ${id} --undo`, `item update --id ${id} --next <下一步>`];
     case "next-date-passed": return [`item update --id ${id} --next <新的下一步>`];
@@ -73,8 +74,8 @@ function commands(cls, item, report) {
 
 /**
  * Open items nobody is moving, one class each, with the commands that dispose of them. Waiting and parked items are
- * legitimately paused and never stale here; a review the owner already asked Morgan about (an open question naming the
- * item) is waiting on her, not stale. Read-only: deciding is the commander's.
+ * legitimately paused and never stale here; a review the commander already asked the owner about (an open question naming the
+ * item) is waiting on them, not stale. Read-only: deciding is the commander's.
  */
 export function staleItems(state, now = Date.now(), limits = {}) {
   const limit = { ...STALE_LIMITS, ...limits };

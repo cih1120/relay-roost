@@ -41,20 +41,20 @@ test("損壞的 presence 檔案視為在線", (t) => {
 test("狀態明示離線不是授權", (t) => {
   const f = fixture(t);
   f.run("status");
-  assert.equal(f.output[1], "離線不是授權：推送、部署、合併、改設定仍等她明確點頭。");
+  assert.equal(f.output[1], "離線不是授權：推送、部署、合併、改設定仍等本人明確點頭。");
 });
 
-test("console.mjs owner passes --no-handoff and --reason through", () => {
+test("console.mjs owner (and its old name owner) passes --no-handoff and --reason through", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-presence-cli-"));
   try {
     const script = new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url).pathname;
     const env = { ...process.env, WORKTREE_CONSOLE_HOME: home };
-    const run = (...args) => spawnSync(process.execPath, [script, "owner", ...args], { env, encoding: "utf8" });
-    const offline = run("offline", "--no-handoff", "--reason", "去睡了");
+    const run = (name, ...args) => spawnSync(process.execPath, [script, name, ...args], { env, encoding: "utf8" });
+    const offline = run("owner", "offline", "--no-handoff", "--reason", "去睡了");
     assert.equal(offline.status, 0, offline.stdout + offline.stderr);
-    assert.match(offline.stdout, /離線（自 .*，原因：去睡了）；不交接：開/);
+    assert.match(offline.stdout, /^使用者：離線（自 .*，原因：去睡了）；不交接：開/);
     assert.deepEqual([readPresence({ WORKTREE_CONSOLE_HOME: home }).noHandoff, readPresence({ WORKTREE_CONSOLE_HOME: home }).reason], [true, "去睡了"]);
-    assert.equal(run("online").status, 0);
+    assert.equal(run("owner", "online").status, 0);
     assert.equal(readPresence({ WORKTREE_CONSOLE_HOME: home }).offline, false);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

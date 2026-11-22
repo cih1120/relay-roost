@@ -187,7 +187,7 @@ function confirmFromTranscript(claim, chain, evidence, now, actor) {
 
 export const WORKER_CLAIM_LAPSE_MS = 6 * 3_600_000;
 /**
- * Why a worker line's newest handoff can be voided without Morgan: its line is closed, or nobody took it over (no
+ * Why a worker line's newest handoff can be voided without the owner: its line is closed, or nobody took it over (no
  * successor recorded) within WORKER_CLAIM_LAPSE_MS. A recorded successor may be working, so that one still needs
  * --confirm or an authorisation. A commander claim never lapses.
  */

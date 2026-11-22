@@ -12,6 +12,7 @@ import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope
 import { wordingWarnings } from "../skills/worktree-console/scripts/question-wording.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
 import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
+import { escapeRegExp, ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
 import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -127,7 +128,7 @@ export const unfinishedMenuIds = () => new Set(Object.values(readJson(menusFile(
 function preToolUse(input) {
   const presence = readPresence();
   if (presence.offline && input.tool_name === "AskUserQuestion") {
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Morgan 離線（自 ${presence.since ?? "不明"}）：不開選單。照每題的建議做（推送、部署等對外動作仍等她），並用 task question ask 登記題目與建議，她回來再看。` } }));
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `${ownerName()} 離線（自 ${presence.since ?? "不明"}）：不開選單。照每題的建議做（推送、部署等對外動作仍等本人），並用 task question ask 登記題目與建議，本人回來再看。` } }));
     return;
   }
   const target = askTarget(input.session_id);
@@ -146,7 +147,7 @@ function preToolUse(input) {
 function wordingContext(input) {
   const warnings = menuEntries(input).flatMap((q) => wordingWarnings({ text: oneLine(q?.question), options: (Array.isArray(q?.options) ? q.options : []).map((o) => plainLabel(o?.label)) }));
   if (!warnings.length) return;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: `（中控台提醒）剛才的選單有 ${warnings.length} 處 Morgan 單獨看會看不懂：${warnings.join("；")}。下一題讓題目與每個選項各自讀得懂。` } }));
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: `（中控台提醒）剛才的選單有 ${warnings.length} 處 ${ownerName()} 單獨看會看不懂：${warnings.join("；")}。下一題讓題目與每個選項各自讀得懂。` } }));
 }
 
 function postToolUse(input) {
@@ -187,7 +188,7 @@ function userPrompt(input) {
   const open = target?.questions.filter((q) => q.status === "open") ?? [];
   const presence = readPresence();
   const context = [];
-  if (presence.offline) context.push(`（中控台自動提醒）Morgan 目前標記離線（自 ${presence.since ?? "不明"}）。如果這則訊息是她本人送的，先執行 \`node ${quote(CONSOLE_SCRIPT)} owner online\` 再回她；是 worker 或自動訊息就維持離線。`);
+  if (presence.offline) context.push(`（中控台自動提醒）${ownerName()} 目前標記離線（自 ${presence.since ?? "不明"}）。如果這則訊息是本人送的，先執行 \`node ${quote(CONSOLE_SCRIPT)} owner online\` 再回覆；是 worker 或自動訊息就維持離線。`);
   if (open.length) context.push(reminderText(target.root, open, unfinishedMenuIds()));
   if (!context.length) return;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context.join("\n") } }));
@@ -209,10 +210,10 @@ const CODE = /`[^`\n]*`/g;
 const OPTION_LINE = /^\s*(?:[①-⑳]|[A-Za-z][.)、．]|\d+[.)、．]|[-*•])\s*\S/;
 const ASKS = /[?？]\s*[)）」』*]*$/;
 const PICK = /(?:請|麻煩)(?:你|妳)?(?:選|決定|拍板)/;
-// Not a question for Morgan: the permission-style「要繼續嗎？」, a waiting line, a question answered in the next breath.
+// Not a question for the owner: the permission-style「要繼續嗎？」, a waiting line, a question answered in the next breath.
 const CONTINUE = /(?:要不要|要我|需要|要)繼續(?:嗎|呢)?\s*[?？]|繼續嗎\s*[?？]|\b(?:continue|proceed)\s*\?/i;
 const WAITING = /等[^，。！？\n]{0,15}?(?:回報|結束|跑完|完成|做完|通知|好了|回來|結果|交回|寫完)/;
-const TO_OWNER = /你|妳|owner/i;
+const toOwner = () => new RegExp(`你|妳|${escapeRegExp(ownerName())}`, "i");
 const ANSWERED = /^(?:因為|是因為|原因是|答案是|就是|because)/i;
 // The commander says the question is already in the panel (「面板上也有」「面板上已登記」).
 const IN_PANEL = /面板[^。！？\n]{0,8}?(?:也有|都有|已登記|登記了|已經登記)/;
@@ -227,13 +228,14 @@ export function closingParagraphs(text) {
   return paras.slice(i);
 }
 
-// The question sentences of a reply's last paragraph that Morgan is meant to answer.
+// The question sentences of a reply's last paragraph that the owner is meant to answer.
 export function chatQuestions(text) {
   const found = [];
+  const owner = toOwner();
   for (const line of closingParagraphs(text).filter((p) => !IN_PANEL.test(p)).flatMap((p) => p.split("\n"))) {
     const parts = line.split(/(?<=[。！？!?])\s*/).map((s) => s.trim()).filter(Boolean);
     for (const [i, s] of parts.entries()) {
-      if (CONTINUE.test(s) || (WAITING.test(s) && !TO_OWNER.test(s))) continue;
+      if (CONTINUE.test(s) || (WAITING.test(s) && !owner.test(s))) continue;
       if (!PICK.test(s) && (!ASKS.test(s) || (parts[i + 1] && ANSWERED.test(parts[i + 1])))) continue;
       found.push(s);
     }
@@ -287,7 +289,7 @@ function lastAssistantText(entries) {
 }
 
 export function stopReason(root) {
-  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 Morgan，但任務待回答沒有登記這題，面板看不到。如果真的要她回答：用她看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果這題其實已經在待回答裡，或那不是要她回答的問題，直接結束這一輪，不要再登記。`;
+  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 ${ownerName()}，但任務待回答沒有登記這題，面板看不到。如果真的要本人回答：用本人看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果這題其實已經在待回答裡，或那不是要本人回答的問題，直接結束這一輪，不要再登記。`;
 }
 
 function stop(input) {

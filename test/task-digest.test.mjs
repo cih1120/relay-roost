@@ -279,7 +279,7 @@ test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、�
   const start = lines.findIndex((line) => line.startsWith("## alerts"));
   assert.equal(start, 2, lines.join("\n"));
   const alerts = lines.slice(start + 1, lines.findIndex((line, i) => i > start && line.startsWith("## ")));
-  assert.match(alerts.join("\n"), /\[離線\] Morgan 離線（自 2026-11-03T23:00:00\+08:00），不交接/);
+  assert.match(alerts.join("\n"), /\[離線\] 使用者 離線（自 2026-11-03T23:00:00\+08:00），不交接/);
   assert.match(alerts.join("\n"), /\[要處理\] 工作 run · run 狀態未確認 → 核對原執行身分/);
   assert.match(alerts.join("\n"), /\[要核對\] 交棒 commander 第 4 代未確認（launched）/);
   assert.doesNotMatch(alerts.join("\n"), /第 3 代/);

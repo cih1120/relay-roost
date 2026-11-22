@@ -2,9 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { dataHome } from "./state-dirs.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 // Keep hooks independent of lib.mjs, which imports auto-handoff itself.
-const presenceFile = (env) => path.join(env.WORKTREE_CONSOLE_HOME || path.join(os.homedir(), ".config", "worktree-console"), "presence.json");
+const presenceFile = (env) => path.join(dataHome(env, os.homedir()), "presence.json");
 const empty = () => ({ offline: false, noHandoff: false, since: null, reason: null });
 
 export function readPresence(env = process.env) {
@@ -47,8 +49,8 @@ export function presenceMain(args, options = {}) {
   else if (command === "no-handoff" && rest.length === 1 && ["on", "off"].includes(rest[0])) patch = { noHandoff: rest[0] === "on" };
   else if (command !== "status" || rest.length) return usage();
   const state = patch ? writePresence(patch, env) : readPresence(env);
-  print(`Morgan：${state.offline ? `離線（自 ${state.since ?? "不明"}${state.reason ? `，原因：${state.reason}` : ""}）` : "在線"}；不交接：${state.noHandoff ? "開" : "關"}`);
-  print("離線不是授權：推送、部署、合併、改設定仍等她明確點頭。");
+  print(`${ownerName(env)}：${state.offline ? `離線（自 ${state.since ?? "不明"}${state.reason ? `，原因：${state.reason}` : ""}）` : "在線"}；不交接：${state.noHandoff ? "開" : "關"}`);
+  print("離線不是授權：推送、部署、合併、改設定仍等本人明確點頭。");
   return 0;
 
   function usage() {

@@ -1080,7 +1080,7 @@ test("an unclaimed target's refusal says how to fix the binding; another task's 
   const unclaimed = f.scope().mutation(target("w9:p8", "/unclaimed")).reason;
   assert.match(unclaimed, /不在本任務內/);
   assert.match(unclaimed, /task-bind/);
-  assert.match(unclaimed, /先問 Morgan/);
+  assert.match(unclaimed, /先問 使用者/);
   const foreign = f.scope().mutation(target("w2:p1", f.workB)).reason;
   assert.match(foreign, /其他已登記任務/);
   assert.doesNotMatch(foreign, /task-bind/);

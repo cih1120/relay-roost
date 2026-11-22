@@ -45,7 +45,7 @@ test("M1 新增→啟動→提交→待驗收→接受，同交易完成父項",
   let state = readTask(root);
   assert.equal(state.items[1].status, "review");
   assert.equal(state.items[0].status, "queued");
-  assert.equal(state.items[1].review.reviewer, "Morgan");
+  assert.equal(state.items[1].review.reviewer, "使用者");
   assert.ok(state.items[1].review.requestedAt);
   assert.equal(state.items[1].nextAction, "請核對結果");
   const durable = JSON.parse(fs.readFileSync(path.join(root, state.runs[0].resultRef), "utf8"));
@@ -643,7 +643,7 @@ test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷�
   assert.throws(() => cmd("report ack", { id: "r-c", settled: true }), { code: "INVALID_COMMAND" });
 });
 
-test("R5 驗收者正規化：commander＝總指揮、owner＝Morgan，未知角色拒絕且不改狀態", (t) => {
+test("R5 驗收者正規化：commander＝總指揮、owner 與舊名 owner＝ownerName（預設使用者），未知角色拒絕且不改狀態", (t) => {
   const { root, cmd } = setup(t);
   ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   const before = readTask(root);
@@ -652,17 +652,32 @@ test("R5 驗收者正規化：commander＝總指揮、owner＝Morgan，未知角
   cmd("report submit", { id: "r-a", itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "總指揮" } });
   cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: { ...review(), reviewer: "owner" } });
   let state = readTask(root);
-  assert.deepEqual(state.items.slice(0, 2).map((item) => item.review.reviewer), ["總指揮", "Morgan"]);
+  assert.deepEqual(state.items.slice(0, 2).map((item) => item.review.reviewer), ["總指揮", "使用者"]);
   cmd("report accept", { id: "r-a", by: "commander" });
-  cmd("report reject", { id: "r-b", by: "Morgan", reason: "缺少邊界結果" });
+  cmd("report reject", { id: "r-b", by: "owner", reason: "缺少邊界結果" });
   state = readTask(root);
-  assert.deepEqual(state.reports.map((report) => [report.acceptance.status, report.acceptance.by]), [["accepted", "總指揮"], ["rejected", "Morgan"]]);
+  assert.deepEqual(state.reports.map((report) => [report.acceptance.status, report.acceptance.by]), [["accepted", "總指揮"], ["rejected", "使用者"]]);
   cmd("report submit", { id: "r-c", itemId: "c", outcome: "success", evidence: [], review: review() });
   const legacy = readTask(root);
   legacy.items[2].review.reviewer = "commander";
   fs.writeFileSync(path.join(root, "task-state.json"), JSON.stringify(legacy));
   cmd("report accept", { id: "r-c", by: "總指揮" });
   assert.equal(readTask(root).items[2].status, "done");
+});
+
+test("R5 設定 ownerName 後，owner、舊名 owner 與名字本身都對到同一位驗收者並存成這個名字", (t) => {
+  const { root, cmd } = setup(t);
+  const config = path.join(process.env.WORKTREE_CONSOLE_HOME, "config.json");
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.writeFileSync(config, JSON.stringify({ ownerName: "Mei" }));
+  t.after(() => fs.rmSync(config, { force: true }));
+  ["a", "b"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
+  cmd("report submit", { id: "r-a", itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "owner" } });
+  cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: { ...review(), reviewer: "mei" } });
+  assert.deepEqual(readTask(root).items.map((item) => item.review.reviewer), ["Mei", "Mei"]);
+  cmd("report accept", { id: "r-a", by: "owner" });
+  cmd("report accept", { id: "r-b", by: "Mei" });
+  assert.deepEqual(readTask(root).reports.map((report) => report.acceptance.by), ["Mei", "Mei"]);
 });
 
 test("R5 被取代的待驗收報告轉為歷史：同項目新報告、項目取消", (t) => {
