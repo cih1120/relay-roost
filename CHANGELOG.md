@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.1.0
+
+- 行為改變：只設 `RELAY_ROOST_HOME`、沒設 `RELAY_ROOST_LOG_DIR` 時，活動紀錄改放 `$RELAY_ROOST_HOME/log`（以前是 `~/.relay-roost`），一個變數就搬走 relay-roost 自己的全部狀態；要沿用原本的活動紀錄就另設 `RELAY_ROOST_LOG_DIR`。舊目錄提示在舊活動紀錄存在時一併列出這個變數。
+- 開發者對真實 herdr 做檢查改走 `test/live-check.mjs`：沒有暫存沙盒就拒跑；`run` 拿不到 herdr、Orca 與 session 身分，只有 wrapper 自己的子指令能碰 herdr，而且只對這個沙盒開的分頁送鍵、收尾只關這些分頁。每個測試檔都必須先載入隔離設定。
+- 以下新功能都照 relay-roost 的身分運作：新功能的資料（離線狀態、清理排程與清單）一律放在 relay-roost 的資料與活動紀錄目錄；給使用者的文字用 `ownerName`；離線開關指令叫 `owner`；驗收者 `--reviewer owner`（目前設定的名字也認得）。
+- `console.mjs notify` 只把 worker 的回報存進任務收件匣，不再打字進總指揮分頁（總指揮開著選單時，回報曾落進選單的自由文字欄、蓋掉答案）；印出目前判定的總指揮，以及這個任務有沒有 watcher 在跑。
+- 交棒後的 run 異常通知（執行中斷／執行狀態未確認）同樣改寫進任務收件匣，不再打進接手分頁。
+- watcher 只在總指揮分頁停下（done／idle）時以 `[收件匣]` 轉交；總指揮在工作、開著選單或等授權時先留著，下一輪再看，不丟、照順序。
+- 跑過 `console.mjs takeover` 的總指揮不必再載入 relay-roost:worktree-console skill：takeover 身分核對通過後把本分頁登記成中控台，面板自動出現（只認最新一代接手紀錄；worker 分頁、前任 resume 回舊分頁、Orca 不會拿到）。收據把只有使用者能做的列（`/rename`、`/reload-plugins`）另列「請 <ownerName> 做」，最後一行改為 `ok=N/M owner=K status=…`。
+- `task item add` 沒帶 `--criterion` 也沒帶 `--group` 會被 `CRITERION_REQUIRED` 拒絕；新選項 `--group-title <大項>` 一個指令開大項＋第一個小項（`run start --new-item` 也可用）。沒掛大項時照樣新增，但提醒並列出未結案大項。
+- 過時判斷集中在一套規則（空大項、待驗收已過期、寫著在等、自己做卻停著、下一步日期已過、排隊太久）：digest 只印一行 `[過時] … → task sweep`；新指令 `task sweep [--class]` 唯讀、逐項列出可照打的處置指令；接手收據多一列「過時項目」（排隊太久不算）。
+- watcher 逾時時，執行分頁已不在或 agent 狀態連兩次逾時沒變的 run 不算在跑，列在 `[watch] idle-stop` 要求 abort／submit；只等使用者驗收的回報不再讓 watcher 一直重掛。
+- worker 交棒認領沒人接手滿 6 小時、或工作線已關時，讀取任務時自動作廢，不需授權；已記下接手者的認領與總指揮鏈不變。
+- `console.mjs task-clean --dir <狀態資料夾>` 會自動反查對應的筆記資料夾並在預覽寫出掃了哪個；找不到或有多個時明說並列候選，不再默默印「沒有需要清理」。
+- 工作線資料夾對不上登記線（id、label、worktree 資料夾名）時，改看資料夾內最新檔案的修改時間，滿 14 天視為閒置；瀏覽器 profile 看自己的閒置天數。已登記的線仍須已結案滿 14 天，`closedAt` 處理不變；多條登記線共用同一資料夾名時，只要有一條沒結案就不掃。
+- 路徑任一段（含工作線資料夾本身）名字含 `keep` 的檔案或資料夾一律保護（例如 `v9-keep`）；檔名被報告提到的保護照舊。
+- 預覽把略過的工作線依原因彙總（個數、最多 10 行例子，`--json` 保留全部）；引用比對改用單一正規形式，真實筆記資料夾的預覽約快 3 倍。
+- 清理仍然預設只預覽，`--approve` 之前 watcher 不會實際清任何東西。
+- 面板按鈕改白話：專注帶是「看問題 9」「先放後面 8」「開面板 0」（字在前、數字在後，熱鍵不變），待決區同樣改名；佇列晶片不畫數字，寬度 80 欄以上的 1–7 熱鍵仍可按。
+- 總指揮列移除 Pin 與 Ping 按鈕（`commander-pin`／`commander-ping` 指令與 watcher 邏輯照舊），改為「寫交接文件」「狀況」「繼續」「照推薦」：狀況與繼續只送這兩個固定字，不套用 Ping 的快取過期拒絕；照推薦只在第一個待決題帶有建議選項時出現，答案取自該題的建議。
+- 移除 `v 操作` 模式：選中卡片的詳情直接帶「查看問題」與（封存的）「取消封存」，點擊執行；鍵盤 ↑↓ 只換項目。
+- 新指令 `console.mjs task-clean`：預設只預覽，只處理已結案滿 14 天的工作線底下的截圖、`*.log` 與瀏覽器 profile，README、policy、decision-notes、handoff、history、`keep*`、被任務狀態或報告引用的檔案與未結案工作線一律不動；`--yes` 搬進垃圾桶並寫清單，`--restore <編號>` 還原，`--own` 清自己的 transcripts 與過大的 audit log。
+- watcher 每天預覽一次並印一行「清理預覽」；只有執行 `console.mjs task-clean --approve` 後才每 7 天實際清一次（包含綁定的所有任務，沒有排除設定）。
+- `console.mjs notify`：收件人改成「現任總指揮」——存活成員中最新一次 takeover 的分頁（之後沒有別的中控台再綁定），沒有 takeover 時才看唯一跑中控台的分頁；綁了任務的 worker、寄件人自己的分頁、前任都不再被當成總指揮（前任登記保留不刪）。範圍拒絕「不在本任務內」時說明怎麼修綁定、繞過要先問使用者。
+- 送訊前檢查快取：`console.mjs send` 與 `notify` 先看對方最後一次回覆時間（`CLAUDE_CACHE_IDLE_MINUTES`，預設 55 分，與收件端的快取保護相同），超過就不送：send 回非零並要總指揮改開新 session、brief 帶這則訊息；notify 留在收件匣由 watcher 轉交並說明原因。讀不到紀錄時照舊送。
+- notify 分三段狀態：herdr 收下只算「已送進」，要在對方對話紀錄看到這句（或排隊中）才算「已送達」；同 `--id` 重跑只補確認、不重送，沒確認的由 watcher 轉交。
+- watcher 的收件匣先印出、再標已送達；印到一半當掉的訊息下次重印，不會消失。對方已收下的「已送進」訊息直接結案、不重印。
+- watcher 逾時時，綁定的任務若沒有進行中的 run、待驗收的回報、收件匣訊息，也沒有在動的 session，改印 `[watch] idle-stop` 並不再重掛；只靠安靜時間不會停。
+- 續命不再叫醒已交出 run／report（之後沒再動）或已交接的 session；使用者離線時連第一次續命也不送。一般完成的 session 照舊續命。
+- takeover 收據新增「面板」一列（最近有面板輪詢才算 ok），Claude 名稱以本 session 的紀錄判定，最後一行加 `status=complete|incomplete|failed`；`takeover --locate` 列出 home 指向目前目錄的任務筆記候選（只列不選）。
+- `task question ask` 與選單：題目或選項回指對話（上面、上一則、表格、第 N 題、見 report）或箭頭後沒內容時提醒（照樣登記，不拒收）。
+- `console.mjs task --help` 不必綁任務就能看指令表；交易鎖被確認存活的程序持有時自動等待重試（最多試 3 次），其他鎖定照舊立即失敗。
+- 專注面板：大任務建看板資料改成線性時間（時間線只掃一遍、項目／報告／工作線改用索引），一個 745 項、5694 事件的任務從 171 秒降到約 0.2 秒，`console.mjs focus` 不再超過 mod 的 60 秒上限；看板資料不再附原始時間線，Focus 輸出從 3.3 MB 降到約 0.5 MB。
+- 綁定任務的面板輪詢失敗或逾時時保留畫面並計數，標頭時間、任務按鍵列、控制列與專注帶顯示「更新失敗」，滿一分鐘改「~ 資料 N 分前」，成功一次即消失；未綁任務維持第 3 次失敗才清空。
+- 任務 CLI：題目、選項、下一步、等待與摘要超寬不再退件，面板存截短版、原文存 `*Full`；重問同 id 改寫同一題；`task read` 接 pipe 超過 64KB 不再被截斷。
+- 任務 CLI：`item wait／park／resume`（還原原狀態）、`--blocked-by`、`line close`（預設預覽）、`report ack --settled --preview`；項目有未收回的 run 時 wait／park 回 `RUN_ACTIVE` 拒絕。
+- `question answer --item … --next／--resume／--wait-on`、`--decision`：答案與項目變更同一交易；同答案同變更為 replay，變更不同回 `QUESTION_CLOSED` 拒絕。
+- `task snapshot`（純讀）、`task reconcile --notes`（只列差異）、`task notes-sync --notes`（只寫 `panel-status.md`）；digest 第一段新增 `alerts` 分類。
+- ask-panel：Stop 只認本 session 本回合真的寫進面板的題目；沒完成的選單在提醒標「選單沒有完成」。
+- 離線開關 `console.mjs owner offline [--no-handoff]／online／status`（預設在線，行為不變）：離線時自動交棒只寫說明、watcher 暫停快取交棒、所有 session 擋選單；離線不是授權。
+- 一鍵接手 `console.mjs takeover --dir [--notes] [--name] [--launch]` 與 `console.mjs identity [--sync]`：綁定、代數鎖、分頁改名、筆記 README、前任只列不關；身分拒絕訊息附三個值。
+- `console.mjs notify`：worker 回報先存進任務收件匣再送現任總指揮，送不到由 watcher 轉交；watcher 排除自己的分頁；已交出 run／report 的 worker 不自動換人。
+- 完成條件 `verifier: git-merged`；`hooks/outward-check.mjs`（預設關）：push／merge 後須 `task outward settle` 才放行 Stop。
+- 任務 CLI：`run submit` 的 `--outcome` 只收 `success|partial|failed`，觀察改寫進 `--summary`；葉子項目必須帶 `--next`；同名的未完成項目拒絕重建；`run start --new-item`。
+- 驗收雜訊：拒絕也能 ack、`report ack --settled`、reviewer 角色（`commander` 存成「總指揮」，`owner` 存成 `ownerName`）；只計目前的 pending。
+- `task claim reconcile`：`--confirm` 以接手者 transcript 為證，`--void` 須指名授權；void 為終態，被取代的 session 不再計入。
+- `linear.mjs` 新增 `state <票號> <狀態名>` 與 `estimate <票號> <數字>`，直接用鑰匙圈的 API key 改票的狀態與估點（不經 MCP；留言與開票仍須使用者）。
+- 自動交棒的手動觸發只認本 plugin 的 `relay-roost:handoff`（與舊名 `worktree-console:handoff`）skill；使用者自訂的 `handoff` 或其他 plugin 的 `*:handoff` 不再被當成交棒要求（總指揮載入它開 worker 時不會誤交棒自己）；輸入指令也一樣，只有 `/relay-roost:handoff`（或 `/worktree-console:handoff`）算，單打 `/handoff` 不再觸發交棒。
+- 任務交棒先判來源角色：工作線的 worker 依自己線的回條與交棒鏈交棒，不再被總指揮未確認的 claim 擋下，接手者也不會被綁任務或帶總指揮參數；總指揮角色要求本 pane、session、herdr 範圍與任務的精確登記。總指揮自己的交棒被未決 claim 擋住時，訊息會列出 claim ID、第幾代、原 session、來源與目的 pane 及下一步。
+- 中控台問的題自動進面板「待回答」（預設關，`node hooks/ask-panel.mjs enable` 開啟；只對已登記且綁任務的中控台）：AskUserQuestion 選單每題自動登記（題目取標題＋最後一句裁到 28 格，全文放來源；建議選項去掉 (Recommended) 當建議），選完自動記成已答，已手動登記的同題不重複；每則訊息附上目前未答題與 `question answer` 指令；回覆結尾在聊天裡發問卻沒登記時，Stop 擋一次請中控台白話登記（不算連結裡的 `?`、「要繼續嗎？」、等待句與已註明面板上有的題）。
+
 ## 2.0.0
 
 - 以 relay-roost 獨立發布（衍生自 worktree-console，MIT 與原作者版權照舊）：plugin 與 marketplace 名稱改為 `relay-roost`，安裝用 `/plugin marketplace add cih1120/relay-roost`；指令前綴改為 `/relay-roost:`，手動交棒仍認得 `/worktree-console:handoff`。
