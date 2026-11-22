@@ -391,7 +391,7 @@ function commandTask(t) {
   const root = JSON.parse(created.stdout).task;
   const task = { root, env, state: () => JSON.parse(fs.readFileSync(path.join(root, "task-state.json"), "utf8")) };
   const command = (...args) => run("task", ...args, "--dir", root);
-  const parent = command("item", "add", "--id", "parent", "--title", "父項");
+  const parent = command("item", "add", "--id", "parent", "--title", "父項", "--group");
   assert.equal(parent.status, 0, parent.stdout + parent.stderr);
   const child = command("item", "add", "--id", "child", "--parent", "parent", "--title", "子項", "--criterion", "完成工作");
   assert.equal(child.status, 0, child.stdout + child.stderr);

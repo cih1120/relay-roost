@@ -28,7 +28,7 @@ test("M3a 預設關閉保留非任務模式快照與票務正本", t => {
 });
 test("M3a 無 registry 三步首次使用顯示兩小項進度與建立時間線", t => {
   const { env } = isolated(t); cli(env, "task-mode", "enable", "--todo-graph"); const root = JSON.parse(cli(env, "task-new", "登入改善任務")).task;
-  const group = JSON.parse(cli(env, "task", "item", "add", "--title", "登入改善", "--id", "login")).result.id;
+  const group = JSON.parse(cli(env, "task", "item", "add", "--title", "登入改善", "--id", "login", "--group")).result.id;
   cli(env, "task", "item", "add", "--title", "整理錯誤訊息", "--parent", group, "--criterion", "訊息清楚"); cli(env, "task", "item", "add", "--title", "修正重複送出", "--parent", group, "--criterion", "只送一次");
   const output = cli(env, "task-todos"); assert.match(output, /登入改善 0\/2/); assert.match(output, /├─ ◦ 整理錯誤訊息/); assert.match(output, /╰─ ◦ 修正重複送出/); assert.match(output, /建立任務/);
   const state = readTask(root); for (const key of ["runs", "claims", "lines", "questions", "decisions", "authorizations"]) assert.equal(Object.hasOwn(state, key), false);

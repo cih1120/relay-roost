@@ -35,7 +35,7 @@ export function scenario(index) {
   cli('task-mode', 'enable', '--todo-graph');
   const root = JSON.parse(cli('task-new', '完成驗收任務')).task;
   bindTask(root, env);
-  cli('task', 'item', 'add', '--id', 'group', '--title', '父項');
+  cli('task', 'item', 'add', '--id', 'group', '--title', '父項', '--group');
   cli('task', 'item', 'add', '--id', 'leaf', '--parent', 'group', '--title', '子項', '--criterion', '人工驗收');
   const submit = () => JSON.parse(cli('task', 'report', 'submit', '--item', 'leaf', '--reviewer', 'Morgan', '--evidence', 'result.md')).result.id;
   const accept = id => { cli('task', 'report', 'ack', '--id', id); cli('task', 'report', 'accept', '--id', id, '--by', 'Morgan'); };
