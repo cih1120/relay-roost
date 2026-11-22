@@ -1085,3 +1085,35 @@ test("an unclaimed target's refusal says how to fix the binding; another task's 
   assert.match(foreign, /其他已登記任務/);
   assert.doesNotMatch(foreign, /task-bind/);
 });
+
+test("the watcher holds worker reports while its own commander pane is busy, in a menu or asking permission, then hands them over in order", (t) => {
+  const f = fixture(t);
+  const w = world(f, { consoleSkill: true });
+  const inbox = path.join(f.taskA, ".console", "inbox");
+  fs.mkdirSync(inbox, { recursive: true });
+  const write = (id, text, createdAt) => fs.writeFileSync(path.join(inbox, `${id}.json`), JSON.stringify({ id, line: "deploy", text, report: null, createdAt, delivered: null, attempts: [] }));
+  write("second", "第二則", "2026-11-22T01:00:00Z");
+  write("first", "第一則", "2026-11-22T00:00:00Z");
+  const transcript = path.join(f.env.CLAUDE_PROJECTS_DIR, "fixture", "self.jsonl");
+  const settled = fs.readFileSync(transcript, "utf8");
+  // A pending tool call in the commander's transcript is what tells herdr's blocked apart: a menu or a permission prompt.
+  const selfStatus = (agent_status, pendingTool = null) => {
+    const state = JSON.parse(fs.readFileSync(w.stateFile, "utf8"));
+    state.agents.find((agent) => agent.pane_id === "w1:p1").agent_status = agent_status;
+    fs.writeFileSync(w.stateFile, JSON.stringify(state));
+    fs.writeFileSync(transcript, settled + (pendingTool ? JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "toolu_1", name: pendingTool, input: {} }] } }) + "\n" : ""));
+  };
+  const pending = () => fs.readdirSync(inbox).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(inbox, name), "utf8"))).filter((message) => !message.delivered).map((message) => message.id).sort();
+  for (const [status, tool] of [["working", null], ["blocked", "AskUserQuestion"], ["blocked", "Bash"]]) {
+    selfStatus(status, tool);
+    const held = w.run(path.join(scripts, "watch.mjs"), [], { timeout: 20000 });
+    assert.equal(held.status, 0, held.stdout + held.stderr);
+    assert.doesNotMatch(held.stdout, /\[收件匣\]/, `${status} ${tool}`);
+    assert.deepEqual(pending(), ["first", "second"]);
+  }
+  selfStatus("done");
+  const handed = w.run(path.join(scripts, "watch.mjs"), [], { timeout: 20000 });
+  assert.equal(handed.status, 0, handed.stdout + handed.stderr);
+  assert.deepEqual(handed.stdout.split("\n").filter((line) => line.startsWith("[收件匣]")), ["[收件匣] [deploy] 第一則", "[收件匣] [deploy] 第二則"]);
+  assert.deepEqual(pending(), []);
+});

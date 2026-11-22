@@ -41,42 +41,38 @@ function world(t, { registered = "cmd-s", live = "cmd-s", status = "idle" } = {}
 }
 const REPORT = ["--line", "takeover-panel", "--text", "好了", "--report", "/notes/lines/takeover-panel/report.md"];
 
-test("notify stores the report before delivery and delivers to the registered commander", (t) => {
-  const w = world(t);
-  const result = w.notify(...REPORT);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /已送達總指揮（w1:p9）/);
-  const [message] = w.messages();
-  assert.deepEqual([message.line, message.report, message.delivered.pane, message.delivered.via], ["takeover-panel", "/notes/lines/takeover-panel/report.md", "w1:p9", "prompt"]);
-  assert.deepEqual(w.sends().map((send) => [send.pane, send.text]), [["w1:p9", "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）"]]);
-});
+const STORED = /已存進任務收件匣（總指揮 w1:p9）；總指揮的 watcher 在它閒置時轉交，不會打進它的分頁/;
 
-test("a commander showing a menu leaves the report pending with the reason", (t) => {
-  const w = world(t, { status: "blocked" });
-  const result = w.notify(...REPORT);
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /已存進任務收件匣，總指揮的 watcher 會轉交（agent_blocked）/);
-  const [message] = w.messages();
-  assert.equal(message.delivered, null);
-  assert.equal(message.attempts[0].reason, "agent_blocked");
-  assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), [message.id]);
-});
+for (const status of ["idle", "done", "blocked", "working"]) {
+  test(`notify only stores the report and never types into the commander's pane (${status})`, (t) => {
+    const w = world(t, { status });
+    const result = w.notify(...REPORT);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, STORED);
+    assert.deepEqual(w.sends(), []);
+    const [message] = w.messages();
+    assert.deepEqual([message.line, message.report, message.delivered], ["takeover-panel", "/notes/lines/takeover-panel/report.md", null]);
+    assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), [message.id]);
+  });
+}
 
 test("a stale pane from an older commander is never used", (t) => {
   const w = world(t, { registered: "old-session", live: "new-session" });
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已存進任務收件匣.*session 已更換/);
+  assert.match(result.stdout, /已存進任務收件匣（目前找不到總指揮：.*session 已更換）/);
   assert.deepEqual(w.sends(), []);
 });
 
-test("resending a report under the same --id does not send twice", (t) => {
+test("a report resent under the same --id is stored once and not handed over again", (t) => {
   const w = world(t);
   assert.equal(w.notify(...REPORT, "--id", "r1").status, 0);
+  handOverInbox(w.task.root);
   const again = w.notify(...REPORT, "--id", "r1");
   assert.equal(again.status, 0);
   assert.match(again.stdout, /已送達過/);
-  assert.equal(w.sends().length, 1);
+  assert.deepEqual(w.sends(), []);
   assert.equal(w.messages().length, 1);
+  assert.deepEqual(pendingInbox(w.task.root), []);
 });
 
 test("the watcher's inbox helpers hand each pending message over once", (t) => {
@@ -93,9 +89,9 @@ test("the same sentence sent again after a redo is a new message unless --id nam
   const w = world(t);
   assert.equal(w.notify(...REPORT).status, 0);
   const again = w.notify(...REPORT);
-  assert.match(again.stdout, /已送達總指揮/);
-  assert.equal(w.sends().length, 2);
+  assert.match(again.stdout, STORED);
   assert.equal(w.messages().length, 2);
+  assert.equal(pendingInbox(w.task.root).length, 2);
 });
 
 test("an --id that is not a plain name is refused before anything is written", (t) => {
@@ -119,7 +115,7 @@ test("a message another sender is delivering is neither sent by notify nor hande
     agents: [{ pane_id: "w1:p9", agent: "claude", agent_status: "idle", agent_session: { kind: "id", value: "cmd-s" } }],
   }));
   const resent = w.notify(...REPORT, "--id", "r1");
-  assert.match(resent.stdout, /正在送/);
+  assert.match(resent.stdout, /正在處理/);
   assert.deepEqual(w.sends(), []);
   release();
   assert.deepEqual(handOverInbox(w.task.root).map((message) => message.id), ["r1"]);
@@ -190,14 +186,13 @@ function crowd(t, { consoles = [], takeovers = null, extra = [], at = {} } = {})
 test("a worker bound to the task is not mistaken for its commander", (t) => {
   const w = crowd(t, { consoles: ["w1:p9"], extra: [["w1:p3", "other-worker-s"]] });
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
-  assert.deepEqual(w.sends().map((send) => send.pane), ["w1:p9"]);
+  assert.match(result.stdout, STORED, result.stdout);
 });
 
 test("the sender's own bound pane is never the recipient", (t) => {
   const w = crowd(t, { extra: [["w1:p2", "worker-s"]] });
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
+  assert.match(result.stdout, STORED, result.stdout);
 });
 
 test("of two live commanders the newer takeover wins and the predecessor keeps its binding", (t) => {
@@ -207,52 +202,35 @@ test("of two live commanders the newer takeover wins and the predecessor keeps i
   ] });
   const before = fs.readFileSync(path.join(w.task.home, "registry", "w1-p8.json"), "utf8");
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已送達總指揮（w1:p9）/, result.stdout);
+  assert.match(result.stdout, STORED, result.stdout);
   assert.equal(fs.readFileSync(path.join(w.task.home, "registry", "w1-p8.json"), "utf8"), before);
 });
 
 test("two live commanders with no takeover to tell them apart still leave the report pending", (t) => {
   const w = crowd(t, { consoles: ["w1:p9", "w1:p8"], extra: [["w1:p8", "old-cmd-s"]] });
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已存進任務收件匣.*2 個總指揮分頁/, result.stdout);
+  assert.match(result.stdout, /已存進任務收件匣（目前找不到總指揮：這個任務有 2 個總指揮分頁/, result.stdout);
   assert.deepEqual(w.sends(), []);
 });
 
-test("a commander idle past the cache limit is not prompted; the report waits in the inbox and the sender is told", (t) => {
-  const w = world(t);
-  w.said(61);
-  const result = w.notify(...REPORT);
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /沒有直接送：總指揮已閒置 61 分鐘/);
-  assert.deepEqual(w.sends(), []);
-  const [message] = w.messages();
-  assert.equal(message.delivered, null);
-  assert.equal(message.attempts[0].reason, "cold:61");
-});
+// A message an earlier version typed into the commander's pane: herdr accepted it, the transcript may not show it yet.
+function legacySubmitted(w) {
+  w.notify(...REPORT, "--id", "r1");
+  const file = path.join(w.task.root, ".console", "inbox", "r1.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), submitted: { at: new Date().toISOString(), pane: "w1:p9", session: "cmd-s" } }));
+}
 
-test("a commander still inside the cache window is prompted as before", (t) => {
+test("a message an earlier version typed in stays submitted until the commander's transcript shows it", (t) => {
   const w = world(t);
-  w.said(20);
-  assert.match(w.notify(...REPORT).stdout, /已送達總指揮（w1:p9）/);
-});
-
-test("a prompt herdr accepted but the session never took in stays submitted until it shows up", (t) => {
-  const w = world(t);
-  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "" };
-  const first = w.notify(...REPORT, "--id", "r1");
-  assert.match(first.stdout, /已送進總指揮分頁（w1:p9），但還沒看到它收下/);
-  const [message] = w.messages();
-  assert.equal(message.delivered, null);
-  assert.equal(message.submitted.pane, "w1:p9");
-  assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), ["r1"]);
+  legacySubmitted(w);
   const early = w.notify(...REPORT, "--id", "r1");
   assert.match(early.stdout, /還沒看到它收下；不重送/);
-  assert.equal(w.sends().length, 1, "a rerun before it shows up does not prompt again");
+  assert.deepEqual(pendingInbox(w.task.root).map((entry) => entry.id), ["r1"]);
   fs.mkdirSync(path.dirname(w.transcript), { recursive: true });
   fs.appendFileSync(w.transcript, JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: new Date().toISOString(), content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" }) + "\n");
   const again = w.notify(...REPORT, "--id", "r1");
   assert.match(again.stdout, /已送達總指揮（w1:p9）/);
-  assert.equal(w.sends().length, 1);
+  assert.deepEqual(w.sends(), []);
   assert.equal(w.messages()[0].delivered.via, "prompt");
 });
 
@@ -280,8 +258,7 @@ test("claimed messages are marked only by the ack that follows printing", (t) =>
 
 test("a submitted message the commander already took in is closed without printing it again", (t) => {
   const w = world(t);
-  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "" };
-  w.notify(...REPORT, "--id", "r1");
+  legacySubmitted(w);
   fs.mkdirSync(path.dirname(w.transcript), { recursive: true });
   fs.appendFileSync(w.transcript, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content: "[takeover-panel] 好了（回報：/notes/lines/takeover-panel/report.md）" } }) + "\n");
   assert.deepEqual(claimInbox(w.task.root, { env: { ...process.env, CLAUDE_PROJECTS_DIR: path.join(w.task.home, "projects") } }), []);
@@ -293,7 +270,7 @@ test("a commander that just took over is chosen before its watcher registers it,
     { gen: 5, session: "old-cmd-s", pane: "w1:p8", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-01T00:00:00Z", name: "x｜總指揮 v5" },
     { gen: 6, session: "cmd-s", pane: "w1:p9", socket: "/fixture/herdr.sock", scope: "fixture", at: "2026-11-02T00:00:00Z", name: "x｜總指揮 v6" },
   ] });
-  assert.match(w.notify(...REPORT).stdout, /已送達總指揮（w1:p9）/);
+  assert.match(w.notify(...REPORT).stdout, STORED);
 });
 
 test("a console bound by hand after the last takeover makes the takeover receipt doubtful, so the report waits", (t) => {
@@ -302,14 +279,6 @@ test("a console bound by hand after the last takeover makes the takeover receipt
   const registry = path.join(w.task.home, "registry", "commander.json");
   fs.writeFileSync(registry, JSON.stringify({ ...JSON.parse(fs.readFileSync(registry, "utf8")), at: Date.parse("2026-11-03T00:00:00Z") / 1000 }));
   const result = w.notify(...REPORT);
-  assert.match(result.stdout, /已存進任務收件匣.*2 個總指揮分頁/, result.stdout);
+  assert.match(result.stdout, /已存進任務收件匣（目前找不到總指揮：這個任務有 2 個總指揮分頁/, result.stdout);
 });
 
-test("a malformed NOTIFY_ACK_MS falls back to the default wait instead of waiting forever", (t) => {
-  const w = world(t);
-  w.notify.env = { FAKE_HERDR_TRANSCRIPTS: "", NOTIFY_ACK_MS: "abc" };
-  const started = Date.now();
-  const result = w.notify(...REPORT);
-  assert.match(result.stdout, /還沒看到它收下/);
-  assert.ok(Date.now() - started < 20_000);
-});

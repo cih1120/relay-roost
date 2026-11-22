@@ -28,7 +28,7 @@ import { loadFocus, modsActive } from "./focus.mjs";
 import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, sessionFor } from "./log.mjs";
 import { gitScene } from "./git-scene.mjs";
 import { acquireWatcher, checkMutation, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
-import { ackInbox, claimInbox, messageText } from "./task-inbox.mjs";
+import { ackInbox, claimInbox, inboxHold, messageText, pendingInbox } from "./task-inbox.mjs";
 import { cleanupTick } from "./task-clean-schedule.mjs";
 import { idleStopText, readSignatures, watchVerdict, writeSignatures } from "./watch-rearm.mjs";
 import { consoleHome } from "./lib.mjs";
@@ -122,9 +122,9 @@ for (;;) {
     console.log(`baseline: ${formatBaseline(baseline ?? current)}`);
     process.exit(0);
   }
-  // Worker reports that could not be typed into the commander's pane wait in the task inbox; this is where they reach it.
+  // Worker reports wait in the task inbox and reach the commander here, only while its own pane is idle.
   const inboxTask = scope.task ? taskIdentity(scope.task) : null;
-  const inbox = inboxTask ? claimInbox(inboxTask) : [];
+  const inbox = inboxTask && pendingInbox(inboxTask).length > 0 && !inboxHold(terminals(), data.self?.handle) ? claimInbox(inboxTask) : [];
   if (inbox.length > 0) {
     for (const { message } of inbox) console.log(`[收件匣] ${messageText(message)}`);
     console.log(`baseline: ${formatBaseline(current)}`);
