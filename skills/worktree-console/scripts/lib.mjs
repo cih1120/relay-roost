@@ -57,6 +57,15 @@ export function isConsole(handle) {
   return !!handle && readRegistry().includes(handle);
 }
 
+// A commander's takeover receipt registers its pane at once, so the band does not wait for `board` or the watcher.
+export function adoptConsole(handle) {
+  if (!handle || isConsole(handle)) return;
+  try {
+    fs.mkdirSync(consoleHome(), { recursive: true });
+    fs.writeFileSync(path.join(consoleHome(), REGISTRY), JSON.stringify([...readRegistry(), handle]));
+  } catch {}
+}
+
 function rememberConsole(self, handles) {
   if (!self.handle || !isConsoleSession()) return;
   try {

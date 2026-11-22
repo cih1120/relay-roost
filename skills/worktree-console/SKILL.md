@@ -49,7 +49,7 @@ orca `--json` 回傳一律是 `{ok, result}`；`ok:false` 時看 `error.code`（
 
 沒票也沒暱稱的 worktree（同票同 repo 有多個 worktree 時括號裡那段也是）由中控台替它取暱稱：`board`、`after-send`、watcher 回報最後出現 `待取暱稱：<branch>（<repo>）、…` 時，這一輪先替每個 branch 取一個 3～5 個英文小寫字母、念得出意思的暱稱（例如 `feat/backend-api-request-comment` → `cmnt`），用 `console.mjs nickname` 存下（撞名就換一個再存），不必告訴使用者，存好再處理其他事。暱稱存在 `~/.config/relay-roost/nicknames.json`，之後看板、卡片、回報、`/focus-show` 都用它當代號（同票同 repo 是 `<票號>(<暱稱>)`），不加 repo 前綴；還沒取名前代號是拿掉類型前綴、截到 8 格加「…」的 branch（例如 `backend…`）。指揮時打暱稱、截短代號或完整 branch 名稱都認得。
 
-中控台之間互相排除：每個中控台跑 `board` 時會把自己的 Orca 分頁登記在 `~/.config/relay-roost/consoles.json`，登記過的分頁不上看板、不被回報；分頁關掉後自動除名。watcher 在拿到範圍鎖後立刻登記，被拒絕的 `--takeover` 不登記。正在自動交棒的舊 session（寫交棒說明起）與新 session（確認接手前）同樣不上看板、不被回報。
+中控台之間互相排除：每個中控台跑 `board` 時會把自己的 Orca 分頁登記在 `~/.config/relay-roost/consoles.json`，登記過的分頁不上看板、不被回報；分頁關掉後自動除名。watcher 在拿到範圍鎖後立刻登記，被拒絕的 `--takeover` 不登記。herdr 裡跑過 `console.mjs takeover` 的總指揮由 takeover（與之後的面板輪詢）直接登記。正在自動交棒的舊 session（寫交棒說明起）與新 session（確認接手前）同樣不上看板、不被回報。
 
 ## 主動回報（watcher）
 

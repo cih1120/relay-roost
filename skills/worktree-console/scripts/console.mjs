@@ -12,6 +12,7 @@ import {
   archivedLines,
   boardLines,
   childAnswer,
+  adoptConsole,
   isConsole,
   isRecommended,
   readArchive,
@@ -50,14 +51,14 @@ import {
   readNames,
   writeNames,
 } from "./lib.mjs";
-import { consoleSessionOk, focusPayload, focusPick, focusReplied, focusSkip, loadFocus, modsActive, saveFocus, saveTitles, syncFocus, waitLine } from "./focus.mjs";
+import { consoleSessionOk, focusPayload, notePoll, focusPick, focusReplied, focusSkip, loadFocus, modsActive, saveFocus, saveTitles, syncFocus, waitLine } from "./focus.mjs";
 import { usageLines } from "./console-usage.mjs";
 import { forgetWorktree, recordMisjudge, recordWorktree, rememberRepo, repoByName, worktreeHome, runHerdr } from "./herdr.mjs";
 import { herdrReport } from "./herdr-report.mjs";
 import { alreadyIn } from "./git-scene.mjs";
 import { handoffSource, maybeTerminals, runOrca, terminalKind, terminals } from "./terminals.mjs";
 import { commitsSince, dropBranch } from "./disposable.mjs";
-import { checkMutation, normalize, readCommanderScope } from "./commander-scope.mjs";
+import { checkMutation, commanderReceipt, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
 import { taskBoardModel, taskBoardText, rekeyBuckets } from "./task-view.mjs";
 import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro, unboundInTaskFolder } from "./task-home.mjs";
@@ -471,7 +472,10 @@ async function focus() {
   // A broken binding is reported by board and task commands; the polled band just stays off.
   try { taskBoard = await standaloneTaskModel(); } catch {}
   if (taskBoard) return console.log(JSON.stringify({ active: true, home: consoleHome(), sessions: [], queue: [], taskBoard }));
-  if (!isConsole(maybeTerminals()?.selfHandle()) || !consoleSessionOk(values.session ?? process.env.CLAUDE_CODE_SESSION_ID)) return console.log(JSON.stringify({ active: false }));
+  const handle = maybeTerminals()?.selfHandle(), sessionId = values.session ?? process.env.CLAUDE_CODE_SESSION_ID;
+  if (process.env.HERDR_ENV === "1") notePoll(process.env.HERDR_PANE_ID);
+  if (!isConsole(handle) && commanderReceipt(sessionId)) adoptConsole(handle);
+  if (!isConsole(handle) || !consoleSessionOk(sessionId)) return console.log(JSON.stringify({ active: false }));
   return focusOut(load({}, { repoOptional: true }));
 }
 

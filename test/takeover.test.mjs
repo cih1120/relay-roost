@@ -17,7 +17,7 @@ function fixture(t, { shared = false, labels = [] } = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const herdr = path.join(dir, "herdr"), registry = path.join(dir, "registry"), notes = path.join(dir, "notes");
   for (const folder of [herdr, notes]) fs.mkdirSync(folder);
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|AUTO_HANDOFF_|FAKE_HERDR|CLAUDE_CODE_SESSION_ID)/.test(key))), HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: path.join(root, "test/fixtures/worktree-console/fake-herdr.mjs"), FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), WORKTREE_CONSOLE_HOME: path.join(dir, "console"), WORKTREE_CONSOLE_TASKS_DIR: path.join(dir, "tasks"), CLAUDE_PROJECTS_DIR: path.join(dir, "projects"), CLAUDE_CODE_SESSION_ID: "session-one" };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|AUTO_HANDOFF_|FAKE_HERDR|CLAUDE_CODE_SESSION_ID)/.test(key))), HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/fixture/herdr.sock", HERDR_SESSION: "fixture", HERDR_BIN: path.join(root, "test/fixtures/worktree-console/fake-herdr.mjs"), FAKE_HERDR_DIR: herdr, COMMANDER_REGISTRY_DIR: registry, COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"), WORKTREE_CONSOLE_HOME: path.join(dir, "console"), WORKTREE_CONSOLE_TASKS_DIR: path.join(dir, "tasks"), CLAUDE_PROJECTS_DIR: path.join(dir, "projects"), CLAUDE_CODE_SESSION_ID: "session-one", TAKEOVER_PANEL_WAIT_MS: "0" };
   const task = createCoreTask("接手測試", { env, bind: (folder) => folder });
   const panes = [{ pane_id: "w1:p1", tab_id: "w1:t1", label: "原分頁", cwd: dir }];
   if (shared) panes.push({ pane_id: "w1:p2", tab_id: "w1:t1", label: "原分頁", cwd: dir });
@@ -36,7 +36,7 @@ test("takeover binds, names the tab and prints a receipt with the next generatio
   const result = f.run(); success(result);
   assert.equal(JSON.parse(fs.readFileSync(f.binding)).task, f.task);
   assert.equal(f.state().panes[0].label, "測試｜總指揮 v8");
-  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/11 status=incomplete/);
+  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=8\/9 owner=2 status=incomplete/);
   assert.match(result.stdout, /現況：ok/);
 });
 test("rerun in the same session keeps the generation and changes nothing", (t) => {
@@ -195,12 +195,42 @@ function finish(f, { panel = true, title = "測試｜總指揮 v1" } = {}) {
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.writeFileSync(transcript, JSON.stringify({ type: "custom-title", sessionId: "session-one", customTitle: title }) + "\n");
 }
-test("the receipt says the panel is not open until the mod has polled, and the takeover stays incomplete", (t) => {
+test("no poll from this pane's mod asks Morgan for /reload-plugins, apart from the rows that hold the status", (t) => {
   const f = fixture(t); success(f.run());
   finish(f, { panel: "w1:p8" });
   const result = f.run(); success(result);
-  assert.match(result.stdout, /- 面板：要你做：.*目前在輪詢的是同任務的別的分頁/);
-  assert.match(result.stdout, /status=incomplete/);
+  assert.match(result.stdout, /請 Morgan 做（只有她能打，不算進 status）：\n- 面板：\/reload-plugins.*目前在輪詢的是同任務的別的分頁/);
+  assert.doesNotMatch(result.stdout, /- 面板：要你做/);
+  assert.match(result.stdout, /owner=1 status=complete/);
+});
+const focusOf = (f, session = f.env.CLAUDE_CODE_SESSION_ID) => {
+  const result = spawnSync(process.execPath, [script, "focus", "--session", session], { env: f.env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  return JSON.parse(result.stdout.trim().split("\n").at(-1));
+};
+test("a fresh takeover without the console skill registers the pane, completes and gets the band", (t) => {
+  const f = fixture(t);
+  assert.equal(focusOf(f).active, false, "not a console before the takeover");
+  success(f.run());
+  finish(f, { panel: "w1:p77" });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 面板：ok（已登記為中控台；這個分頁的 mod 有在輪詢/);
+  assert.match(result.stdout, /ok=11\/11 owner=0 status=complete/);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "utf8")).includes("w1:p1"));
+  assert.equal(focusOf(f).active, true);
+  // The watcher and board register a console through isConsoleSession: the receipt is enough there too.
+  const isConsole = (session) => spawnSync(process.execPath, ["--input-type=module", "-e", `import { isConsoleSession } from ${JSON.stringify(path.join(root, "skills/worktree-console/scripts/log.mjs"))}; process.stdout.write(String(isConsoleSession(${JSON.stringify(session)})))`], { env: f.env, encoding: "utf8" }).stdout;
+  assert.equal(isConsole("session-one"), "true");
+  assert.equal(isConsole("spare-session"), "false");
+});
+test("a pane bound to the task without a takeover receipt, or another session in the commander's pane, gets no band", (t) => {
+  const f = fixture(t);
+  const bind = spawnSync(process.execPath, [script, "task-bind", f.task], { env: { ...f.env, HERDR_PANE_ID: "w1:p2" }, encoding: "utf8" });
+  success(bind);
+  assert.equal(focusOf({ env: { ...f.env, HERDR_PANE_ID: "w1:p2", CLAUDE_CODE_SESSION_ID: "worker" } }).active, false);
+  success(f.run());
+  assert.equal(focusOf(f).active, true);
+  assert.equal(focusOf(f, "spare-session").active, false);
 });
 test("watcher running, session renamed and the panel polled make a complete takeover", (t) => {
   const f = fixture(t); success(f.run());
@@ -209,12 +239,12 @@ test("watcher running, session renamed and the panel polled make a complete take
   assert.match(result.stdout, /- 面板：ok（本分頁最近有面板輪詢/);
   assert.match(result.stdout, /- Claude session 名稱：ok/);
   assert.match(result.stdout, /- watcher：ok/);
-  assert.match(result.stdout, /ok=11\/11 status=complete/);
+  assert.match(result.stdout, /ok=11\/11 owner=0 status=complete/);
 });
 test("a session renamed to something else still has /rename to do", (t) => {
   const f = fixture(t); success(f.run());
   finish(f, { title: "別的名字" });
-  assert.match(f.run().stdout, /- Claude session 名稱：要你做：\/rename 測試｜總指揮 v1/);
+  assert.match(f.run().stdout, /請 Morgan 做（只有她能打，不算進 status）：\n(?:- .*\n)*- Claude session 名稱：\/rename 測試｜總指揮 v1/);
 });
 test("--locate lists notes folders whose home is here, with their state folder and newest handoff, and changes nothing", (t) => {
   const f = fixture(t);

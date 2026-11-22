@@ -8,10 +8,10 @@ import { COMMANDER_SUCCESSOR_ARGS, herdr } from "../../../hooks/auto-handoff.mjs
 import { quote } from "../../../hooks/console-handoff-role.mjs";
 import { notesLabel, taskTitle, shortName, openGenerations, takeoverText } from "./commander-open.mjs";
 import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
-import { noteFolderCandidates, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
+import { commanderReceipt, noteFolderCandidates, readTakeoverReceipts, takeoverReceiptsFile, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { holdFile, withTaskLock } from "./task-store.mjs";
-import { consoleHome } from "./lib.mjs";
-import { loadFocus, modsActive, modsActiveIn } from "./focus.mjs";
+import { adoptConsole, consoleHome } from "./lib.mjs";
+import { loadFocus, modsActive, modsActiveIn, pollSeen } from "./focus.mjs";
 import { transcriptOf } from "./cache-idle.mjs";
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
@@ -107,13 +107,6 @@ function underGenerationLock(task, action) {
   catch (error) { throw error.code === "LOCKED" ? new Error(`另一個 takeover 正在分配代數（${error.message}）；確定沒有在跑就 rm ${lock}`) : error; }
   try { return action(); } finally { release(); }
 }
-const receiptsFile = (task) => path.join(task, ".console", "takeovers.json");
-function readReceipts(task) {
-  const file = receiptsFile(task);
-  const receipts = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-  if (!Array.isArray(receipts) || receipts.some((r) => !Number.isSafeInteger(r.gen) || r.gen < 1)) throw new Error("takeovers.json 格式不符");
-  return receipts;
-}
 function notedGeneration(notes) {
   if (!notes) return 0;
   try { return Number(/總指揮 v(\d+)/.exec(fs.readFileSync(path.join(notes, "README.md"), "utf8").split("\n")[0])?.[1] || 0); }
@@ -160,6 +153,29 @@ export function locate(env = process.env, cwd = process.cwd()) {
   return 0;
 }
 
+const OWNER = "請 Morgan 做：";
+const PANEL_WAIT_MS = 20_000;
+
+// The receipt registers this pane as a console itself, then watches a little while for the mod's next poll to draw the
+// band instead of asking the model to load a skill and rerun. An inactive pane is polled once a minute, so a poll seen
+// without the band yet still counts: the next one draws it.
+async function panelRow(env, pane, session) {
+  const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
+  const receipt = commanderReceipt(session, env);
+  if (receipt) adoptConsole(pane);
+  const until = Date.now() + Number(env.TAKEOVER_PANEL_WAIT_MS ?? PANEL_WAIT_MS);
+  let focus = loadFocus(scope);
+  // A poll is the mod asking for data; it does not prove the band was drawn.
+  while (!modsActiveIn(focus, pane) && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    focus = loadFocus(scope);
+  }
+  if (modsActiveIn(focus, pane)) return "ok（本分頁最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）";
+  if (!pollSeen(pane)) return `${OWNER}/reload-plugins（這個分頁 90 秒內沒有面板輪詢，這個 session 沒有載入魔改版 mod）${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
+  if (receipt) return "ok（已登記為中控台；這個分頁的 mod 有在輪詢，下一次輪詢、最多 60 秒內畫出面板）";
+  return "要你做：載入 worktree-console skill 讓面板開始輪詢（沒有本 session 的接手紀錄，無法自動登記），幾秒後重跑 takeover 確認";
+}
+
 export async function takeover({ dir, notes, name, launch = false, locate: locating = false }, env = process.env) {
   if (locating) return locate(env);
   if (env.HERDR_ENV !== "1" || !env.HERDR_PANE_ID || !path.isAbsolute(env.HERDR_SOCKET_PATH || "")) {
@@ -168,13 +184,16 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
   }
   let failed = false, count = 0, ok = 0, task, gen, tabName, base, verified = false;
   const pane = env.HERDR_PANE_ID, session = env.CLAUDE_CODE_SESSION_ID || "";
+  // Rows only Morgan can do (a slash command) are listed apart and never hold the status at incomplete.
+  const forMorgan = [];
   const step = (label, action) => {
-    count++;
     try {
       const result = action() ?? "ok";
+      if (result.startsWith(OWNER)) { forMorgan.push(`- ${label}：${result.slice(OWNER.length)}`); return; }
+      count++;
       if (result.startsWith("ok") || result.startsWith("略過")) ok++;
       console.log(`- ${label}：${result}`);
-    } catch (error) { failed = true; console.log(`- ${label}：失敗（${error.message}）`); }
+    } catch (error) { count++; failed = true; console.log(`- ${label}：失敗（${error.message}）`); }
   };
   step("核對任務資料夾", () => {
     if (!dir) throw new Error("缺少 --dir <任務資料夾>");
@@ -201,12 +220,12 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       if (!base) throw new Error("名稱是空的");
       fs.mkdirSync(path.join(task, ".console"), { recursive: true });
       underGenerationLock(task, () => {
-        const receipts = readReceipts(task);
+        const receipts = readTakeoverReceipts(task);
         const existing = session && receipts.find((r) => r.session === session && r.pane === pane && r.socket === env.HERDR_SOCKET_PATH && r.scope === (env.HERDR_SESSION ?? ""));
         if (existing) {
           gen = existing.gen;
           tabName = name === undefined ? existing.name : `${base}｜總指揮 v${gen}`;
-          if (tabName !== existing.name) { existing.name = tabName; atomic(receiptsFile(task), JSON.stringify(receipts, null, 2) + "\n"); }
+          if (tabName !== existing.name) { existing.name = tabName; atomic(takeoverReceiptsFile(task), JSON.stringify(receipts, null, 2) + "\n"); }
           return;
         }
         gen = 1 + Math.max(0, notedGeneration(notes), ...receipts.map((r) => r.gen), ...openGenerations(snapshot(), base));
@@ -214,7 +233,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
         // The launched session runs takeover itself and arrives at this same number; the launcher only names it.
         if (launch) return;
         receipts.push({ gen, session, pane, socket: env.HERDR_SOCKET_PATH, scope: env.HERDR_SESSION ?? "", at: new Date().toISOString(), name: tabName });
-        atomic(receiptsFile(task), JSON.stringify(receipts, null, 2) + "\n");
+        atomic(takeoverReceiptsFile(task), JSON.stringify(receipts, null, 2) + "\n");
       });
     });
     if (tabName && !launch) step("分頁名稱", () => {
@@ -229,7 +248,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
     step("筆記 README", () => !notes ? "略過（未指定 --notes）" : !tabName ? "略過（代數未確認）" : launch ? "略過（新 session 接手時由它的 takeover 寫入）"
       : !verified ? "略過（身分未核對，不宣告新任）" : underGenerationLock(task, () => {
         // A rerun keeps its old receipt, so an older commander could otherwise announce itself over a newer one.
-        const newest = Math.max(notedGeneration(notes), ...readReceipts(task).map((r) => r.gen));
+        const newest = Math.max(notedGeneration(notes), ...readTakeoverReceipts(task).map((r) => r.gen));
         if (newest > gen) throw new Error(`已有較新的總指揮 v${newest}，不改 README`);
         return updateNotes(notes, tabName, gen, session, pane);
       }));
@@ -243,14 +262,11 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       } catch {}
       return `要你做：在背景執行 node ${quote(path.join(scripts, "watch.mjs"))} --takeover`;
     });
-    if (!launch) step("面板", () => {
-      const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
-      // A poll is the mod asking for data; it does not prove the band was drawn.
-      const focus = loadFocus(scope);
-      if (modsActiveIn(focus, pane)) return "ok（本分頁最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）";
-      return `要你做：載入 worktree-console skill 讓面板開始輪詢（mod 只在載入過它的 session 畫面板），幾秒後重跑 takeover 確認${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
-    });
-    if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `要你做：/rename ${tabName}`);
+    if (!launch) {
+      const panel = await panelRow(env, pane, session);
+      step("面板", () => panel);
+    }
+    if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `${OWNER}/rename ${tabName}`);
     step("前任", () => {
       if (!gen) return "略過（代數未確認）";
       const fresh = snapshot();
@@ -264,8 +280,9 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       process.stdout.write(result.stdout);
     });
   }
+  if (forMorgan.length) console.log(["請 Morgan 做（只有她能打，不算進 status）：", ...forMorgan].join("\n"));
   // Exit codes stay as they were; whether anything is left to do is on the receipt line.
-  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count} status=${failed ? "failed" : ok === count ? "complete" : "incomplete"}`);
+  console.log(`takeover-receipt: gen=${gen ?? "未知"} pane=${pane} session=${session || "未知"} ok=${ok}/${count} owner=${forMorgan.length} status=${failed ? "failed" : ok === count ? "complete" : "incomplete"}`);
   if (launch && !failed && tabName) {
     const result = spawnSync(env.WTC_CLAUDE_BIN || "claude", ["-n", tabName, ...COMMANDER_SUCCESSOR_ARGS, takeoverText(task, tabName, notes)], { env, stdio: "inherit" });
     if (result.error) console.error(`啟動 Claude 失敗：${result.error.message}`);

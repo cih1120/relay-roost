@@ -1,6 +1,6 @@
 # 專注模式（有 mods 時）
 
-- mods 有兩個，都只在支援 mods 的 Claude Code、且是中控台自己的分頁才作用；同一個分頁裡沒載入過本 skill 的 Claude session（例如背景常駐程式預先開好的備用 session）不畫橫條、不印題目：
+- mods 有兩個，都只在支援 mods 的 Claude Code、且是中控台自己的分頁才作用；同一個分頁裡沒載入過本 skill、也沒有本分頁 takeover 接手紀錄的 Claude session（例如背景常駐程式預先開好的備用 session）不畫橫條、不印題目；有接手紀錄的總指揮在 takeover 或下一次面板輪詢時自動登記成中控台，不必載入本 skill：
   - 本 plugin 的 `hooks/worktree-console-focus.tsx`：輸入框上方的橫條、側邊面板，以及輸入框下方「auto mode on」那行後面的 `工作中 N · 已回覆 M`（不算封存，0 也寫出；只在中控台分頁，不動使用者自己的 `statusLine` 指令）。它每 5 秒輪詢 `console.mjs focus`，這個輪詢就是「有 mods」的訊號，watcher、`after-send` 據此切換。
   - 獨立的 `focus-show` plugin（本 repo 的 `mods/focus-show/`，marketplace 另列一項，要另外安裝）：提供 `/focus-show <票號>`（只認第一個參數，多帶的忽略），把該題完整回報（與 watcher 回報同格式）直接畫在對話，不經模型、不耗 token。一定要獨立：mod 用 `$.command.run` 發的指令不會交給同一個 mod 自己的 `command.run`。
 - 以下是 `appearance: refined` 的精緻外觀；本 fork 預設是 `roost` 外觀（舊值 `fork` 仍可用），`refined`／`classic` 要在 `config.json` 明確設定。`config.json` 的 `appearance`、`theme`、`motion` 怎麼設見 docs/configuration.md〈Appearance and themes〉。橫條：第一行 `── 待回覆 <目前這題 1 或 0>/<總題數> ───` 分隔線；第二行狀態圖示＋狀態字（工作中、待回答、待授權、已回覆、閒置、異常）＋粗體暱稱（純文字、不可點、不可聚焦）；接著完整題目（放不下以「…」截短）；再來 `9: 顯示問題`，排隊列有題時接 ` · 8: 延後處理`；最後一行 `其他 1: <暱稱>[ ✨] · 2: … · ＋N · 0: 面板`，排隊列最多顯示 5 個（不足 60 欄時只顯示 1 個，其餘併進 `＋N`，數字鍵照樣有效），不顯示「另有 N 題」（總數看面板 `待回覆` 分頁標題）。各行左側一條直線，顏色跟著目前這題的狀態色。輸入框空白時：1–5 切到那題（6、7 不是橫條鍵，照常打進輸入框；第 6 題以後開面板按數字；原題沒回就切走算跳過，規則見下方〈排隊〉）、8 把目前這題移到排隊列最後、換排隊列第一題上橫條（只換題，不印）、9 印出目前這題、0 開面板並取得鍵盤（面板只從 `0` 開）。

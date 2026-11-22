@@ -46,7 +46,23 @@ export function modsActive(state, now = Date.now()) {
 }
 export const modsActiveIn = (state, pane, now = Date.now()) => now - (state.modsPanes?.[pane] ?? 0) < MODS_TTL_MS;
 
-// Only a session that loaded the console skill gets the band, not a spare session sharing its tab; a hit is kept so the long transcript is read once.
+// Every `focus` call from the mod, before deciding whether this pane gets the band: a takeover tells "the mod polls but
+// the pane is not a console yet" from "no mod in this session". One small file per pane, apart from focus.json.
+// The mod polls an inactive pane once a minute, so a poll within 90 s means the mod is running there.
+export const POLL_SEEN_MS = 90_000;
+const pollFile = (pane) => path.join(consoleHome(), "polls", encodeURIComponent(pane));
+export function notePoll(pane, now = Date.now()) {
+  if (!pane) return;
+  try {
+    fs.mkdirSync(path.dirname(pollFile(pane)), { recursive: true });
+    fs.writeFileSync(pollFile(pane), String(now));
+  } catch {}
+}
+export function pollSeen(pane, now = Date.now()) {
+  try { return now - Number(fs.readFileSync(pollFile(pane), "utf8")) < POLL_SEEN_MS; } catch { return false; }
+}
+
+// Only a console session (isConsoleSession) gets the band, not a spare session sharing its tab; a hit is kept so the long transcript is read once.
 export function consoleSessionOk(sessionId, check = isConsoleSession) {
   if (!sessionId) return true;
   const state = loadFocus();

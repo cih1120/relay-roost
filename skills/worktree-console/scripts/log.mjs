@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { logHome } from "./state-dirs.mjs";
+import { commanderReceipt } from "./commander-scope.mjs";
 
 const CLIP = 120;
 const STATE = ".state";
@@ -235,10 +236,12 @@ function dropBeforeConsole(handle, events) {
   } catch {}
 }
 
-// Only a session whose own conversation loaded the worktree-console skill is a console: one that merely runs
-// `board` or the watcher (a dev session testing the scripts, or its subagents sharing its session id) is not.
+// Only a session whose own conversation loaded the worktree-console skill, or that took this pane over as a task's
+// commander (its takeover receipt), is a console: one that merely runs `board` or the watcher (a dev session testing
+// the scripts, or its subagents sharing its session id) is not.
 export function isConsoleSession(sessionId = process.env.CLAUDE_CODE_SESSION_ID) {
   if (!sessionId) return false;
+  if (commanderReceipt(sessionId)) return true;
   return (readEntries(transcriptOf(sessionId)) ?? []).some((e) => !e.isSidechain && loadedConsoleSkill(e));
 }
 
