@@ -75,6 +75,17 @@ test("a run whose host pane is gone, or looked the same at two timeouts, does no
   assert.equal(nothingToWatch(task.root, worker), false, "without pane facts every active run still counts");
 });
 
+test("a runner pane without an agent, or the commander's own pane, never counts as unchanged", (t) => {
+  const { task } = holiday(t);
+  const panes = new Set(["w9:p1", "w9:p2"]);
+  const shell = [{ sessions: [{ paneKey: "p2", handle: "w9:p2", status: { kind: "idle" } }] }];
+  const first = watchVerdict(task.root, shell, { panes, selfHandle: "w9:p1" });
+  assert.deepEqual(first.signatures, {});
+  assert.equal(watchVerdict(task.root, shell, { panes, selfHandle: "w9:p1", previous: first.signatures }).idle, false);
+  fs.writeFileSync(path.join(task.root, "task-state.json"), "{");
+  assert.equal(watchVerdict(task.root, shell, { panes }).signatures, null, "unreadable: keep the saved signatures");
+});
+
 test("a report only Morgan can accept does not keep the watcher armed; one for the commander does", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-1"]).status, 0);

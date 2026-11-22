@@ -22,7 +22,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
 });
 const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
-export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item update" && (values.line !== undefined || values["no-line"] || values["blocked-by"] !== undefined || values["clear-blocked"]))
+export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item add" && values["group-title"] !== undefined) || (operation === "item update" && (values.line !== undefined || values["no-line"] || values["blocked-by"] !== undefined || values["clear-blocked"]))
   || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined);
 export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
 
@@ -81,7 +81,7 @@ const needNext = (v, command) => {
   if (v.next === undefined) fail("NEXT_REQUIRED", `小項須附下一步：task ${command} --title ${v.title ?? "<名稱>"} --criterion <完成條件> --next <動詞＋對象，≤26 格>`);
 };
 // A group is asked for by name (--group); an add that forgot --criterion used to leave an empty group nobody closes.
-function checkItemShape(v, command) {
+export function checkItemShape(v, command) {
   if (v.group && v.criterion) fail("INVALID_COMMAND", "--group 建的是大項，不帶 --criterion；要大項加第一個小項用 --group-title <大項名稱>");
   if (v.group && v["group-title"] !== undefined) fail("INVALID_COMMAND", "--group 與 --group-title 擇一");
   if (!v.criterion && !v.group) fail("CRITERION_REQUIRED", `小項要 --criterion <完成條件>；開大項用 --group-title <大項名稱> 與第一個小項一起建立：task ${command} --group-title <大項> --title <小項> --criterion <完成條件> --next <下一步>（只建空大項才用 --group）`);

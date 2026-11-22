@@ -137,7 +137,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       save(file, state);
     }
     let current = view(ctx, state, now, kept);
-    if (state.pingStopAt === ctx.agent?.stateStartedAt) current.pingBlocked ||= "這次停下已送出 Ping，結果不明時不重送";
+    if (state.pingStopAt !== undefined && state.pingStopAt === ctx.agent?.stateStartedAt) current.pingBlocked ||= "這次停下已送出 Ping，結果不明時不重送";
     if (kind === "poll") {
       if (!state.pin || current.pingBlocked || kept || watcherPrompt(ctx.agent?.prompt)
         || typeof ctx.agent?.stateStartedAt !== "number" || now - ctx.agent.stateStartedAt < KEEPALIVE_AFTER_MS

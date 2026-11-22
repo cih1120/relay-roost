@@ -403,3 +403,12 @@ test("a reduced task keeps the core ★: a rejected report stays unread until ac
   assert.equal(state.reports[0].ack, false);
   assert.equal(taskStateView(state).reports[0].unread, true);
 });
+
+test("a reduced task applies the same --criterion rule and asks to upgrade for --group-title", (t) => {
+  const task = makeTask(t, { upgraded: false });
+  const before = fs.readFileSync(path.join(task.root, "task-state.json"));
+  assert.equal(cli(task, ["item", "add", "--title", "空"]).json.code, "CRITERION_REQUIRED");
+  assert.equal(cli(task, ["item", "add", "--title", "小項", "--criterion", "C", "--next", "N", "--group-title", "大項"]).json.code, "UPGRADE_REQUIRED");
+  assert.deepEqual(fs.readFileSync(path.join(task.root, "task-state.json")), before);
+  assert.equal(cli(task, ["item", "add", "--title", "大項", "--group"]).status, 0);
+});

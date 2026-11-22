@@ -242,7 +242,7 @@ for (;;) {
   baseline = current;
   if (Date.now() - started >= TIMEOUT) {
     const signaturesFile = scopeStatePath(consoleHome(), "watch-runs.json", scope);
-    const verdict = watchVerdict(inboxTask, data.rows, { isSelf, panes: new Set(data.terminals.map((t) => t.handle)), previous: readSignatures(signaturesFile) });
+    const verdict = watchVerdict(inboxTask, data.rows, { isSelf, panes: new Set(data.terminals.map((t) => t.handle)), previous: readSignatures(signaturesFile), selfHandle: data.self?.handle ?? null });
     writeSignatures(signaturesFile, verdict.signatures);
     console.log(verdict.idle ? idleStopText(verdict.stalled) : "[watch] timeout");
     console.log(`baseline: ${formatBaseline(current)}`);

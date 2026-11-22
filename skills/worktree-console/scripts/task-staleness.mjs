@@ -14,8 +14,9 @@ export const STALE_CLASSES = Object.freeze({
 });
 const CLOSED = ["done", "cancelled"];
 const QUEUED = ["queued", "todo"];
-// A next step that says it waits on someone or something, written on an item still marked queued.
-const SAYS_WAITING = /^等|等[^，。；]{1,40}(後|再)|後再|觀察到/;
+// A next step that says it waits on someone or something, written on an item still marked queued: it starts with 等／待,
+// or says 等…之後再／才／繼續. Not 「Table 等元件的後端」 or 「timeout 等 error 再 retry」.
+const SAYS_WAITING = /^(等|待)|等[^，。；]{1,20}?之?後(再|才|繼續)/;
 
 /**
  * When each item was last touched, read from the committed events: its own events and its current reports' events (an
@@ -42,11 +43,12 @@ export function itemTouchedAt({ items, reports, events, createdAt }) {
   };
 }
 
-// Dates written into a next step: 2026-11-20, 11-20 or 11/20 (this year); not step10/11, v1.2/3 or a count like 2/3 項.
+// Deadlines written into a next step: 2026-11-20, 11-20 or 11/20 (this year) followed by 前／止／再／後／起／到期, as in
+// 「11-10 再談第二批」. A bare date is a reference and a bare 2/3 is a fraction, so neither counts.
 function datesIn(text, now) {
   const year = new Date(now).getFullYear();
   const found = [];
-  for (const m of String(text ?? "").matchAll(/(?<![\w./-])(?:(\d{4})[-/])?(\d{1,2})[-/](\d{1,2})(?![\w./-])(?!\s*[項個次件])/g)) {
+  for (const m of String(text ?? "").matchAll(/(?<![\w./-])(?:(\d{4})[-/])?(\d{1,2})[-/](\d{1,2})(?![\w./-])(?=\s*(?:前|止|再|後|起|到期))/g)) {
     const [y, mo, d] = [Number(m[1] ?? year), Number(m[2]), Number(m[3])];
     if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
     found.push(new Date(y, mo - 1, d, 23, 59, 59).getTime());
@@ -60,7 +62,7 @@ function commands(cls, item, report) {
     case "empty-group": return [`item add --parent ${id} --title <小項> --criterion <完成條件> --next <下一步>`, `item cancel --id ${id} --reason <為什麼不做>`];
     case "review-overdue": return item.review?.reviewer === "總指揮" && report
       ? [`report accept --id ${report.id} --by 總指揮`, `report reject --id ${report.id} --reason <未達的條件>`]
-      : [`question ask --item ${id} --text <請 Morgan 驗收什麼> --option 通過 --option 退回`];
+      : [`question ask --item ${id} --text <請 Morgan 驗收什麼> --option 通過 --option 退回`, `item update --id ${id} --next <在等 Morgan 驗收什麼>`];
     case "says-waiting": return [`item wait --id ${id} --on <在等誰／什麼> --until <ISO 時間>`, `item update --id ${id} --next <現在就能做的下一步>`];
     case "self-started-idle": return [`item start --id ${id} --undo`, `item update --id ${id} --next <下一步>`];
     case "next-date-passed": return [`item update --id ${id} --next <新的下一步>`];
@@ -93,7 +95,7 @@ export function staleItems(state, now = Date.now(), limits = {}) {
       if (item.review?.revisitAt && Date.parse(item.review.revisitAt) <= now && !asked.has(item.id)) cls = "review-overdue";
     } else if (QUEUED.includes(item.status) && SAYS_WAITING.test(item.nextActionFull ?? item.nextAction ?? "")) cls = "says-waiting";
     else if (item.status === "doing" && !running.has(item.id) && days >= limit.doingDays) cls = "self-started-idle";
-    if (!cls && item.kind === "leaf" && ["doing", ...QUEUED].includes(item.status) && datesIn(item.nextActionFull ?? item.nextAction, now).some((date) => date < now)) cls = "next-date-passed";
+    if (!cls && item.kind === "leaf" && !running.has(item.id) && ["doing", ...QUEUED].includes(item.status) && datesIn(item.nextActionFull ?? item.nextAction, now).some((date) => date < now)) cls = "next-date-passed";
     if (!cls && item.kind === "leaf" && QUEUED.includes(item.status) && days >= limit.queuedDays) cls = "queued-long";
     if (!cls) continue;
     const report = item.review?.reportId && (state.reports ?? []).find((r) => r.id === item.review.reportId);

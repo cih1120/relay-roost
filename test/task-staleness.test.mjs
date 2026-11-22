@@ -53,6 +53,19 @@ test("paused, recently touched, asked-about and running items are not stale", ()
   assert.deepEqual(classes(s), {});
 });
 
+test("fractions, reference dates and 等 inside a phrase are not stale; a running item's dated step is not either", () => {
+  const s = state([
+    leaf("frac", "queued", { nextAction: "進度 2/3 完成，補 3/4 頁的圖" }),
+    leaf("ref", "queued", { nextAction: "參考 2026-11-01 的設計" }),
+    leaf("table", "queued", { nextAction: "整理 Table 等元件的後端 mapping" }),
+    leaf("retry", "queued", { nextAction: "處理 timeout 等 error handling 再 retry" }),
+    leaf("run", "doing", { nextAction: "11/20 前交付" }),
+    leaf("due", "queued", { nextAction: "11/20 前交付" }),
+    leaf("after", "queued", { nextAction: "先寫草稿，等結帳跑滿之後再驗" }),
+  ], { events: ["frac", "ref", "table", "retry", "run", "due", "after"].map((id) => touch(id, 1)), runs: [{ id: "r1", itemId: "run", status: "running", startedAt: daysAgo(1) }] });
+  assert.deepEqual(classes(s), { due: "next-date-passed", after: "says-waiting" });
+});
+
 test("a group counts its children's events; a report ack does not count as moving an item", () => {
   const s = state([
     { id: "g", kind: "group", title: "大項", status: "queued", order: 0, nextAction: "x" },
@@ -63,15 +76,16 @@ test("a group counts its children's events; a report ack does not count as movin
   assert.deepEqual(classes(s), { acked: "queued-long" });
 });
 
-test("digest folds stale items into one alerts row and keeps passed dates only for the rest", () => {
+test("digest folds stale items into one alerts row; only an overdue review loses its own 到期 row", () => {
   const s = state([
     leaf("rev", "review", { review: { reviewer: "總指揮", revisitAt: daysAgo(40), nextAction: "核對" }, revisitAt: daysAgo(40) }),
-    leaf("old", "queued"), leaf("old2", "queued"),
+    leaf("old", "queued"), leaf("old2", "queued", { dueAt: daysAgo(2) }),
     leaf("due", "queued", { dueAt: daysAgo(1) }),
   ], { events: [touch("due", 1)] });
   const alerts = renderDigest(s, { dir: "/t", now: NOW }).split("\n").filter((line) => /\[過時\]|\[到期/.test(line));
   assert.deepEqual(alerts.map((line) => line.trim()), [
     "stale [過時] 待驗收已過期 1（最久 60 天） · 排隊太久 2（最久 60 天） → task sweep",
+    "old2 [到期] 工作 old2 · dueAt 2026-11-20",
     "due [到期] 工作 due · dueAt 2026-11-21",
   ]);
   assert.equal(staleSummary([]), "");

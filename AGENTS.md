@@ -74,7 +74,7 @@ are English.
 ## Takeover (fork)
 
 - `console.mjs takeover --dir <任務> [--notes] [--name] [--launch]`（`takeover.mjs`）逐步印收據、最後一行 `takeover-receipt`，可重跑：同 session＋pane 沿用代數（換 `--name` 只改名）；代數在任務交易鎖（Markdown 任務用同一種檔案鎖 `.console/takeover.lock`，`task-store.mjs` 的 `holdFile`：擁有者程序確定不在才回收，回收在該 inode 專屬仲裁下重驗身分）內取 max(分頁、筆記 README、`.console/takeovers.json`)+1；寫筆記 README 也在同一把鎖內，鎖內重讀收據與 README，已有較新代數就拒寫（沿用舊收據重跑的前任也一樣）。只改沒有其他 pane 的本分頁；前任分頁只列出，絕不關閉。
-- 綁定比對任務與 session id；「身分核對」要求登記檔、herdr agent session、本 session 三者一致，herdr 落後時送 `pane report-agent-session`（pane id 在前），仍不一致就失敗並印三個值，筆記 README 第 1、2 行只在核對通過後改（只改固定格式）。`--launch` 不寫收據、不改分頁與筆記，交給被啟動的 session 自己的 takeover。收據有「面板」一列：takeover 以本代接手紀錄把本分頁登記進 `consoles.json`（`commanderReceipt`；`isConsoleSession` 同樣接受，board／watcher／面板輪詢都認），最多等 `TAKEOVER_PANEL_WAIT_MS`（預設 20 秒）看本分頁的面板輪詢；`console.mjs focus` 進判斷前在 `<home>/polls/<pane>` 記時間，90 秒內有輪詢但還沒畫出也算 ok，沒有輪詢就是請 Morgan `/reload-plugins`。只有 Morgan 能打的列（`/rename`、`/reload-plugins`）另列在「請 Morgan 做」區、不算進 status；最後一行 `ok=N/M owner=K status=complete|incomplete|failed`，結束碼不變；Claude 名稱以本 session transcript 最後一筆 custom-title 判定。`takeover --locate` 只列 README `home:` 指向 cwd 的筆記候選（registry 任務與 receipts 推得的筆記資料夾）。`console.mjs identity [--sync]` 單獨核對／修復；`checkMutation` 與總指揮動作的身分拒絕訊息附三個值。
+- 綁定比對任務與 session id；「身分核對」要求登記檔、herdr agent session、本 session 三者一致，herdr 落後時送 `pane report-agent-session`（pane id 在前），仍不一致就失敗並印三個值，筆記 README 第 1、2 行只在核對通過後改（只改固定格式）。`--launch` 不寫收據、不改分頁與筆記，交給被啟動的 session 自己的 takeover。收據有「面板」一列：takeover 在身分核對通過後，以本分頁登記檔指向任務的最新一代接手紀錄（`commanderReceipt`，前任 resume 回舊分頁不算）把本分頁登記進 `consoles.json`（`isConsoleSession` 同樣接受，board／watcher／面板輪詢都認），最多等 `TAKEOVER_PANEL_WAIT_MS`（預設 20 秒）看本分頁的面板輪詢；`console.mjs focus` 進判斷前在 `<home>/polls/<pane>` 記時間，90 秒內有輪詢但還沒畫出也算 ok，沒有輪詢就是請 Morgan `/reload-plugins`。只有 Morgan 能打的列（`/rename`、`/reload-plugins`）另列在「請 Morgan 做」區、不算進 status；最後一行 `ok=N/M owner=K status=complete|incomplete|failed`，結束碼不變；Claude 名稱以本 session transcript 最後一筆 custom-title 判定。`takeover --locate` 只列 README `home:` 指向 cwd 的筆記候選（registry 任務與 receipts 推得的筆記資料夾）。`console.mjs identity [--sync]` 單獨核對／修復；`checkMutation` 與總指揮動作的身分拒絕訊息附三個值。
 - 測試在 `test/takeover.test.mjs`（fake herdr 的 `pane report-agent-session`，`FAKE_HERDR_STALE_SESSION` 模擬 herdr 不跟上）。
 
 ## Worker inbox (fork)
@@ -126,8 +126,8 @@ are English.
 
 ## Staleness (fork)
 
-- `task-staleness.mjs` 是過時判斷的唯一來源：`itemTouchedAt`（看板的「幾時前」也用它）從 committed events 推每項最後被動到的時間；`staleItems` 依序分六類（空大項、待驗收已過期、寫著在等、自己做卻停著、下一步日期已過、排隊太久；門檻 `STALE_LIMITS`），waiting／parked、有 open question 指名的待驗收、有在跑 run 的項目不算。`task digest` 的 alerts 只印一行 `[過時] … → task sweep`，過時項目不再各自印「[到期]」；`task sweep [--class]` 只讀、逐項印處置指令；takeover 的「過時項目」列只數本代接手紀錄之前最後被動到的過時項目。測試在 `test/task-staleness.test.mjs`、`test/takeover.test.mjs`。
-- watcher 逾時時 `watchVerdict`（`watch-rearm.mjs`）判定能否停：執行分頁已不在、或分頁 session 的狀態＋起始時間與上一次逾時相同（存在 scope 的 `watch-runs.json`）的 run 不算在動，列進 idle-stop 要求當輪 abort／submit；只等 Morgan 驗收的回報不擋停止。測試在 `test/watch-rearm.test.mjs`。
+- `task-staleness.mjs` 是過時判斷的唯一來源：`itemTouchedAt`（看板的「幾時前」也用它）從 committed events 推每項最後被動到的時間；`staleItems` 依序分六類（空大項、待驗收已過期、寫著在等、自己做卻停著、下一步日期已過、排隊太久；門檻 `STALE_LIMITS`），waiting／parked、有 open question 指名的待驗收、有在跑 run 的項目不算。「寫著在等」要下一步以等／待開頭或寫「等…之後再／才／繼續」；「下一步日期已過」只認日期後接前／止／再／後／起／到期。`task digest` 的 alerts 只印一行 `[過時] … → task sweep`，只有過期待驗收不再另印「[到期]」；`task sweep [--class]` 只讀、逐項印處置指令；takeover 的「過時項目」列只數本代接手紀錄之前最後被動到、且不是「排隊太久」的過時項目（排隊太久只留在 digest 與 sweep）。測試在 `test/task-staleness.test.mjs`、`test/takeover.test.mjs`。
+- watcher 逾時時 `watchVerdict`（`watch-rearm.mjs`）判定能否停：執行分頁已不在、或分頁上 agent session 的狀態＋起始時間與上一次逾時相同（沒有 agent 的 runner 分頁與總指揮自己的分頁只看在不在；讀不到任務時不覆寫）（存在 scope 的 `watch-runs.json`）的 run 不算在動，列進 idle-stop 要求當輪 abort／submit；只等 Morgan 驗收的回報不擋停止。測試在 `test/watch-rearm.test.mjs`。
 
 ## Task CLI help and lock (fork)
 

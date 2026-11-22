@@ -75,11 +75,12 @@ function alertRows(state, now, presence) {
   for (const item of items.filter((entry) => ["waiting", "blocked", "parked"].includes(entry.status) && list(entry.blockedBy).length && entry.blockedBy.every(done))) {
     rows.push(row(short(item.id), `[可恢復] ${item.title} · 相依都已完成 → task item resume 或改下一步`));
   }
-  // Stale items are one summary row (`task sweep` lists them); a passed date on one of them is not repeated below.
+  // Stale items are one summary row (`task sweep` lists them). An overdue review is in it and not repeated below; any
+  // other item keeps its own row for a date someone set on purpose.
   const stale = staleItems(state, now);
   if (stale.length) rows.push(row("stale", `[過時] ${staleSummary(stale)} → task sweep`));
-  const staleIds = new Set(stale.map((entry) => entry.id));
-  const open = items.filter((item) => !["done", "cancelled"].includes(item.status) && !staleIds.has(item.id));
+  const overdueReviews = new Set(stale.filter((entry) => entry.cls === "review-overdue").map((entry) => entry.id));
+  const open = items.filter((item) => !["done", "cancelled"].includes(item.status) && !overdueReviews.has(item.id));
   for (const item of open) {
     const passed = ["dueAt", "revisitAt"].filter((field) => item[field] && Date.parse(item[field]) <= now);
     if (!passed.length) continue;

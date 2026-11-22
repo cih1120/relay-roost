@@ -232,6 +232,17 @@ test("a pane bound to the task without a takeover receipt, or another session in
   assert.equal(focusOf(f).active, true);
   assert.equal(focusOf(f, "spare-session").active, false);
 });
+test("a predecessor resumed in its old pane after a newer takeover gets no receipt-based band", (t) => {
+  const f = fixture(t);
+  success(f.run());
+  const other = { ...f.env, HERDR_PANE_ID: "w1:p9", CLAUDE_CODE_SESSION_ID: "session-two" };
+  fs.writeFileSync(path.join(f.herdr, "state.json"), JSON.stringify({ ...f.state(), panes: [...f.state().panes, { pane_id: "w1:p9", tab_id: "w1:t9", label: "新分頁", cwd: f.dir }] }));
+  success(spawnSync(process.execPath, [script, "takeover", "--dir", f.task, "--name", "測試"], { env: other, encoding: "utf8" }));
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
+  fs.rmSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "focus.json"), { force: true });
+  assert.equal(focusOf(f).active, false, "gen 1 is not the commander any more");
+  assert.equal(focusOf({ env: other }).active, true);
+});
 test("watcher running, session renamed and the panel polled make a complete takeover", (t) => {
   const f = fixture(t); success(f.run());
   finish(f);

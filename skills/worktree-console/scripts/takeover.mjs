@@ -160,9 +160,9 @@ const PANEL_WAIT_MS = 20_000;
 // The receipt registers this pane as a console itself, then watches a little while for the mod's next poll to draw the
 // band instead of asking the model to load a skill and rerun. An inactive pane is polled once a minute, so a poll seen
 // without the band yet still counts: the next one draws it.
-async function panelRow(env, pane, session) {
+async function panelRow(env, pane, session, verified) {
   const scope = readCommanderScope({ env, selfHandle: pane, sessionId: session });
-  const receipt = commanderReceipt(session, env);
+  const receipt = verified && commanderReceipt(session, env);
   if (receipt) adoptConsole(pane);
   const until = Date.now() + Number(env.TAKEOVER_PANEL_WAIT_MS ?? PANEL_WAIT_MS);
   let focus = loadFocus(scope);
@@ -174,7 +174,7 @@ async function panelRow(env, pane, session) {
   if (modsActiveIn(focus, pane)) return "ok（本分頁最近有面板輪詢；只代表面板在要資料，不代表畫面已畫出）";
   if (!pollSeen(pane)) return `${OWNER}/reload-plugins（這個分頁 90 秒內沒有面板輪詢，這個 session 沒有載入魔改版 mod）${modsActive(focus) ? "（目前在輪詢的是同任務的別的分頁）" : ""}`;
   if (receipt) return "ok（已登記為中控台；這個分頁的 mod 有在輪詢，下一次輪詢、最多 60 秒內畫出面板）";
-  return "要你做：載入 worktree-console skill 讓面板開始輪詢（沒有本 session 的接手紀錄，無法自動登記），幾秒後重跑 takeover 確認";
+  return `要你做：${verified ? "載入 worktree-console skill 讓面板開始輪詢（本 session 不是最新一代的接手紀錄，無法自動登記）" : "先讓身分核對通過（console.mjs identity --sync）"}，幾秒後重跑 takeover 確認`;
 }
 
 export async function takeover({ dir, notes, name, launch = false, locate: locating = false }, env = process.env) {
@@ -267,7 +267,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       return `要你做：在背景執行 node ${quote(path.join(scripts, "watch.mjs"))} --takeover`;
     });
     if (!launch) {
-      const panel = await panelRow(env, pane, session);
+      const panel = await panelRow(env, pane, session, verified);
       step("面板", () => panel);
     }
     if (tabName) step("Claude session 名稱", () => launch || sessionTitle(session, env) === tabName ? "ok" : `${OWNER}/rename ${tabName}`);
@@ -284,10 +284,11 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       process.stdout.write(result.stdout);
     });
     // Every stale item is either touched in this generation or legitimately waiting/parked before the takeover is done.
+    // A long queue is a backlog, not a takeover's job: it stays in digest and sweep only.
     if (!launch) step("過時項目", () => {
       if (!fs.existsSync(path.join(task, "task-state.json"))) return "略過（Markdown 任務）";
       if (since === null) return "略過（代數未確認）";
-      const left = staleItems(readTask(task)).filter((entry) => entry.touchedAt < since);
+      const left = staleItems(readTask(task)).filter((entry) => entry.cls !== "queued-long" && entry.touchedAt < since);
       return left.length ? `要你做：node ${quote(path.join(scripts, "console.mjs"))} task sweep --dir ${quote(task)}，逐項處置（${left.length} 項：${staleSummary(left)}）` : "ok";
     });
   }

@@ -7,13 +7,16 @@ import { readTask } from "./task-store.mjs";
 
 const QUIET = new Set(["done", "idle"]);
 
-// What a run's host pane looked like at a timeout: its session's state and when that state began.
-function hostSignature(run, rows, panes) {
+// What a run's host pane looked like at a timeout: its agent session's state and when that state began. A pane with no
+// agent (an external runner's build) or the commander's own pane (a run it dispatched elsewhere) says nothing about the
+// run, so only its disappearance counts.
+function hostSignature(run, rows, panes, selfHandle) {
   const pane = run.hostIds?.pane;
   if (!pane || !panes) return null;
   if (!panes.has(pane)) return "gone";
-  const session = rows.flatMap((row) => row.sessions).find((x) => x.handle === pane);
-  return session ? `${session.status?.kind ?? "?"}@${session.agent?.stateStartedAt ?? ""}` : "no-session";
+  if (pane === selfHandle) return null;
+  const session = rows.flatMap((row) => row.sessions).find((x) => x.handle === pane && x.agent);
+  return session ? `${session.status?.kind ?? "?"}@${session.agent.stateStartedAt ?? ""}` : null;
 }
 
 /**
@@ -22,10 +25,10 @@ function hostSignature(run, rows, panes) {
  * A run whose host pane is gone, or whose pane looked the same at two timeouts in a row, is not moving: it is listed
  * in `stalled` for the commander to abort or submit. Reports only Morgan can accept are hers to answer, not something
  * to watch. `panes` (live pane handles) and `previous` (signatures from the last timeout) are optional; without them
- * every active run counts as moving. Anything unreadable keeps watching.
+ * every active run counts as moving. Anything unreadable keeps watching and leaves the saved signatures alone.
  */
-export function watchVerdict(task, rows, { isSelf = () => false, panes = null, previous = {} } = {}) {
-  const keep = { idle: false, stalled: [], signatures: {} };
+export function watchVerdict(task, rows, { isSelf = () => false, panes = null, previous = {}, selfHandle = null } = {}) {
+  const keep = { idle: false, stalled: [], signatures: null };
   if (!task) return keep;
   let state;
   try { state = readTask(task); } catch { return keep; }
@@ -34,7 +37,7 @@ export function watchVerdict(task, rows, { isSelf = () => false, panes = null, p
   const stalled = [];
   let moving = false;
   for (const run of state.runs.filter(activeRun)) {
-    const signature = hostSignature(run, rows, panes);
+    const signature = hostSignature(run, rows, panes, selfHandle);
     if (signature) signatures[run.id] = signature;
     const why = signature === "gone" ? "執行分頁已不在" : signature && previous[run.id] === signature ? "執行分頁兩輪沒有變化" : null;
     if (why) stalled.push({ id: run.id, title: state.items.find((item) => item.id === run.itemId)?.title ?? run.itemId, why });
@@ -61,6 +64,7 @@ export function readSignatures(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")) ?? {}; } catch { return {}; }
 }
 export function writeSignatures(file, signatures) {
+  if (!signatures) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(signatures));
