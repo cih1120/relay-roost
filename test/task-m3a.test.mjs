@@ -120,7 +120,7 @@ for (const explicit of [false, true]) test(`M3a fork 查看待辦保留執行異
   const actor = { host: "synthetic", id: "executor" };
   executeTaskCommand(root, "item add", { commandId: "新增待收項", expectedRevision: state.revision, actor, data: { id: "pending", kind: "leaf", title: "待收結果", order: 1, nextAction: "執行", sourceRef: "README.md", completionPolicy: [{ criterion: "證據", target: "report.md", evidenceType: "report", verifier: "human" }] } });
   executeTaskCommand(root, "run start", { commandId: "啟動待收項", expectedRevision: readTask(root).revision, actor, data: { id: "pending-run", itemId: "pending", executor: actor, mode: "independent" } });
-  assert.throws(() => executeTaskCommand(root, "run submit", { commandId: "提交待收項", expectedRevision: readTask(root).revision, actor, data: { id: "pending-run", reportId: "pending-report", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } }, { fault(point, file) {
+  assert.throws(() => executeTaskCommand(root, "run submit", { commandId: "提交待收項", expectedRevision: readTask(root).revision, actor, data: { id: "pending-run", reportId: "pending-report", outcome: "success", evidence: [], review: { reviewer: "使用者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } }, { fault(point, file) {
     if (point === "beforeRename" && path.basename(file) === "task-state.json") throw Object.assign(new Error("合成寫入失敗"), { code: "EIO" });
   } }), { code: "EIO" });
   assert.equal(readTask(root).runs[1].status, "running");

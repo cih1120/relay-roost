@@ -89,7 +89,7 @@ test("a runner pane without an agent, or the commander's own pane, never counts 
 test("a report only Morgan can accept does not keep the watcher armed; one for the commander does", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-1"]).status, 0);
-  assert.equal(cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "owner"]).status, 0);
   assert.equal(nothingToWatch(task.root, []), true);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-b", "--executor", "codex:w1", "--id", "run-2"]).status, 0);
   assert.equal(cli(task, ["run", "submit", "--id", "run-2", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "總指揮"]).status, 0);

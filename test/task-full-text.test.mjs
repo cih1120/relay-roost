@@ -21,7 +21,7 @@ test("question ask keeps the full wording and clips only the panel row", (t) => 
   assert.equal(question.textFull, LONG_QUESTION);
   assert.ok(displayWidth(question.options[0]) <= DISPLAY_LIMITS.option);
   assert.deepEqual(question.optionsFull, [LONG_OPTION, "總指揮面板"]);
-  const pending = read(path.join(task.root, "pending-hannah.md"));
+  const pending = read(path.join(task.root, "pending-owner.md"));
   assert.match(pending, new RegExp(`${LONG_QUESTION}（q1）`));
   assert.match(pending, new RegExp(LONG_OPTION));
 });

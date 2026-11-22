@@ -18,7 +18,7 @@ const worker = fileURLToPath(new URL("./fixtures/task-m1-worker.mjs", import.met
 const consoleScript = fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url));
 const actor = { host: "synthetic", id: "測試執行者" };
 const policy = [{ criterion: "內容符合規格", target: "result.txt", evidenceType: "semantic", verifier: "Morgan" }];
-const review = () => ({ reviewer: "Morgan", revisitAt: new Date(Date.now() + 86400000).toISOString(), nextAction: "請核對結果" });
+const review = () => ({ reviewer: "使用者", revisitAt: new Date(Date.now() + 86400000).toISOString(), nextAction: "請核對結果" });
 const leaf = (id = "leaf", extra = {}) => ({ id, kind: "leaf", title: "合成小項", order: 0, nextAction: "執行驗收", sourceRef: "spec.md", completionPolicy: policy, ...extra });
 function setup(t, questions = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-m1-"));
@@ -52,7 +52,7 @@ test("M1 新增→啟動→提交→待驗收→接受，同交易完成父項",
   assert.equal(durable.report.id, "report");
   cmd("report ack", { id: "report" });
   assert.equal(readTask(root).items[1].status, "review");
-  const accepted = cmd("report accept", { id: "report", by: "Morgan" });
+  const accepted = cmd("report accept", { id: "report", by: "owner" });
   state = readTask(root);
   assert.deepEqual(state.items.map((item) => item.status), ["done", "done"]);
   assert.equal(state.revision, accepted.revision);
@@ -125,7 +125,7 @@ test("M1 舊 attempt／spec 遲到報告只進歷史，不完成新工作", (t) 
   assert.equal(state.items[0].status, "queued");
   assert.equal(state.reports[0].history, true);
   assert.equal(state.reports[0].specRevision, 1);
-  assert.throws(() => cmd("report accept", { id: "report", by: "Morgan" }), { code: "STALE_REPORT" });
+  assert.throws(() => cmd("report accept", { id: "report", by: "owner" }), { code: "STALE_REPORT" });
   cmd("report ack", { id: "report" });
   assert.equal(readTask(root).items[0].status, "queued");
 });
@@ -159,7 +159,7 @@ for (const stage of ["beforeRename", "afterRename"]) test(`M1 ${stage} 程序死
 test("M1 生成失敗不撤回完成，read 重試補建同 revision 視圖", (t) => {
   const { root, cmd, envelope } = setup(t);
   cmd("item add", leaf()); start(cmd); submit(cmd);
-  const result = executeTaskCommand(root, "report accept", envelope({ id: "report", by: "Morgan" }), { viewFault() { throw new Error("合成生成失敗"); } });
+  const result = executeTaskCommand(root, "report accept", envelope({ id: "report", by: "owner" }), { viewFault() { throw new Error("合成生成失敗"); } });
   assert.equal(result.viewErrors.length, 3);
   assert.equal(readTask(root).items[0].status, "done");
   const read = executeTaskCommand(root, "read");
@@ -193,7 +193,7 @@ test("M1 無待驗收欄位不得交付，拒絕與錯誤驗收者不能完成",
   assert.equal(readTask(root).runs[0].status, "running");
   submit(cmd);
   assert.throws(() => cmd("report accept", { id: "report", by: "其他人" }), { code: "REVIEWER_MISMATCH" });
-  cmd("report reject", { id: "report", by: "Morgan", reason: "缺少邊界結果" });
+  cmd("report reject", { id: "report", by: "owner", reason: "缺少邊界結果" });
   assert.equal(readTask(root).items[0].status, "blocked");
   assert.equal(readTask(root).reports[0].acceptance.reason, "缺少邊界結果");
 });
@@ -404,7 +404,7 @@ test("M1 結果已落盤但正本 rename 前死亡，read 補收且只完成一�
   const replay = executeTaskCommand(root, "run submit", request);
   assert.equal(replay.replay, true);
   assert.equal(executeTaskCommand(root, "read").revision, collected.revision);
-  cmd("report accept", { id: manifest.report.id, by: "Morgan" });
+  cmd("report accept", { id: manifest.report.id, by: "owner" });
   assert.equal(readTask(root).items[0].status, "done");
 });
 
@@ -446,10 +446,10 @@ test("M1 混合驗收接受前重驗機械證據，變更檔案不可完成", (t
   cmd("item add", leaf("leaf", { completionPolicy: [...policy, { criterion: "摘要吻合", target: "result.txt", evidenceType: "file", verifier: "sha256", expectedSha256 }] }));
   start(cmd); submit(cmd, { evidence: ["result.txt"] });
   fs.writeFileSync(path.join(root, "result.txt"), "已被改動");
-  assert.throws(() => cmd("report accept", { id: "report", by: "Morgan" }), { code: "UNMET_CRITERIA" });
+  assert.throws(() => cmd("report accept", { id: "report", by: "owner" }), { code: "UNMET_CRITERIA" });
   assert.equal(readTask(root).items[0].status, "review");
   fs.writeFileSync(path.join(root, "result.txt"), "符合規格");
-  cmd("report accept", { id: "report", by: "Morgan" });
+  cmd("report accept", { id: "report", by: "owner" });
   assert.equal(readTask(root).items[0].status, "done");
 });
 
@@ -601,7 +601,7 @@ test("R2 重開與拒絕保留長篇多行理由，下一步使用短摘要", (t
   assert.equal(state.items[0].reopened.reason, reason);
   assert.equal(state.items[0].nextAction, "依重開理由重新執行");
   start(cmd); submit(cmd);
-  cmd("report reject", { id: "report", by: "Morgan", reason });
+  cmd("report reject", { id: "report", by: "owner", reason });
   state = readTask(root);
   assert.equal(state.reports[0].acceptance.reason, reason);
   assert.equal(state.reports[0].acceptance.status, "rejected");
@@ -629,9 +629,9 @@ test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷�
   const { root, cmd } = setup(t);
   ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   for (const id of ["a", "b", "c"]) cmd("report submit", { id: `r-${id}`, itemId: id, outcome: "success", evidence: [], review: review() });
-  cmd("report reject", { id: "r-a", by: "Morgan", reason: "缺少邊界結果" });
+  cmd("report reject", { id: "r-a", by: "owner", reason: "缺少邊界結果" });
   assert.equal(readTask(root).reports[0].ack, true);
-  cmd("report accept", { id: "r-b", by: "Morgan" });
+  cmd("report accept", { id: "r-b", by: "owner" });
   assert.equal(readTask(root).reports[1].ack, true);
   const file = path.join(root, "task-state.json");
   const legacy = readTask(root);
@@ -643,7 +643,7 @@ test("R5 驗收與拒絕即核對，--settled 一次核對所有已結案或歷�
   assert.throws(() => cmd("report ack", { id: "r-c", settled: true }), { code: "INVALID_COMMAND" });
 });
 
-test("R5 驗收者正規化：commander＝總指揮、owner 與舊名 owner＝ownerName（預設使用者），未知角色拒絕且不改狀態", (t) => {
+test("R5 驗收者正規化：commander＝總指揮、owner＝ownerName（預設使用者），未知角色拒絕且不改狀態", (t) => {
   const { root, cmd } = setup(t);
   ["a", "b", "c"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   const before = readTask(root);
@@ -654,7 +654,7 @@ test("R5 驗收者正規化：commander＝總指揮、owner 與舊名 owner＝ow
   let state = readTask(root);
   assert.deepEqual(state.items.slice(0, 2).map((item) => item.review.reviewer), ["總指揮", "使用者"]);
   cmd("report accept", { id: "r-a", by: "commander" });
-  cmd("report reject", { id: "r-b", by: "owner", reason: "缺少邊界結果" });
+  cmd("report reject", { id: "r-b", by: "使用者", reason: "缺少邊界結果" });
   state = readTask(root);
   assert.deepEqual(state.reports.map((report) => [report.acceptance.status, report.acceptance.by]), [["accepted", "總指揮"], ["rejected", "使用者"]]);
   cmd("report submit", { id: "r-c", itemId: "c", outcome: "success", evidence: [], review: review() });
@@ -665,7 +665,7 @@ test("R5 驗收者正規化：commander＝總指揮、owner 與舊名 owner＝ow
   assert.equal(readTask(root).items[2].status, "done");
 });
 
-test("R5 設定 ownerName 後，owner、舊名 owner 與名字本身都對到同一位驗收者並存成這個名字", (t) => {
+test("R5 設定 ownerName 後，owner 與名字本身都對到同一位驗收者並存成這個名字", (t) => {
   const { root, cmd } = setup(t);
   const config = path.join(process.env.WORKTREE_CONSOLE_HOME, "config.json");
   fs.mkdirSync(path.dirname(config), { recursive: true });
@@ -688,7 +688,7 @@ test("R5 被取代的待驗收報告轉為歷史：同項目新報告、項目�
   let state = readTask(root);
   assert.deepEqual(state.reports.map((report) => report.history ?? false), [true, false]);
   assert.equal(state.items[0].review.reportId, "r-a2");
-  cmd("report accept", { id: "r-a2", by: "Morgan" });
+  cmd("report accept", { id: "r-a2", by: "owner" });
   cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: review() });
   cmd("item cancel", { id: "b", reason: "不做了" });
   state = readTask(root);
@@ -710,7 +710,7 @@ test("R5 89 份未核對樣本：digest 與面板只算 5 份目前待驗收，�
     if (status === "pending") Object.assign(item, { review: { ...review(), requestedAt: at, reportId: `r-${id}` }, revisitAt: review().revisitAt });
     state0.items.push(item);
     state0.reports.push({ id: `r-${id}`, itemId: id, attemptId: `a-${id}`, specRevision: 1, outcome: "success", evidence: [], ack: false,
-      acceptance: status === "pending" ? { status } : { status, by: "Morgan", at, ...(status === "rejected" ? { reason: "缺少邊界結果" } : {}) } });
+      acceptance: status === "pending" ? { status } : { status, by: "owner", at, ...(status === "rejected" ? { reason: "缺少邊界結果" } : {}) } });
   });
   assert.deepEqual(validateTaskState(state0), { ok: true, errors: [] });
   fs.writeFileSync(file, JSON.stringify(state0));

@@ -73,7 +73,7 @@ test("item start --undo refuses a leaf that was never self-started or has since 
   const task = makeTask(t);
   assert.equal(cli(task, ["item", "start", "--id", "leaf-b", "--undo"]).json.code, "NOT_SELF_STARTED");
   cli(task, ["item", "start", "--id", "leaf-a"]);
-  cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "x", "--reviewer", "Morgan"]);
+  cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "x", "--reviewer", "owner"]);
   assert.equal(leaf(task).status, "review");
   assert.equal(cli(task, ["item", "start", "--id", "leaf-a", "--undo"]).json.code, "STATUS_CHANGED");
   cli(task, ["item", "cancel", "--id", "leaf-a", "--reason", "x"]);
@@ -95,9 +95,9 @@ test("run start takes over a self-started leaf and run abort returns it to doing
 
 test("item start 拒絕真正已驗收完成的 leaf", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "結果", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "結果", "--reviewer", "owner"]).status, 0);
   const report = task.state().reports[0];
-  assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "owner"]).status, 0);
   assert.equal(leaf(task).status, "done");
   assert.equal(cli(task, ["item", "start", "--id", "leaf-a"]).json.code, "ITEM_START");
   assert.equal(leaf(task).status, "done");

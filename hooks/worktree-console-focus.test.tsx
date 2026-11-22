@@ -3990,7 +3990,7 @@ test('綁定任務：focus 輪詢失敗或逾時保留看板，標頭、控制�
   expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/l 圖例 · 更新失敗/)
   expect(await rowText(ui, 'task-header')).toMatch(/更新失敗$/)
   for (let i = 0; i < 4; i++) await clock.advance(POLL_MS)
-  expect(await rowText(ui, 'task-header')).toMatch(/^▐✷ acme-tools▌ +~ 資料 1 分前$/)
+  expect(await rowText(ui, 'task-header')).toMatch(/^▐✷ acme-storefront▌ +~ 資料 1 分前$/)
   expect((await ui.find({ key: 'task-keys' }))!.text).toMatch(/~ 資料 1 分前/)
   const strip = await $.ui.mount({ ...band(80), surface: 'terminal' })
   expect((await strip.find({ key: 'keys' }))?.text).toMatch(/開面板 0 *~ 資料 1 分前/)

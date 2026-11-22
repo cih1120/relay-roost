@@ -11,7 +11,7 @@ const notesFor = (task) => {
   task.env.COMMANDER_REGISTRY_DIR = path.join(task.home, "registry");
   return notes;
 };
-const capture = (root) => Object.fromEntries(["task-state.json", "board.md", "pending-hannah.md", ".console/events.json"].map((name) => {
+const capture = (root) => Object.fromEntries(["task-state.json", "board.md", "pending-owner.md", ".console/events.json"].map((name) => {
   const file = path.join(root, name);
   return [name, fs.existsSync(file) ? [read(file), fs.statSync(file).mtimeMs] : null];
 }));

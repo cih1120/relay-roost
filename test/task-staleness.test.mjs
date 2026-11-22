@@ -17,7 +17,7 @@ test("each class is found once, in priority order, with commands naming the item
   const s = state([
     { id: "g-empty", kind: "group", title: "空大項", status: "queued", order: 0, nextAction: "x" },
     leaf("rev-c", "review", { review: { reviewer: "總指揮", revisitAt: daysAgo(3), nextAction: "核對", reportId: "r1" } }),
-    leaf("rev-h", "review", { review: { reviewer: "Morgan", revisitAt: daysAgo(3), nextAction: "核對", reportId: "r2" } }),
+    leaf("rev-h", "review", { review: { reviewer: "使用者", revisitAt: daysAgo(3), nextAction: "核對", reportId: "r2" } }),
     leaf("says", "queued", { nextAction: "等 Morgan reload 後驗" }),
     leaf("self", "doing"),
     leaf("dated", "queued", { nextAction: "11-10 再談第二批" }),
@@ -40,7 +40,7 @@ test("paused, recently touched, asked-about and running items are not stale", ()
     leaf("wait", "waiting", { nextAction: "等 Morgan" }),
     leaf("park", "parked"),
     leaf("fresh", "queued"),
-    leaf("asked", "review", { review: { reviewer: "Morgan", revisitAt: daysAgo(3), nextAction: "核對" } }),
+    leaf("asked", "review", { review: { reviewer: "使用者", revisitAt: daysAgo(3), nextAction: "核對" } }),
     leaf("run", "doing"),
     leaf("future", "review", { review: { reviewer: "總指揮", revisitAt: daysAgo(-1), nextAction: "核對" } }),
     leaf("noisy", "queued", { nextAction: "step10/11 併入，2/3 項，v1.2/3" }),

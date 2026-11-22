@@ -14,7 +14,7 @@ const fields = [
   ["$.items[0].title", 30, s => s.items[0], "title"],
   ["$.lines[0].label", 12, s => s.lines[0], "label"],
   ["$.items[0].nextAction", 26, s => s.items[0], "nextAction"],
-  ["$.items[0].review.nextAction", 26, s => (s.items[0].review = { reviewer: "Morgan", requestedAt: s.createdAt, revisitAt: s.updatedAt }), "nextAction"],
+  ["$.items[0].review.nextAction", 26, s => (s.items[0].review = { reviewer: "使用者", requestedAt: s.createdAt, revisitAt: s.updatedAt }), "nextAction"],
   ["$.items[0].waitingOn", 26, s => s.items[0], "waitingOn"],
   ["$.reports[0].outcome", 22, s => s.reports[0], "outcome"],
   ["$.decisions[0].text", 60, s => s.decisions[0], "text"],

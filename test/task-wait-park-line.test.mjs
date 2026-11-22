@@ -32,7 +32,7 @@ test("waiting twice keeps the status from before the first wait", (t) => {
 
 test("item park keeps the full reason and resume brings the item back", (t) => {
   const task = makeTask(t);
-  const reason = "等 1502 收尾後再決定要不要改 Codex 端的 demo skill";
+  const reason = "等 1234 收尾後再決定要不要改 Codex 端的 demo skill";
   const parked = cli(task, ["item", "park", "--id", "leaf-b", "--reason", reason]);
   assert.equal(parked.status, 0, parked.stdout);
   const leaf = item(task, "leaf-b");

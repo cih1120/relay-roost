@@ -30,16 +30,16 @@ function fullTask(t) {
   ok(["line", "add", "--label", "主線", "--id", "line-1"]);
   ok(["item", "update", "--id", "doing-1", "--line", "line-1"]);
   ok(["item", "start", "--id", "doing-1", "--next", "寫完 digest"]);
-  ok(["report", "submit", "--item", "review-1", "--evidence", "a.txt", "--reviewer", "Morgan"]);
-  ok(["report", "submit", "--item", "block-1", "--evidence", "b.txt", "--reviewer", "Morgan"]);
+  ok(["report", "submit", "--item", "review-1", "--evidence", "a.txt", "--reviewer", "owner"]);
+  ok(["report", "submit", "--item", "block-1", "--evidence", "b.txt", "--reviewer", "owner"]);
   const blockedReport = task.state().reports.find((report) => report.itemId === "block-1");
-  ok(["report", "reject", "--id", blockedReport.id, "--by", "Morgan", "--reason", "不完整"]);
+  ok(["report", "reject", "--id", blockedReport.id, "--by", "owner", "--reason", "不完整"]);
   ok(["run", "start", "--item", "run-1", "--id", "run-aaaa", "--executor", "codex:w1", "--next", "等 w1 回報"]);
   ok(["run", "start", "--item", "unk-1", "--id", "run-bbbb", "--executor", "codex:w2"]);
   ok(["question", "ask", "--text", "要不要分兩個 MR", "--option", "要", "--option", "不要", "--id", "question-1"]);
   ok(["authorization", "record", "--text", "可以推 s1 分支", "--source", "chat", "--expires", "2099-01-01T00:00:00Z", "--id", "auth-1"]);
-  ok(["report", "submit", "--item", "done-1", "--evidence", "c.txt", "--reviewer", "Morgan"]);
-  ok(["report", "accept", "--id", task.state().reports.find((report) => report.itemId === "done-1").id, "--by", "Morgan"]);
+  ok(["report", "submit", "--item", "done-1", "--evidence", "c.txt", "--reviewer", "owner"]);
+  ok(["report", "accept", "--id", task.state().reports.find((report) => report.itemId === "done-1").id, "--by", "owner"]);
   ok(["report", "ack", "--id", task.state().reports.find((report) => report.itemId === "done-1").id]);
   ok(["item", "cancel", "--id", "cancel-1", "--reason", "不做"]);
   patch(task, (state) => {
@@ -107,7 +107,7 @@ test("digest 補收未提交的 durable 結果，與正式 read 一致", (t) => 
   assert.throws(() => executeTaskCommand(task.root, "run submit", {
     commandId: "durable-submit", expectedRevision: task.state().revision,
     actor: { host: "local", id: "task-cli" },
-    data: { id: "r1", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } },
+    data: { id: "r1", outcome: "success", evidence: [], review: { reviewer: "使用者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } },
   }, { fault(point, file) { if (point === "beforeRename" && file.endsWith("task-state.json")) throw new Error("模擬中斷"); } }), /模擬中斷/);
   assert.equal(task.state().runs[0].status, "running");
   const result = digest(task);
@@ -247,9 +247,9 @@ test("digest 只有檢視檔寫入失敗時仍印摘要，錯誤走 stderr、結
 test("digest 重開後的歷史報告只算進 +N history，已驗收（驗收即核對）或只核對的歷史報告不算", (t) => {
   const task = makeTask(t, { leaves: ["leaf-a", "leaf-b", "leaf-c"] });
   for (const id of ["leaf-a", "leaf-b", "leaf-c"]) {
-    assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "Morgan"]).status, 0);
+    assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "owner"]).status, 0);
     const report = task.state().reports.find((entry) => entry.itemId === id);
-    if (id === "leaf-b") assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "Morgan"]).status, 0);
+    if (id === "leaf-b") assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "owner"]).status, 0);
     if (id === "leaf-c") assert.equal(cli(task, ["report", "ack", "--id", report.id]).status, 0);
     assert.equal(cli(task, ["item", "reopen", "--id", id, "--reason", "重做"]).status, 0);
   }

@@ -233,7 +233,7 @@ for (const kind of ["run", "report"]) {
     const before = fs.readFileSync(file);
     const args = kind === "run" ? ["run", "submit", "--id", "r1"] : ["report", "submit", "--item", "leaf-a"];
     for (const outcome of ["開發完成，待試用", "failure", "done"]) {
-      const result = cli(task, [...args, "--outcome", outcome, "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+      const result = cli(task, [...args, "--outcome", outcome, "--evidence", "lines/a/report.md", "--reviewer", "owner"]);
       assert.equal(result.status, 1, outcome);
       assert.equal(result.json.code, "INVALID_OUTCOME", outcome);
       assert.match(result.json.message, /success.*partial.*failed.*--summary/);
@@ -247,7 +247,7 @@ for (const kind of ["run", "report"]) {
       const id = `r-${item}-${outcome ?? "default"}`;
       if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", item, "--id", id]).status, 0);
       const head = kind === "run" ? ["run", "submit", "--id", id] : ["report", "submit", "--item", item];
-      return cli(task, [...head, ...(outcome ? ["--outcome", outcome] : []), ...(summary ? ["--summary", summary] : []), "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+      return cli(task, [...head, ...(outcome ? ["--outcome", outcome] : []), ...(summary ? ["--summary", summary] : []), "--evidence", "lines/a/report.md", "--reviewer", "owner"]);
     };
     const ok = submit("leaf-a", undefined, "開發完成，待試用");
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
@@ -266,7 +266,7 @@ for (const kind of ["run", "report"]) {
 
 test("--summary over 22 cells is stored in full with a clipped panel copy", (t) => {
   const task = makeTask(t);
-  const result = cli(task, ["report", "submit", "--item", "leaf-a", "--summary", "中".repeat(12), "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]);
+  const result = cli(task, ["report", "submit", "--item", "leaf-a", "--summary", "中".repeat(12), "--evidence", "lines/a/report.md", "--reviewer", "owner"]);
   assert.equal(result.status, 0, result.stdout);
   const report = task.state().reports.at(-1);
   assert.deepEqual([report.summary, report.summaryFull], ["中".repeat(10) + "…", "中".repeat(12)]);
@@ -396,9 +396,9 @@ test("a runner result written before the narrowing (outcome failure, free-form r
 
 test("a reduced task keeps the core ★: a rejected report stays unread until acked", (t) => {
   const task = makeTask(t, { upgraded: false });
-  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "owner"]).status, 0);
   const id = task.state().reports[0].id;
-  assert.equal(cli(task, ["report", "reject", "--id", id, "--by", "Morgan", "--reason", "不完整"]).status, 0);
+  assert.equal(cli(task, ["report", "reject", "--id", id, "--by", "owner", "--reason", "不完整"]).status, 0);
   const state = task.state();
   assert.equal(state.reports[0].ack, false);
   assert.equal(taskStateView(state).reports[0].unread, true);

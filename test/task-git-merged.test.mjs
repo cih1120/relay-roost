@@ -11,7 +11,7 @@ import { validateTaskState } from "../skills/worktree-console/scripts/task-schem
 
 const actor = { host: "synthetic", id: "測試執行者" };
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
-const review = () => ({ reviewer: "Morgan", revisitAt: new Date(Date.now() + 86400000).toISOString(), nextAction: "請核對結果" });
+const review = () => ({ reviewer: "使用者", revisitAt: new Date(Date.now() + 86400000).toISOString(), nextAction: "請核對結果" });
 
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-git-merged-"));
@@ -113,7 +113,7 @@ test("accept re-checks: a branch reset after submit blocks acceptance", (t) => {
   assert.equal(readTask(task.root, validateTaskState).items[0].status, "review");
   git(r.dir, "checkout", "main");
   git(r.dir, "branch", "-f", "integ", r.base);
-  assert.throws(() => task.cmd("report accept", { id: "r1", by: "Morgan" }), { code: "UNMET_CRITERIA" });
+  assert.throws(() => task.cmd("report accept", { id: "r1", by: "owner" }), { code: "UNMET_CRITERIA" });
   const state = readTask(task.root, validateTaskState);
   assert.equal(state.items[0].status, "review");
   assert.equal(state.reports[0].acceptance.status, "pending");

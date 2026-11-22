@@ -207,7 +207,7 @@ test("ownerName in config.json titles the pending view; both pending names are r
   assert.match(read(file(task, "pending-owner.md")), /# 待 Morgan 回答/);
   fs.writeFileSync(file(task, "pending-hannah.md"), "x");
   for (const view of ["pending-owner.md", "pending-hannah.md"]) {
-    const refused = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", view, "--reviewer", "使用者"]);
+    const refused = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", view, "--reviewer", "owner"]);
     assert.equal(refused.json?.code, "GENERATED_EVIDENCE", view);
   }
 });

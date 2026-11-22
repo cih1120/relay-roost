@@ -44,7 +44,7 @@ test("狀態明示離線不是授權", (t) => {
   assert.equal(f.output[1], "離線不是授權：推送、部署、合併、改設定仍等本人明確點頭。");
 });
 
-test("console.mjs owner (and its old name owner) passes --no-handoff and --reason through", () => {
+test("console.mjs owner passes --no-handoff and --reason through", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-presence-cli-"));
   try {
     const script = new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url).pathname;

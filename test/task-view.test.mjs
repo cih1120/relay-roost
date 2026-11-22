@@ -442,7 +442,7 @@ test("an active run appears in the runs bucket and leaves it once submitted", (t
   const task = commandTask(t);
   assert.equal(task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent").status, 0);
   assert.deepEqual(commandTaskModel(task).buckets.runs.map((run) => [run.name, run.state]), [["子項", "running"]]);
-  const submitted = task.command("run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan");
+  const submitted = task.command("run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "owner");
   assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
   assert.deepEqual(commandTaskModel(task).buckets.runs, []);
 });

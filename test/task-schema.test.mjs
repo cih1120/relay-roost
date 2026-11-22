@@ -72,7 +72,7 @@ test("全取消 group 的進度不是百分之百並另列取消項", () => {
 test("有效 leaf 計算完成與待驗收比例並排除取消項及其他 group", () => {
   const state = fixture();
   state.items.push(
-    { ...state.items[1], id: "review", order: 1, status: "review", review: { reviewer: "Morgan", requestedAt: "2026-10-02T10:00:00+08:00", revisitAt: "2026-10-03T10:00:00+08:00", nextAction: "核對交付" } },
+    { ...state.items[1], id: "review", order: 1, status: "review", review: { reviewer: "使用者", requestedAt: "2026-10-02T10:00:00+08:00", revisitAt: "2026-10-03T10:00:00+08:00", nextAction: "核對交付" } },
     { ...state.items[1], id: "cancelled", order: 2, status: "cancelled", cancellationReason: "不再需要" },
     { ...state.items[0], id: "other-group", order: 1 },
     { ...state.items[1], id: "other-leaf", parentId: "other-group" },

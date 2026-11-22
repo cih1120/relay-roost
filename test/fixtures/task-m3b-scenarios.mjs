@@ -37,8 +37,8 @@ export function scenario(index) {
   bindTask(root, env);
   cli('task', 'item', 'add', '--id', 'group', '--title', '父項', '--group');
   cli('task', 'item', 'add', '--id', 'leaf', '--parent', 'group', '--title', '子項', '--criterion', '人工驗收');
-  const submit = () => JSON.parse(cli('task', 'report', 'submit', '--item', 'leaf', '--reviewer', 'Morgan', '--evidence', 'result.md')).result.id;
-  const accept = id => { cli('task', 'report', 'ack', '--id', id); cli('task', 'report', 'accept', '--id', id, '--by', 'Morgan'); };
+  const submit = () => JSON.parse(cli('task', 'report', 'submit', '--item', 'leaf', '--reviewer', 'owner', '--evidence', 'result.md')).result.id;
+  const accept = id => { cli('task', 'report', 'ack', '--id', id); cli('task', 'report', 'accept', '--id', id, '--by', 'owner'); };
   const withRun = (fields) => {
     const state = readTask(root);
     Object.assign(state, { questions: [], decisions: [], authorizations: [], lines: [], claims: [], runs: [{ itemId: 'leaf', attemptId: state.items[1].attemptId, specRevision: 1, executor: { host: 'synthetic', id: 'worker' }, owner: { host: 'synthetic', id: 'owner' }, mode: 'session-bound', startedAt: state.createdAt, ...fields(state) }] });
@@ -49,7 +49,7 @@ export function scenario(index) {
   if (index === 0) {
     const id = submit();
     before = poll();
-    cli('task', 'report', 'accept', '--id', id, '--by', 'Morgan');
+    cli('task', 'report', 'accept', '--id', id, '--by', 'owner');
     withRun(state => ({ id: 'accepted-run', status: 'completed', endedAt: state.updatedAt, resultRef: 'runs/accepted-run/result.json' }));
   } else if (index === 1) {
     const id = submit();
@@ -115,8 +115,8 @@ export function doneStarsScenario() {
   const s = scenario(5);
   for (const id of ['first', 'second']) {
     s.cli('task', 'item', 'add', '--id', id, '--title', `完成項 ${id}`, '--criterion', '人工驗收');
-    const report = JSON.parse(s.cli('task', 'report', 'submit', '--item', id, '--reviewer', 'Morgan')).result.id;
-    s.cli('task', 'report', 'accept', '--id', report, '--by', 'Morgan');
+    const report = JSON.parse(s.cli('task', 'report', 'submit', '--item', id, '--reviewer', 'owner')).result.id;
+    s.cli('task', 'report', 'accept', '--id', report, '--by', 'owner');
   }
   return { ...s, payload: s.poll() };
 }

@@ -30,7 +30,7 @@ function startedTask(t, mode = "independent") {
   const model = () => taskBoardModel({ folder: readTaskFolder(task.root) });
   const board = () => console("board");
   const submit = () => {
-    command("run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan");
+    command("run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "owner");
     const report = task.state().reports.find(report => report.itemId === "leaf");
     assert.equal(report.acceptance.status, "pending");
     assert.equal(report.ack, false);
@@ -56,7 +56,7 @@ test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應�
 test("待驗收 run 回報直接 accept 後，board 未核對數應由一降至零", t => {
   const task = startedTask(t);
   const id = task.submit();
-  task.command("report", "accept", "--id", id, "--by", "Morgan");
+  task.command("report", "accept", "--id", id, "--by", "owner");
   assert.equal(task.state().reports[0].acceptance.status, "accepted");
   assert.equal(task.state().reports[0].ack, true);
   assert.equal(task.state().items[0].status, "done");
@@ -73,7 +73,7 @@ test("待驗收 run 回報先 ack 再 accept，board 未核對數歸零且項目
   assert.equal(task.state().items[0].status, "review");
   assert.equal(task.model().unacked, 0);
   assert.doesNotMatch(task.board(), /✶ \d+ 份回報未核對/);
-  task.command("report", "accept", "--id", id, "--by", "Morgan");
+  task.command("report", "accept", "--id", id, "--by", "owner");
   assert.equal(task.state().items[0].status, "done");
   assert.equal(task.state().reports[0].ack, true);
   assert.equal(task.model().unacked, 0);
@@ -135,7 +135,7 @@ for (const ack of [false, true]) {
     const task = startedTask(t);
     const id = task.submit();
     if (ack) task.command("report", "ack", "--id", id);
-    task.command("report", "reject", "--id", id, "--by", "Morgan", "--reason", "缺少邊界結果");
+    task.command("report", "reject", "--id", id, "--by", "owner", "--reason", "缺少邊界結果");
     assert.equal(task.state().reports[0].acceptance.status, "rejected");
     assert.equal(task.state().reports[0].ack, true);
     assert.equal(task.state().items[0].status, "blocked");

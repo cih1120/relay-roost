@@ -16,7 +16,7 @@ test("launch 拒絕生成證據且不留下 run 或 request，工作線證據仍
     commandId: evidence, expectedRevision: task.state().revision, actor: { host: "t", id: "t" },
     data: { id: "launch-run", itemId: "leaf-a", executor: { host: "t", id: "t" }, mode: "independent",
       launch: { cwd: task.root, argv: [process.execPath, "-e", "process.exit(0)"],
-        report: { evidence: [evidence], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } } },
+        report: { evidence: [evidence], review: { reviewer: "使用者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } } },
   });
   assert.throws(() => start("board.md"), { code: "GENERATED_EVIDENCE", message: "「board.md」是生成文件，不可作為證據；請提供報告檔，例如 lines/ 下的報告。" });
   assert.deepEqual(task.state(), before);
@@ -33,7 +33,7 @@ for (const [title, config, evidence] of [
   test(title, (t) => {
     const task = makeTask(t);
     fs.writeFileSync(path.join(task.root, ".console/config.json"), JSON.stringify(config));
-    const result = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", evidence, "--reviewer", "Morgan"]);
+    const result = cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", evidence, "--reviewer", "owner"]);
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.equal(result.json.result.status, "review");
     assert.deepEqual(task.state().reports[0].evidence, [evidence]);
@@ -54,7 +54,7 @@ for (const kind of ["report", "run"]) {
       const before = task.state();
       const evidence = view === "absolute" ? path.join(task.root, "board.md") : view;
       const args = kind === "run" ? ["run", "submit", "--id", "generated-run"] : ["report", "submit", "--item", "leaf-a"];
-      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "Morgan"]);
+      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "owner"]);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.equal(result.json.code, "GENERATED_EVIDENCE");
       assert.match(result.json.message, /生成.*lines\//);
@@ -66,7 +66,7 @@ for (const kind of ["report", "run"]) {
 
 test("報告檔仍可提交，既有看板證據仍可讀取與核對", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "lines/a/report.md", "--reviewer", "owner"]).status, 0);
   const state = task.state();
   state.reports[0].evidence = ["board.md"];
   fs.writeFileSync(path.join(task.root, "task-state.json"), JSON.stringify(state));
@@ -83,7 +83,7 @@ for (const kind of ["report", "run"]) {
       const task = makeTask(t);
       if (kind === "run") assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r"]).status, 0);
       const args = kind === "run" ? ["run", "submit", "--id", "r"] : ["report", "submit", "--item", "leaf-a"];
-      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "Morgan"]);
+      const result = cli(task, [...args, "--evidence", evidence, "--reviewer", "owner"]);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.deepEqual(task.state().reports[0].evidence, [evidence]);
     }
@@ -98,7 +98,7 @@ test("run start by flags then submit by flags", (t) => {
   assert.deepEqual([item.status, item.nextAction], ["doing", "等 worker-1 回報"]);
   assert.deepEqual(state.runs[0].executor, { host: "codex", id: "worker-1" });
   assert.equal(state.runs[0].label, "子任務一");
-  const submitted = cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "Morgan"]);
+  const submitted = cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:worker-1", "--outcome", "success", "--evidence", "result.txt", "--reviewer", "owner"]);
   assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
   state = task.state();
   assert.equal(state.runs[0].status, "completed");
@@ -180,19 +180,19 @@ test("flag submit of a run started with a custom executor needs the matching --e
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "r1"]).status, 0);
   const before = task.state().revision;
-  const refused = cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "Morgan"]);
+  const refused = cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "owner"]);
   assert.equal(refused.status, 1);
   assert.equal(refused.json.code, "EXECUTOR_MISMATCH");
   assert.equal(task.state().revision, before);
-  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w2", "--evidence", "x", "--reviewer", "Morgan"]).json.code, "EXECUTOR_MISMATCH");
-  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w1", "--evidence", "x", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w2", "--evidence", "x", "--reviewer", "owner"]).json.code, "EXECUTOR_MISMATCH");
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--executor", "codex:w1", "--evidence", "x", "--reviewer", "owner"]).status, 0);
   assert.equal(task.state().runs[0].status, "completed");
 });
 
 test("flag submit defaults the executor only for runs started as the CLI default", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]).status, 0);
-  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["run", "submit", "--id", "r1", "--evidence", "x", "--reviewer", "owner"]).status, 0);
 });
 
 test("run submit by --file with a wrong actor is still EXECUTOR_MISMATCH", (t) => {
@@ -226,7 +226,7 @@ test("abort after the item was reopened leaves the item alone", (t) => {
 test("abort after a report was submitted leaves the item alone", (t) => {
   const task = makeTask(t);
   cli(task, ["run", "start", "--item", "leaf-a", "--id", "r1"]);
-  cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "x", "--reviewer", "Morgan"]);
+  cli(task, ["report", "submit", "--item", "leaf-a", "--evidence", "x", "--reviewer", "owner"]);
   const item = task.state().items[0];
   assert.equal(item.status, "review");
   assert.equal(cli(task, ["run", "abort", "--id", "r1", "--reason", "晚了"]).status, 0);

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// The recipient's cache guard (acme-tools cache-guard.py) blocks a prompt to a session idle past this limit,
+// A cache guard hook on the recipient's side blocks a prompt to a session idle past this limit,
 // so a sender checks first. Same variable and default; missing data never blocks.
 const DEFAULT_IDLE_MINUTES = 55;
 const TAIL_BYTES = 2 * 1024 * 1024;

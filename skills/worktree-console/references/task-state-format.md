@@ -16,7 +16,7 @@ Fork 專用 `task-upgrade [--dir <資料夾>] [--check]`：一次交易把 reduc
 Fork 全域 `fork-task-mode.json` 未設定為 enabled:false；task-new／task-bind 明確啟用，選取不改 session 操作範圍。缺少此檔時只複製一次含 boolean enabled 的舊 task-mode.json，保留原檔；PR #6 格式略過。
 位置依序採 `WORKTREE_CONSOLE_TASKS_DIR`、fork 設定的 tasksDir、`${RELAY_ROOST_HOME:-~/.config/relay-roost}/fork-tasks`；每任務 todoGraph 預設 false、boardPath 預設 board.md。看板路徑拒絕正本、台帳、保留目錄與已登錄證據，連結及父層路徑不能繞過保護。
 `task report submit --item <id> --evidence <path> --reviewer <role> [--attempt <id>] [--spec-revision <N>]` 不要求 run；舊身分只進歷史。
-`task report accept --id <report-id> --by <role>` 由指定驗收者完成，同一交易也將報告標為已核對（ack）；fork 的 reject 同樣標 ack，ack 不代替 accept。fork 的 `--reviewer`／`--by` 只認 commander／總指揮（存成「總指揮」）與 owner（存成 config 的 `ownerName`，預設「使用者」；舊名 owner 與目前的名字也認得），提交時其他角色回 `UNKNOWN_REVIEWER`。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
+`task report accept --id <report-id> --by <role>` 由指定驗收者完成，同一交易也將報告標為已核對（ack）；fork 的 reject 同樣標 ack，ack 不代替 accept。fork 的 `--reviewer`／`--by` 只認 commander／總指揮（存成「總指揮」）與 owner（存成 config 的 `ownerName`，預設「使用者」；目前的名字也認得），提交時其他角色回 `UNKNOWN_REVIEWER`。其他 typed commands 可用 CLI flags 或保留的 --file envelope。
 `task-bind` 只接受已驗證的 state folder；失效綁定拒絕並提示重新綁定，不退回全機。Markdown-only 預覽匯入與 Focus 接線留 M3b／後續 PR。
 文字時間線只列正本 committed events；read 持交易鎖補建指定 board，生成失敗不撤回事實。
 
@@ -53,7 +53,7 @@ All fields below are required unless marked `?`. IDs, text, source references an
 | decisions.text（只出現在生成文件，不進面板） | 60 |
 | questions.options 每項 | 24 |
 
-上限集中在 `task-schema.mjs` 的 `DISPLAY_LIMITS`，ask-panel 與 CLI 共用。fork 交易的 `questions.text`、`questions.options`、`items.nextAction`（含 `run start` 的 next）、`items.waitingOn`、`reports.summary` 超寬或含換行時不退件：欄位存單行截短版（結尾「…」計入上限），完整原文存在同列的 `textFull`／`optionsFull`／`nextActionFull`／`waitingOnFull`／`summaryFull`；之後欄位被其他指令改寫、截短版不再對得上時，交易自動移除過期的完整原文。`pending-hannah.md` 與 digest 顯示完整原文，面板顯示截短版。名稱類欄位（title、label）與 reduced 狀態仍照下行規則退件。
+上限集中在 `task-schema.mjs` 的 `DISPLAY_LIMITS`，ask-panel 與 CLI 共用。fork 交易的 `questions.text`、`questions.options`、`items.nextAction`（含 `run start` 的 next）、`items.waitingOn`、`reports.summary` 超寬或含換行時不退件：欄位存單行截短版（結尾「…」計入上限），完整原文存在同列的 `textFull`／`optionsFull`／`nextActionFull`／`waitingOnFull`／`summaryFull`；之後欄位被其他指令改寫、截短版不再對得上時，交易自動移除過期的完整原文。待回答視圖（`pending-owner.md`）與 digest 顯示完整原文，面板顯示截短版。名稱類欄位（title、label）與 reduced 狀態仍照下行規則退件。
 其他超長回 `{path,code:"display_width_exceeded",message}`；換行、tab、ANSI／控制字元回 `invalid_display_text`，拒絕而不剝除或截短。CLI 訊息如 `items[2].title：34 格，最多 30 格；請縮短名稱，細節移到證據。`，拒絕不改 state 或 revision。
 `waitingOn?` 僅為等待摘要，不取代 blockedBy／reviewer／問題關聯；`handoffRequest.reason?` 不取代交接身分。done／cancelled 可省略 nextAction，其餘狀態仍必填；有提供時仍受限制。證據、來源、路徑與授權範圍不受這張摘要上限表限制。
 

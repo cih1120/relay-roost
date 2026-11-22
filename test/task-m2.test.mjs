@@ -99,7 +99,7 @@ test("M2 獨立 run 在 owner 換代後仍可提交 M1 報告", (t) => {
   assert.deepEqual(durable.owner, owner);
   assert.equal(durable.attemptId, readTask(root).items[0].attemptId);
   confirmed(root, request);
-  const result = command("run submit", { id: "run", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } }, executor);
+  const result = command("run submit", { id: "run", outcome: "success", evidence: [], review: { reviewer: "使用者", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } }, executor);
   assert.equal(result.result.status, "review");
   assert.equal(readTask(root).runs[0].status, "completed");
   assert.equal(readTask(root).reports[0].history, false);
@@ -380,7 +380,7 @@ for (const explicit of [false, true]) test(`M2 CLI dispatch ${explicit ? "明確
     id: "dispatch", itemId: "leaf", owner, executor, mode: "independent",
     hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test" },
     launch: { cwd: root, argv: [process.execPath, "-e", `const fs=require('node:fs'); const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(gate)})){clearInterval(timer);fs.writeFileSync(${JSON.stringify(path.join(root, "result.txt"))},'交付結果');process.exit(0)}},20);setTimeout(()=>process.exit(1),10000);`],
-      report: { evidence: ["result.txt"], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } } },
+      report: { evidence: ["result.txt"], review: { reviewer: "使用者", revisitAt: new Date(Date.now() + 60000).toISOString(), nextAction: "核對結果" } } },
   } }));
   const env = { ...process.env, HERDR_ENV: "1", HERDR_PANE_ID: "old:pane", HERDR_SOCKET_PATH: socket, HERDR_SESSION: "test", HERDR_BIN: fake,
     FAKE_HERDR_DIR: host, FAKE_HERDR_RUN_SHELL: "1", WORKTREE_CONSOLE_HOME: path.join(root, "console"), COMMANDER_REGISTRY_DIR: path.join(root, "registry") };
@@ -585,13 +585,13 @@ for (const phase of ["closing", "notifying", "source-notifying", "completed"]) t
     if (phase === "completed") {
       const submission = path.join(root, "submit.json");
       fs.writeFileSync(submission, JSON.stringify({ commandId: "補收結果", expectedRevision: readTask(root).revision, actor: owner, data: {
-        id: "run", reportId: "補收報告", outcome: "success", evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" },
+        id: "run", reportId: "補收報告", outcome: "success", evidence: [], review: { reviewer: "使用者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" },
       } }));
       const submitted = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "run", "submit", `--dir=${root}`, `--file=${submission}`], { env, encoding: "utf8" });
       assert.equal(submitted.status, 0, submitted.stdout + submitted.stderr);
       assert.equal(readTask(root).runs[0].pendingNotice, undefined);
       const acceptance = path.join(root, "accept.json");
-      fs.writeFileSync(acceptance, JSON.stringify({ commandId: "驗收補收結果", expectedRevision: readTask(root).revision, actor: successor, data: { id: "補收報告", by: "Morgan" } }));
+      fs.writeFileSync(acceptance, JSON.stringify({ commandId: "驗收補收結果", expectedRevision: readTask(root).revision, actor: successor, data: { id: "補收報告", by: "owner" } }));
       const accepted = spawnSync(process.execPath, [fileURLToPath(new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url)), "task", "report", "accept", `--dir=${root}`, `--file=${acceptance}`], { env, encoding: "utf8" });
       assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
       assert.equal(readTask(root).items[0].status, "done");
@@ -659,7 +659,7 @@ for (const explicit of [false, true]) test(`M2 CLI ${explicit ? "明確" : "省�
     id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
     hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test" },
     launch: { cwd: root, argv: [process.execPath, "-e", `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(payloadFile + ".tmp")},String(process.pid));fs.renameSync(${JSON.stringify(payloadFile + ".tmp")},${JSON.stringify(payloadFile)});setInterval(()=>{},1000)`],
-      report: { evidence: [], review: { reviewer: "Morgan", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } },
+      report: { evidence: [], review: { reviewer: "使用者", revisitAt: "2099-01-01T00:00:00Z", nextAction: "核對結果" } } },
   } }));
   const started = spawnSync(process.execPath, [consoleFile, "task", "run", "start", ...directoryArgs, `--file=${file}`], { env, encoding: "utf8" });
   assert.equal(started.status, 0, started.stdout + started.stderr);
