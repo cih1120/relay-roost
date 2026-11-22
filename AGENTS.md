@@ -14,6 +14,15 @@
   this checkout's CLI and writes the untracked
   `test/fixtures/generated/task-m3b-focus.mjs` the Focus tests import; a bare
   `claude plugin test .` without that capture cannot load them.
+- Every `test/*.test.mjs` starts with `import "./fixtures/isolate-env.mjs";`
+  (strips HERDR_/ORCA_ variables, points HOME and every state directory at a
+  temp folder); `test/check-isolation.test.mjs` fails when one does not.
+- A check against a real herdr goes through `test/live-check.mjs` only:
+  `export RELAY_ROOST_HOME="$(mktemp -d)"` first (it refuses to run without it,
+  outside a temp folder, or on a real state directory), then `run -- <cmd>`,
+  `tab-create`, `send-keys`／`send-text` (only to panes this sandbox opened)
+  and `teardown`. `RELAY_ROOST_HOME` alone also moves the activity log
+  (`$RELAY_ROOST_HOME/log`).
 
 ## Versioning
 

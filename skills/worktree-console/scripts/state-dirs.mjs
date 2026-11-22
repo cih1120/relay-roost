@@ -1,7 +1,8 @@
 // No Node imports: the focus mod loads this too, and its sandbox has no Node modules.
 // Each variable wins over the next; the default never falls back to worktree-console's old directories.
+// RELAY_ROOST_HOME alone moves the activity log too, so one variable keeps a check or a second install off the real state.
 export const dataHome = (env, home) => env.RELAY_ROOST_HOME || env.WORKTREE_CONSOLE_HOME || `${home}/.config/relay-roost`;
-export const logHome = (env, home) => env.RELAY_ROOST_LOG_DIR || env.WORKTREE_CONSOLE_LOG_DIR || `${home}/.relay-roost`;
+export const logHome = (env, home) => env.RELAY_ROOST_LOG_DIR || env.WORKTREE_CONSOLE_LOG_DIR || (env.RELAY_ROOST_HOME ? `${env.RELAY_ROOST_HOME}/log` : `${home}/.relay-roost`);
 
 const quote = (p) => `'${p.replaceAll("'", "'\\''")}'`;
 
@@ -15,5 +16,6 @@ export function legacyHint(env, home, exists) {
   const logOld = `${home}/.worktree-console`;
   const moveLog = !env.RELAY_ROOST_LOG_DIR && !env.WORKTREE_CONSOLE_LOG_DIR && exists(logOld) && !exists(logNow);
   const link = `ln -s ${quote(old)} ${quote(now)}${moveLog ? ` && ln -s ${quote(logOld)} ${quote(logNow)}` : ""}`;
-  return `提示：設定在舊位置 ${old}，relay-roost 改讀 ${now}。要沿用就設 RELAY_ROOST_HOME=${quote(old)}，或執行 ${link}。`;
+  const vars = `RELAY_ROOST_HOME=${quote(old)}${moveLog ? ` RELAY_ROOST_LOG_DIR=${quote(logOld)}` : ""}`;
+  return `提示：設定在舊位置 ${old}，relay-roost 改讀 ${now}。要沿用就設 ${vars}，或執行 ${link}。`;
 }

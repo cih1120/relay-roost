@@ -5,11 +5,11 @@ Everything here is optional. Without any settings, relay-roost behaves as a plai
 ## Where state lives
 
 - `${RELAY_ROOST_HOME:-~/.config/relay-roost}/`: console registry, focus state, archive, `config.json`, `fork-task-mode.json` and your own `prompt.md`. `WORKTREE_CONSOLE_HOME` is honoured when `RELAY_ROOST_HOME` is not set.
-- `${RELAY_ROOST_LOG_DIR:-~/.relay-roost}/`: the activity log of console and session events (`WORKTREE_CONSOLE_LOG_DIR` likewise).
+- `${RELAY_ROOST_LOG_DIR:-~/.relay-roost}/`: the activity log of console and session events (`WORKTREE_CONSOLE_LOG_DIR` likewise). When only `RELAY_ROOST_HOME` is set, the log goes to `$RELAY_ROOST_HOME/log`, so one variable moves all of relay-roost's own state (handy for a sandbox or a second install).
 - `~/.config/claude-handoff/`: handoff settings and notes.
 - The Linear token, when used, is kept in the macOS keychain under `worktree-console-linear`.
 
-Coming from worktree-console? relay-roost never reads `~/.config/worktree-console` on its own; `console.mjs prompt` prints a hint when only the old directory exists. Keep using it with `export RELAY_ROOST_HOME=~/.config/worktree-console`, or link it once:
+Coming from worktree-console? relay-roost never reads `~/.config/worktree-console` on its own; `console.mjs prompt` prints a hint when only the old directory exists. Keep using it with `export RELAY_ROOST_HOME=~/.config/worktree-console RELAY_ROOST_LOG_DIR=~/.worktree-console`, or link it once:
 
 ```sh
 ln -s ~/.config/worktree-console ~/.config/relay-roost && ln -s ~/.worktree-console ~/.relay-roost

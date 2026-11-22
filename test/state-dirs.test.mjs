@@ -9,8 +9,12 @@ test("dataHome：RELAY_ROOST_HOME ＞ WORKTREE_CONSOLE_HOME ＞ ~/.config/relay-
   assert.equal(dataHome({ RELAY_ROOST_HOME: "/r", WORKTREE_CONSOLE_HOME: "/w" }, "/h"), "/r");
 });
 
-test("logHome：RELAY_ROOST_LOG_DIR ＞ WORKTREE_CONSOLE_LOG_DIR ＞ ~/.relay-roost", () => {
+test("logHome：RELAY_ROOST_LOG_DIR ＞ WORKTREE_CONSOLE_LOG_DIR ＞ RELAY_ROOST_HOME/log ＞ ~/.relay-roost", () => {
   assert.equal(logHome({}, "/h"), "/h/.relay-roost");
+  assert.equal(logHome({ RELAY_ROOST_HOME: "/sandbox" }, "/h"), "/sandbox/log", "one variable moves the log too");
+  assert.equal(logHome({ RELAY_ROOST_HOME: "/sandbox", RELAY_ROOST_LOG_DIR: "/r" }, "/h"), "/r");
+  assert.equal(logHome({ RELAY_ROOST_HOME: "/sandbox", WORKTREE_CONSOLE_LOG_DIR: "/w" }, "/h"), "/w");
+  assert.equal(logHome({ WORKTREE_CONSOLE_HOME: "/w" }, "/h"), "/h/.relay-roost", "upstream's variable keeps upstream's meaning");
   assert.equal(logHome({ WORKTREE_CONSOLE_LOG_DIR: "/w" }, "/h"), "/w");
   assert.equal(logHome({ RELAY_ROOST_LOG_DIR: "/r", WORKTREE_CONSOLE_LOG_DIR: "/w" }, "/h"), "/r");
 });
@@ -23,6 +27,8 @@ test("legacyHint：只有新位置不在、舊位置在、也沒設變數時提�
   assert.match(hint, /ln -s '\/h\/\.config\/worktree-console' '\/h\/\.config\/relay-roost'。$/);
   const withLog = legacyHint({}, "/h", has("/h/.config/worktree-console", "/h/.worktree-console"));
   assert.match(withLog, /ln -s '\/h\/\.config\/worktree-console' '\/h\/\.config\/relay-roost' && ln -s '\/h\/\.worktree-console' '\/h\/\.relay-roost'。$/);
+  assert.match(withLog, /RELAY_ROOST_HOME='\/h\/\.config\/worktree-console' RELAY_ROOST_LOG_DIR='\/h\/\.worktree-console'，/, "the variable route keeps the old log as well");
+  assert.doesNotMatch(hint, /RELAY_ROOST_LOG_DIR/);
   assert.match(legacyHint({}, "/My Home", has("/My Home/.config/worktree-console")), /ln -s '\/My Home\/\.config\/worktree-console' '\/My Home\/\.config\/relay-roost'/, "paths with spaces stay one argument");
   assert.equal(dataHome({}, "/h"), "/h/.config/relay-roost", "the old directory is never read silently");
   assert.equal(legacyHint({}, "/h", has("/h/.config/worktree-console", "/h/.config/relay-roost")), null);
