@@ -46,6 +46,14 @@ test("主說明：啟動時一定要讀 console.mjs prompt 印的檔案", () => 
   assert.match(start, /每次啟動都要讀，不可略過/);
 });
 
+test("主說明：綁定任務的總指揮接手時第 5 步不貼看板，第一則回覆一屏內", () => {
+  const skill = read("skills/worktree-console/SKILL.md");
+  const step5 = skill.slice(skill.indexOf("\n5. "), skill.indexOf("\n6. "));
+  assert.match(step5, /依序原樣貼給使用者/, "未綁任務的中控台照舊貼");
+  assert.match(step5, /綁定任務的總指揮接手[^。]*不貼/);
+  assert.match(step5, /約 25 行內/);
+});
+
 test("內建 prompt 只有〈中控台〉一段並說明怎麼自訂；範本多一段〈需求訪談〉，出題範例截得出 a、b 與建議", () => {
   const builtin = read("skills/worktree-console/references/prompt.md");
   assert.match(builtin, /^## 中控台$/m);

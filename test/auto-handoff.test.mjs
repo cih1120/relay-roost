@@ -401,6 +401,9 @@ test("takeoverInstruction：bound 寫出 task-bind 絕對指令與任務路徑�
   assert.match(text, /失敗或不同就停下回報，不要啟動中控台/);
   assert.match(text, /第 6 步掛 watcher 時直接加 --takeover/);
   assert.doesNotMatch(text, /引用完照交棒說明的下一步接著做/, "中控台接手後不再要求照下一步做事");
+  assert.match(text, /第 5 步的看板與封存清單只自己讀、不要貼/, "接手的總指揮不貼整張看板");
+  assert.match(text, /第一則回覆約 25 行內/);
+  assert.match(text, /\/rename/);
   const withGoal = takeoverInstruction({ note: NOTE, goal: GOAL, role: { kind: "bound", task: TASK }, consoleScript: SCRIPT });
   assert.match(withGoal, /接著會收到 \/goal 指令/);
 });

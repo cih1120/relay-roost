@@ -19,7 +19,7 @@ description: 在單一 Claude Code session 透過 orca CLI 或 herdr 當中控�
 2. 取啟動 repo：`REPO=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`（主 checkout 絕對路徑）。`console.mjs` 一律帶 `--repo "$REPO"`；它只決定開票的預設 repo，看板、指揮、關閉涵蓋 Orca 所有 repo（`orca repo list --json` 有每個 repo 的 `path` 與 `displayName`）。
 3. 腳本一律用本 skill 載入時給的 base directory 組絕對路徑：`node <base>/scripts/console.mjs …`、`node <base>/scripts/watch.mjs …`，不要依賴 cwd。orca 執行檔可用 `ORCA_BIN` 覆寫。接著跑 `console.mjs prompt`，用 Read 完整讀它印的 `檔案：` 那份中控台 prompt，照其中〈中控台〉一段做；**每次啟動都要讀，不可略過**（使用者的自訂版本放在中控台設定目錄的 `prompt.md`，有就取代內建版本）。
 4. watcher 由 `watch.mjs` 核對本任務範圍的鎖與程序身分；殘留鎖由腳本處理，需要接手存活 watcher 時只用 `--takeover`（見第 6 步），不以程序清單清理其他任務。
-5. 跑 `console.mjs board --repo "$REPO"`（分頁的 cwd 在某個已登記任務的資料夾裡卻沒綁定時，`board` 與 watcher 都拒絕並印 `task-bind` 指令：照做再重跑；全機中控台從 repo checkout 開，不受影響），再跑 `console.mjs archived --repo "$REPO"`，兩段輸出依序原樣貼給使用者（`archived` 沒輸出就不貼）。
+5. 跑 `console.mjs board --repo "$REPO"`（分頁的 cwd 在某個已登記任務的資料夾裡卻沒綁定時，`board` 與 watcher 都拒絕並印 `task-bind` 指令：照做再重跑；全機中控台從 repo checkout 開，不受影響），再跑 `console.mjs archived --repo "$REPO"`，兩段輸出依序原樣貼給使用者（`archived` 沒輸出就不貼）。綁定任務的總指揮接手時（接手指令要先 `task-bind`，或照 commander skill 跑 `console.mjs takeover`）兩段都只自己讀、不貼：第一則回覆約 25 行內，先放要使用者打的 `/rename`，再列等使用者的事與在跑的工作線。
 6. 掛 watcher（見〈主動回報〉），第一次掛不帶 `--baseline`，watcher 會以第一輪輪詢為基準。印 `[watch] already-running` 表示本範圍已有 watcher：問「本任務已有中控台在監看，要不要由這裡接手？」，回要就加 `--takeover` 重掛（只停同範圍且程序身分吻合的 watcher），回不要就不掛，之後只在使用者開口時看板。這是綁定任務的範圍；沒綁任務（global 範圍）時 `--takeover` 會被拒絕，要接手全機中控台得等使用者明說，才加 `--takeover-global`。中控台是被自動交棒開起來、接手指令寫明要 `--takeover` 時（接手指令會要求先 `task-bind`），直接加 `--takeover`，不問。
 7. 跑 `console.mjs todo --repo "$REPO"`（見〈待開工的票〉）。
 
