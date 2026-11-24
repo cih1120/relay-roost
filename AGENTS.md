@@ -112,6 +112,11 @@ are English.
 - Stop：除非 `stop_hook_active`，同 session 有最後一則真人訊息（`auto-handoff.mjs` 的 `realPrompt`，背景任務通知等 `promptSource: "system"` 不算，ask-panel 共用）之後（沒有時間就用全部）的未結案動作就擋一次，列出每筆與確切 settle 指令；面板其他寫入不結案。
 - 測試在 `test/outward-check.test.mjs`（假 registry、consoles.json 與 fork 任務，不碰真的 herdr）。
 
+## Dispatch record (fork)
+
+- `hooks/dispatch-record.mjs`（第三包，2026-11-24）：總指揮下 `TASK_ITEM=<小項 id> dispatch.sh <角色> <brief> --result <檔>` 時，PostToolUse（matcher `Bash`）自動 `task run start`（executor `dispatch:<角色>`、label 角色、`resultFile` 絕對路徑）；設定 `${AUTO_HANDOFF_HOME}/config.json` 的 `dispatchRecord.enabled`（`enable|disable|status`，預設關），條件同 outward-check（herdr pane、bound commander、`taskIdentity`、有 `task-state.json`），任何失敗放行並以 additionalContext 說一句。只讀指令列上的 `TASK_ITEM`、角色與 `--result`，不讀 brief；`dispatch.sh` 前面只能是 `VAR=值` 或 shell。沒帶 `TASK_ITEM` 或 `--result` 時每個 session 提醒一次、不寫任務。
+- 交件不靠 hook：`task read`（面板輪詢、digest 都會走）對有 `resultFile` 的在跑 run 呼叫 `dispatchResult`：檔案存在、修改時間不早於 run 開始、`taskItem`（acme-tools dispatch 寫進結果檔）若有就要等於 run 的小項，才以 run 的 executor 送 `run submit`（`ok` 為 success，其他狀態 failed；證據是結果檔；驗收者總指揮、下一步「核對外派結果」）。測試在 `test/dispatch-record.test.mjs`。
+
 ## Commander actions (fork)
 
 - `commander-actions.mjs` 只接受已綁定任務、registry 指向自己 pane 且 session 身分吻合的 console；worker 與未綁定 console 不顯示按鈕，指令以繁體中文拒絕。

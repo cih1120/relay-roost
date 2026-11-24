@@ -45,6 +45,22 @@ function canonical(value) {
 function requestHash(command, envelope) {
   return createHash("sha256").update(JSON.stringify(canonical({ command, actor: envelope.actor, data: envelope.data }))).digest("hex");
 }
+const DISPATCH_REVIEW_MS = 86_400_000;
+/**
+ * The hand-in a dispatch run's tool already wrote, as a `run submit` envelope, or null while there is none. Fields only: the
+ * file exists, was written after the run started, and names the same task item when it names one (taskItem). `ok` is success,
+ * every other final status a failed outcome the commander must look at.
+ */
+export function dispatchResult(run, now = Date.now()) {
+  if (!run.resultFile) return null;
+  let stat, result;
+  try { stat = fs.statSync(run.resultFile); result = JSON.parse(fs.readFileSync(run.resultFile, "utf8")); } catch { return null; }
+  if (stat.mtimeMs < Date.parse(run.startedAt) || typeof result?.status !== "string") return null;
+  if (result.taskItem !== undefined && result.taskItem !== run.itemId) return null;
+  return { commandId: `dispatch-result:${run.id}`, actor: run.executor, data: { id: run.id, outcome: result.status === "ok" ? "success" : "failed",
+    summary: `外派 ${result.status}${result.model ? `（${result.model}）` : ""}`, evidence: [run.resultFile],
+    review: { reviewer: "總指揮", revisitAt: new Date(now + DISPATCH_REVIEW_MS).toISOString(), nextAction: "核對外派結果" } } };
+}
 function durableResult(root, run) {
   const file = taskPath(root, `runs/${run.id}/result.json`);
   if (!fs.existsSync(file)) return null;
@@ -245,7 +261,9 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       return applySupersede(root, state, plan, now);
     }
     case "run start": {
-      keys(data, ["id", "itemId", "newItem", "executor", "mode", "owner", "hostIds", "launch", "label", "next"]);
+      keys(data, ["id", "itemId", "newItem", "executor", "mode", "owner", "hostIds", "launch", "label", "next", "resultFile"]);
+      // A dispatch run names the result file its tool will write; reading the task collects it (dispatchResult below).
+      if (data.resultFile !== undefined && (typeof data.resultFile !== "string" || !data.resultFile.startsWith("/"))) fail("INVALID_COMMAND", "resultFile 必須是絕對路徑");
       if (data.newItem !== undefined && data.itemId !== undefined) fail("INVALID_COMMAND", "newItem 與 itemId 不可同時使用");
       // Adding the leaf here keeps add and start one transaction: a refused start leaves no item behind.
       const { continues = [], ...newItemData } = data.newItem ?? {};
@@ -397,7 +415,13 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
           if (pending.run?.id !== run.id || pending.run.itemId !== run.itemId || pending.run.attemptId !== run.attemptId || pending.run.specRevision !== run.specRevision || pending.submission?.data?.id !== run.id) fail("INVALID_RESULT", "runner 結果來源身分不符");
           submission = pending.submission;
         }
-        if (!submission) continue;
+        if (!submission) {
+          const handed = dispatchResult(run);
+          if (!handed) continue;
+          const current = readTask(root, validateTaskState);
+          commit(transaction(root, "run submit", { ...handed, expectedRevision: current.revision }, options));
+          continue;
+        }
         const current = readTask(root, validateTaskState);
         commit(transaction(root, "run submit", { ...submission, expectedRevision: current.revision }, { ...options, recovering: true }));
       } catch (error) { collectionErrors.push(`run ${run.id}：${error.message}`); }

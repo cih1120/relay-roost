@@ -57,6 +57,7 @@ export function validateTaskState(state) {
     string(run.attemptId, `${path}.attemptId`);
     enumValue(run.status, `${path}.status`, RUN_STATUSES);
     if (run.label !== undefined) displayText(run.label, `${path}.label`, 12);
+    if (run.resultFile !== undefined) requireValue(run.resultFile, `${path}.resultFile`, (v) => typeof v === "string" && v.startsWith("/"), "必須是絕對路徑");
     if (run.labelFull !== undefined) string(run.labelFull, `${path}.labelFull`);
     if (run.previousStatus !== undefined) enumValue(run.previousStatus, `${path}.previousStatus`, ITEM_STATUSES);
     if (run.previousNextAction !== undefined) string(run.previousNextAction, `${path}.previousNextAction`);
