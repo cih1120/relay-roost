@@ -1879,7 +1879,11 @@ export const register: Register = on => {
             blocks.push({ rows: 1, counted: false, buttons, draw: () => <Box key={`todo-actions:${node.id}`} flexDirection="row" height={1} width={cols} flexShrink={0} columnGap={2}>
               <Text color={BOARD_THEME.trunk}>{last ? '   ' : '│  '}</Text>
               {!!node.merged && quiet('merged', `併入前一輪 ${node.merged} 項（未驗收）`)}
-              {actions.map(action => <Button key={action.key} label={action.label} plain onPress={() => void commanderPress($, action.args)} />)}
+              {actions.map(action => <Box key={`chip:${action.key}`} flexDirection="row" backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexShrink={0}>
+                <Text color={BOARD_THEME.text1}> </Text>
+                <Button key={action.key} label={action.label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={() => void commanderPress($, action.args)} />
+                <Text color={BOARD_THEME.text1}> </Text>
+              </Box>)}
             </Box> })
           }
           if (!folded && node.children.length) children(node, node, [{ text: last ? '   ' : '│  ', color: BOARD_THEME.trunk }], 0, quietGroup || node.tone === 'parked')
