@@ -200,6 +200,7 @@ const { values, positionals } = parseArgs({
     aligning: { type: "string", multiple: true, default: [] },
     terminal: { type: "string" },
     tag: { type: "string" },
+    round: { type: "string" },
     from: { type: "string" },
     file: { type: "string" },
     since: { type: "string" },
@@ -485,7 +486,7 @@ async function focus() {
 
 async function commanderCommand() {
   const kind = command.slice("commander-".length);
-  const result = await commanderAction(manager(), kind, { pin: positionals[0] === "on" ? true : positionals[0] === "off" ? false : undefined, say: values.text, questionId: values.id, deliver });
+  const result = await commanderAction(manager(), kind, { pin: positionals[0] === "on" ? true : positionals[0] === "off" ? false : undefined, say: values.text, questionId: values.id, round: values.round, reportId: values.id, deliver });
   console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
 }
@@ -1566,6 +1567,8 @@ const commands = {
   "commander-status": commanderCommand,
   "commander-say": commanderCommand,
   "commander-recommend": commanderCommand,
+  "commander-accept": commanderCommand,
+  "commander-return": commanderCommand,
   board,
   todo,
   "after-send": afterSend,

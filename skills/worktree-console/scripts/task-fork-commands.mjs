@@ -19,14 +19,16 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
   summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
   confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
+  round: { type: "string" }, via: { type: "string" },
   from: { type: "string", multiple: true }, into: { type: "string" }, merge: { type: "string", multiple: true }, move: { type: "string", multiple: true }, continues: { type: "string", multiple: true },
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
   report: { type: "string" }, none: { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" }, class: { type: "string" },
 });
-const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile", "item regroup"]);
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile", "item regroup", "item close"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
 export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item add" && values["group-title"] !== undefined) || (operation === "item update" && (values.line !== undefined || values["no-line"] || values["blocked-by"] !== undefined || values["clear-blocked"]))
-  || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined);
+  || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined)
+  || (["report accept", "report reject"].includes(operation) && (values.round !== undefined || values.via !== undefined));
 export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
 
 const text = (value, name) => { if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`); return value; };
@@ -235,6 +237,12 @@ export function forkFlagEnvelope(operation, v, state) {
       return { data: { ...(v.id ? { id: v.id } : {}), itemId: v.item, outcome: v.outcome ?? "success", ...one("summary"), evidence: v.evidence ? [v.evidence] : [],
         ...(v.attempt ? { attemptId: v.attempt } : {}), ...(v["spec-revision"] ? { specRevision: Number(v["spec-revision"]) } : {}), ...review(v) } };
     case "report ack": return v.settled ? { data: { settled: true, ...(v.id ? { id: v.id } : {}) } } : null;
+    case "report accept":
+    case "report reject":
+      if (v.round === undefined && v.via === undefined) return null;
+      if (v.round !== undefined && (operation === "report reject" || v.id !== undefined)) fail("INVALID_COMMAND", "--round 只搭配 report accept，且不與 --id 同用");
+      return { data: { ...(v.id !== undefined ? { id: v.id } : {}), ...(v.round !== undefined ? { round: v.round } : {}), by: v.by, ...(v.reason !== undefined ? { reason: v.reason } : {}), ...(v.via !== undefined ? { via: v.via } : {}) } };
+    case "item close": return { data: { id: v.id, evidence: v.evidence, ...(v.summary !== undefined ? { summary: v.summary } : {}) } };
     case "claim reconcile":
       if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由> | --void 結清無人接手的工作線交棒)");
       return { data: v.confirm ? { id: v.id, action: "confirm", ...(v.evidence !== undefined ? { evidence: path.resolve(v.evidence) } : {}) }

@@ -13,8 +13,10 @@ import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
 import { nameTableFor, unknownCodes } from "./task-names.mjs";
+import { acceptableUnder, commanderVerified } from "./task-accept.mjs";
+import { isRemoteEvidence } from "./task-completion.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, putDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -217,6 +219,26 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       }
       return { moved, groups: [...created.values()] };
     }
+    case "item close": {
+      keys(data, ["id", "evidence", "summary"]);
+      const item = find(state, "items", text(data.id, "id"));
+      const refuse = (why) => fail("CLOSE_NEEDS_REVIEW", `${why}，不能一道指令結案；請交報告：task report submit --item ${item.id} --evidence <報告> --reviewer Morgan --summary <結果>`);
+      if (item.kind !== "leaf") refuse("只有小項可以結案");
+      if (["done", "cancelled", "review"].includes(item.status)) refuse(`這項目前是 ${item.status}`);
+      if (state.runs.some((run) => run.itemId === item.id && activeRun(run))) refuse("這項還有在跑的外派");
+      if (!commanderVerified(item)) refuse("這項的完成條件不是由總指揮驗（verifier 不是 commander）");
+      const link = text(data.evidence, "evidence").trim();
+      const pathOk = link.startsWith("/") && fs.existsSync(link);
+      if (!/^[0-9a-f]{7,40}$/.test(link) && !isRemoteEvidence(link) && !pathOk) fail("INVALID_COMMAND", "--evidence 要是 commit（7–40 位十六進位）、網址，或存在的絕對路徑");
+      const submitted = applyTaskOperation(root, state, "report submit", { itemId: item.id, outcome: "success", evidence: [link],
+        review: { reviewer: "總指揮", revisitAt: new Date(Date.parse(now) + 86_400_000).toISOString(), nextAction: "核對完成證據" } }, now);
+      const report = find(state, "reports", submitted.id);
+      if (data.summary !== undefined) putDisplay(report, "summary", text(data.summary, "summary"), DISPLAY_LIMITS.summary);
+      applyTaskOperation(root, state, "report accept", { id: report.id, by: "總指揮" }, now);
+      report.ack = true;
+      delete item.revisitAt;
+      return { id: item.id, reportId: report.id, status: item.status };
+    }
     case "item supersede": {
       keys(data, ["from", "into", "merge", "move"]);
       const plan = supersedePlan(state, data);
@@ -292,14 +314,27 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     case "claim reconcile": return reconcileClaim(state, data, now, actor);
     case "report accept":
     case "report reject": {
-      const report = find(state, "reports", data?.id);
+      const { via, round, ...rest } = data ?? {};
+      if (via !== undefined && via !== "panel") fail("INVALID_COMMAND", "--via 只接受 panel（Morgan 在面板上按的）");
+      // A whole round in one transaction: every report under the group the reviewer can accept now, all or nothing.
+      if (round !== undefined) {
+        keys(data, ["round", "by", "via"]);
+        const by = reviewerRole(rest.by) ?? text(rest.by, "by");
+        const group = find(state, "items", text(round, "round"));
+        const reports = acceptableUnder(state, group.id, by);
+        if (!reports.length) fail("NOTHING_TO_ACCEPT", `「${group.titleFull ?? group.title}」底下沒有等 ${by} 驗收的報告`);
+        const accepted = reports.map(({ reportId }) => applyTyped(root, state, command, { id: reportId, by, ...(via !== undefined ? { via } : {}) }, now, actor, fault, submission, recovering).id);
+        return { id: group.id, accepted };
+      }
+      const report = find(state, "reports", rest.id);
       const item = state.items.find((entry) => entry.id === report.itemId);
       const review = item?.review;
       const copied = review?.revisitAt;
       if (reviewerRole(review?.reviewer)) review.reviewer = reviewerRole(review.reviewer);
-      const result = applyTaskOperation(root, state, command, { ...data, by: reviewerRole(data.by) ?? data.by }, now);
+      const result = applyTaskOperation(root, state, command, { ...rest, by: reviewerRole(rest.by) ?? rest.by }, now);
       // The review's revisit time was copied onto the item; once the review is over it is not the item's own any more.
       if (item && copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
+      if (via !== undefined) report.acceptance.via = via;
       report.ack = true;
       return result;
     }

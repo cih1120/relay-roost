@@ -306,3 +306,38 @@ test("照推薦預設走 task question answer，寫進任務並讓題目結案",
   assert.equal((await f.run("status")).recommend, null);
   assert.match((await f.run("recommend", { questionId: id })).reason, /題目已變更/);
 });
+
+const withReviews = (t) => {
+  const task = makeTask(t, { leaves: [] });
+  for (const args of [["--id", "g", "--title", "第三十八版", "--group"], ["--id", "a", "--parent", "g", "--title", "甲", "--criterion", "ok", "--next", "做"], ["--id", "b", "--parent", "g", "--title", "乙", "--criterion", "ok", "--next", "做"]]) assert.equal(cli(task, ["item", "add", ...args]).status, 0);
+  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "Morgan"]).status, 0);
+  return { task, f: fixture(t, { taskDir: task.root }), reportOf: (id) => task.state().reports.find((report) => report.itemId === id).id };
+};
+
+test("面板驗收：整輪與單份都直接寫進任務、不打字進分頁；項目變了或不是總指揮就拒絕", async (t) => {
+  const { task, f, reportOf } = withReviews(t);
+  const calls = [];
+  const runTask = (root, args) => calls.push({ root, args });
+  assert.match((await f.run("accept", { round: "missing", runTask })).reason, /項目已變更/);
+  const round = await f.run("accept", { round: "g", runTask });
+  assert.equal(round.ok, true, round.reason);
+  assert.deepEqual(calls, [{ root: task.root, args: ["report", "accept", "--round", "g", "--by", "Morgan", "--via", "panel"] }]);
+  assert.deepEqual([round.lastAction.kind, round.lastAction.count], ["accept", 2]);
+  assert.deepEqual(f.sends, []);
+  const back = await f.run("return", { reportId: reportOf("a"), runTask });
+  assert.equal(back.ok, true, back.reason);
+  assert.deepEqual(calls[1].args.slice(0, 4), ["report", "reject", "--id", reportOf("a")]);
+  assert.match((await f.run("return", { round: "g", runTask })).reason, /一次只退一份/);
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
+  assert.match((await f.run("accept", { round: "g", runTask })).reason, /只有綁定本任務的總指揮/);
+  assert.equal(calls.length, 2);
+});
+
+test("面板驗收預設走 task report accept，真的寫進任務並記是面板按的", async (t) => {
+  const { task, f, reportOf } = withReviews(t);
+  const done = await f.run("accept", { reportId: reportOf("b") });
+  assert.equal(done.ok, true, done.reason);
+  const report = task.state().reports.find((entry) => entry.itemId === "b");
+  assert.deepEqual([report.acceptance.status, report.acceptance.by, report.acceptance.via], ["accepted", "Morgan", "panel"]);
+  assert.match((await f.run("accept", { reportId: reportOf("b") })).reason, /項目已變更/);
+});

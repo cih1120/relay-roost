@@ -3679,6 +3679,40 @@ test('選中的卡片把下一步全文換行畫出（最多四列），沒選�
   await ui.unmount()
 })
 
+test('待辦分頁選中大項：寫併入前一輪幾項，總指揮面板給整輪驗收／單份驗收與退回，按下走總指揮指令', async ($, on) => {
+  const leaf = (id: string, title: string, status = 'review') => ({ id, title, status, tone: status, stars: 0, progress: null, at: null, blockers: [], children: [] })
+  const todos = [
+    { ...leaf('round', '原型第三十八版', 'review'), progress: { done: 0, total: 2 }, at: minutesAgo(5), accept: ['r1', 'r2'], merged: 14, children: [leaf('a', '甲'), leaf('b', '乙')] },
+    { ...leaf('one', '小修', 'review'), progress: { done: 0, total: 1 }, at: minutesAgo(5), accept: ['r9'], merged: 0, children: [leaf('c', '丙')] },
+  ]
+  const { w, ui } = await demoUi($, on, 80, 40, {}, { todos })
+  await hotkey(ui, 'g')
+  await ui.press({ key: 'todo:round' })
+  await ui.press({ key: 'todo:round' })
+  expect(await rowText(ui, 'todo-actions:round')).toContain('併入前一輪 14 項（未驗收）')
+  expect((await ui.find({ key: 'accept:round' }))!.props.label).toBe('整輪驗收 2 項')
+  await ui.press({ key: 'accept:round' })
+  expect(w.calls.filter(args => args[0] === 'commander-accept')).toEqual([['commander-accept', '--round', 'round']])
+  await ui.press({ key: 'todo:one' })
+  await ui.press({ key: 'todo:one' })
+  expect(await ui.find({ key: 'todo-actions:round' })).toBeUndefined()
+  expect((await ui.find({ key: 'accept:one' }))!.props.label).toBe('驗收')
+  await ui.press({ key: 'return:one' })
+  expect(w.calls.filter(args => args[0] === 'commander-return')).toEqual([['commander-return', '--id', 'r9']])
+  delete w.focus.commander
+  await ui.unmount()
+})
+
+test('沒有總指揮的面板不給驗收按鈕', async ($, on) => {
+  const todos = [{ id: 'round', title: '原型第三十八版', status: 'review', tone: 'review', stars: 0, progress: { done: 0, total: 1 }, at: null, blockers: [], accept: ['r1'], merged: 0,
+    children: [{ id: 'a', title: '甲', status: 'review', tone: 'review', stars: 0, progress: null, at: null, blockers: [], children: [] }] }]
+  const { ui } = await demoUi($, on, 80, 40, { commander: undefined }, { todos })
+  await hotkey(ui, 'g')
+  await ui.press({ key: 'todo:round' })
+  expect(await ui.find({ key: 'accept:round' })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('待辦分頁：↑↓ 依畫面順序走群組、還有、已完成與時間線，展開時間線後走到最後一筆，再往下離開清單', async ($, on) => {
   const { w, ui } = await demoUi($, on, 80, 40)
   await hotkey(ui, 'g')

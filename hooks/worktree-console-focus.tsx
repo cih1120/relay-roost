@@ -29,7 +29,7 @@ type TaskState = 'waiting' | 'permission' | 'blocked' | 'anomaly' | 'busy' | 'id
 // Item cards carry their own status, rails and progress; the section they sit in belongs to their whole tree.
 type TaskCard = { key: string; name: string; line: string | null; detail: string; star: number; at: number | null; attemptId?: string; lineState?: string; sessionState?: string; reportPath?: string | null; reportAt?: number | null; sessionId?: string | null; worktree?: string; activityAt?: number | null; state?: TaskState; status?: string; rails?: string; progress?: { done: number; total: number; review?: number } | null }
 // tone is the tree's most urgent unfinished status, decided by the task view.
-type TodoNode = { id: string; title: string; status: string; tone: string; stars: number; progress: { done: number; total: number } | null; at: number | null; blockers: string[]; ambiguous?: boolean; children: TodoNode[] }
+type TodoNode = { id: string; title: string; status: string; tone: string; stars: number; progress: { done: number; total: number } | null; at: number | null; blockers: string[]; ambiguous?: boolean; accept?: string[]; merged?: number; children: TodoNode[] }
 type PanelCard = { key: string; name: string; state: string; detail: string; at: number | null; executor?: string | null; progress?: { done: number; total: number } | null }
 type Attention = { key: string; kind: 'permission' | 'waiting' | 'question'; name: string; sessionId: string | null }
 type Buckets = { attention: Attention[]; lines: PanelCard[]; sessions: PanelCard[]; runs: PanelCard[] }
@@ -436,12 +436,15 @@ function commanderLine(c: Commander): string {
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
   if (c.lastAction?.kind === 'say') return `› 已送出「${(c.lastAction as { say?: string }).say === 'continue' ? '繼續' : '狀況'}」 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'recommend') return `› 已照推薦回答 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
+  if (c.lastAction?.kind === 'accept') return `› 已驗收 ${(c.lastAction as { count?: number }).count ?? 1} 項 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
+  if (c.lastAction?.kind === 'return') return `› 已退回 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}，原因請在對話補一句`
   if (c.lastAction?.kind === 'ping') return `› 已送出 Ping ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'handoff') return `› 已送出 handoff ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.handoffBlocked === '這輪結束後可操作') return c.handoffBlocked
   return c.pingBlocked || (c.pingUntil ? `快取 ${c.pingUntil} 到期` : '快取到期時間不明')
 }
 
+let todoActionKeys: string[] = []
 async function commanderPress($: EngineInterface, args: string[]) {
   if (commanderSending) return
   commanderSending = true
@@ -1710,6 +1713,7 @@ export const register: Register = on => {
         </Box>
       }
       if (tab === 'todo') {
+        todoActionKeys = []
         const layout = todoLayout()
         if (!layout.keys.includes(todoSel ?? '')) {
           todoSel = layout.keys[0] ?? null
@@ -1863,6 +1867,21 @@ export const register: Register = on => {
               {quiet('unit', ' 項')}
             </Box>}
           </Box>, [[icon.glyph, TODO_LABEL[glyphState] ?? glyphState], ...(starText ? [[STAR, '未核對報告'] as [string, string]] : [])], toggle ? { key, press } : undefined, true, continuation ? 2 : 1)
+          // The chosen group's own actions: what an earlier round handed over, and Morgan's accept / return, which only the bound
+          // commander panel offers (focus.commander); the command re-reads the task and refuses if the reports changed.
+          const accepts = focus.commander ? node.accept ?? [] : []
+          if (chosen && (accepts.length || node.merged)) {
+            const actions = accepts.length === 1
+              ? [{ key: `accept:${node.id}`, label: '驗收', args: ['commander-accept', '--id', accepts[0]!] }, { key: `return:${node.id}`, label: '退回', args: ['commander-return', '--id', accepts[0]!] }]
+              : accepts.length ? [{ key: `accept:${node.id}`, label: `整輪驗收 ${accepts.length} 項`, args: ['commander-accept', '--round', node.id] }] : []
+            todoActionKeys = actions.map(action => action.key)
+            const buttons = actions.map(action => ({ key: action.key, press: () => void commanderPress($, action.args) }))
+            blocks.push({ rows: 1, counted: false, buttons, draw: () => <Box key={`todo-actions:${node.id}`} flexDirection="row" height={1} width={cols} flexShrink={0} columnGap={2}>
+              <Text color={BOARD_THEME.trunk}>{last ? '   ' : '│  '}</Text>
+              {!!node.merged && quiet('merged', `併入前一輪 ${node.merged} 項（未驗收）`)}
+              {actions.map(action => <Button key={action.key} label={action.label} plain onPress={() => void commanderPress($, action.args)} />)}
+            </Box> })
+          }
           if (!folded && node.children.length) children(node, node, [{ text: last ? '   ' : '│  ', color: BOARD_THEME.trunk }], 0, quietGroup || node.tone === 'parked')
           blocks[first]!.extent = blocks.length - 1 - first
           if (spaced) add(<Box key={`todo-spacer:${node.id}`} flexDirection="row" height={1} width={cols} flexShrink={0}><Text color={BOARD_THEME.trunk}>│</Text></Box>)
@@ -1903,7 +1922,7 @@ export const register: Register = on => {
             if (timeline.length > TIMELINE_MAX) add(text('task-timeline-older', `較早 ${timeline.length - TIMELINE_MAX} 筆未顯示`, BOARD_THEME.text3))
           }
         }
-        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys, ...commanderKeys, 'density', 'legend']
+        ring = [...TASK_TABS.map(item => `tab:${item.id}`), ...layout.keys.flatMap(key => key === todoSel ? [key, ...todoActionKeys] : [key]), ...commanderKeys, 'density', 'legend']
         pinMovedSelection()
         return shell(todoSel)
       }
