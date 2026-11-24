@@ -1,3 +1,4 @@
+import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { panelOnly, preToolUse } from "../hooks/panel-only.mjs";
