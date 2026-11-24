@@ -61,3 +61,17 @@ test("run launch refuses a run without runner instructions without changing stat
   assert.equal(refused.json.message, "這個外派開始時沒有帶 runner 指令，不需要 run launch；worker 交件用 run submit。狀態沒有改。");
   assert.deepEqual(task.state(), before);
 });
+
+test("沒記分頁的外派不算「無分頁」；CLI 共用身分的寫入不算外派還活著；digest 只列真的查不到的", async () => {
+  assert.equal(runLiveness(run({ hostIds: {} }), { events: [] }, { liveHandles: new Set(["other"]) }).state, "missing");
+  const cliRun = run({ executor: { host: "local", id: "task-cli" } });
+  assert.equal(runLiveness(cliRun, { events: [{ actor: { host: "local", id: "task-cli" }, occurredAt: "2026-11-24T11:00:00.000Z" }] }).state, "missing");
+  const { renderDigest } = await import("../skills/worktree-console/scripts/task-digest.mjs");
+  const state = { title: "t", revision: 1, createdAt: "2026-11-24T00:00:00.000Z", items: [{ id: "leaf-a", kind: "leaf", title: "工作", status: "doing", order: 0, nextAction: "x" }],
+    events: [], reports: [], questions: [], lines: [], claims: [],
+    runs: [run({ id: "alive", launch: undefined, launchPhase: "unknown", nextAction: "看外派分頁還在不在" }), run({ id: "lost-1", nextAction: "看外派分頁還在不在" })] };
+  const digest = renderDigest(state, { dir: "/t", now: Date.parse("2026-11-24T12:00:00Z") });
+  const alerts = digest.split("## ")[1];
+  assert.match(alerts, /lost-1 \[要處理\]/);
+  assert.doesNotMatch(alerts, /alive/);
+});

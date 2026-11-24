@@ -41,6 +41,11 @@ const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項"
 const LINE_STATE = { doing: "working", review: "review", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
 const SESSION_STATE = { busy: "working", waiting: "decision", permission: "authorization", anomaly: "anomaly", idle: "idle", offline: "offline" };
 const leavesOf = (node) => node.children.length ? node.children.flatMap(leavesOf) : [node];
+// Leaves an earlier round handed to this one (item.merged): cancelled, never accepted, so the new round says how many it took over.
+const mergedNote = (nodes) => {
+  const count = nodes.flatMap((node) => node.children ?? []).filter((child) => child.merged && child.status === "cancelled").length;
+  return count ? `併入前一輪 ${count} 項（未驗收）` : "";
+};
 const nodesOf = (node) => [node, ...node.children.flatMap(nodesOf)];
 
 // The 工作線 tab's buckets: 待決 rows, 進行中 lines, 會話 sessions, 外派 runs. Reduced states (items/reports/events only) carry no
@@ -73,7 +78,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say = (
     const run = activeRunOf(nodes);
     const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
     return {
-      key, name: say(name), state, detail: say(state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.titleFull ?? current?.title ?? ""),
+      key, name: say(name), state, detail: [mergedNote(nodes), say(state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.titleFull ?? current?.title ?? "")].filter(Boolean).join("｜"),
       executor: run?.executor?.id ?? (live ? "Claude" : null),
       at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
       progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },
@@ -131,7 +136,7 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say = (
     const id = String(run.id ?? "").slice(0, 8);
     // An unknown run shows what its fields still prove: the executor writing since (外派中), its pane gone, or nothing found.
     const live = run.status === "unknown" ? runLiveness(run, state, { liveHandles }) : null;
-    const shown = live ? (live.state === "running" ? "running" : live.state === "gone" ? "gone" : "unknown") : run.status;
+    const shown = live ? (live.state === "running" ? "running" : live.state === "gone" ? "gone" : "lost") : run.status;
     return {
       key: `run:${run.id}`, name: say(run.labelFull ?? run.label ?? run.launchLabel ?? title), state: shown,
       detail: shown === "running" || !run.nextAction ? [title, id].filter(Boolean).join(" · ") : run.nextAction,
@@ -193,7 +198,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     function addItem(section, item, rails = "", continuation = "") {
       const at = changedAt(item);
       // A group shows its tree's status, the same one that placed it in this section; its children keep their own.
-      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: titleText(item), rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : say(item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextActionFull ?? item.nextAction].filter(Boolean).join("：")), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
+      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: titleText(item), rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : item.merged ? `已併入新一輪（未驗收）` : [mergedNote([item]), say(item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextActionFull ?? item.nextAction].filter(Boolean).join("："))].filter(Boolean).join("｜"), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
       // A live tree leaves its cancelled children out, as 待辦 does; they show only inside a tree that folded into 已完成.
       item.children.filter(child => section.key === "done" || child.status !== "cancelled").forEach((child, index, shown) => {
         const last = index === shown.length - 1;

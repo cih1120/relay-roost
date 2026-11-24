@@ -271,7 +271,7 @@ test("a stale item untouched since this generation's receipt holds the takeover 
   assert.match(held.stdout, /status=incomplete/);
   const sweep = task("sweep");
   assert.equal(sweep.status, 0, sweep.stderr);
-  assert.match(sweep.stdout, /- \[回頭日已過\] 驗收面板（wait-1）· 0 天沒動\n    item update --id wait-1 --next/);
+  assert.match(sweep.stdout, /- \[回頭日已過\] 驗收面板（wait-1）· 0 天沒動\n    item park --id wait-1 --reason/);
   const parked = task("item", "cancel", "--id", "wait-1", "--reason", "不做了");
   assert.equal(parked.status, 0, parked.stdout + parked.stderr);
   const done = f.run(); success(done);

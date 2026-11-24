@@ -26,7 +26,7 @@ test("each class is found once, in priority order, with commands naming the item
   const byId = Object.fromEntries(staleItems(s, NOW).map((entry) => [entry.id, entry]));
   assert.match(byId["rev-c"].commands[0], /^report accept --id r1 --by 總指揮$/);
   assert.match(byId["rev-h"].commands[0], /^question ask --item rev-h /);
-  assert.match(byId.revisit.commands[0], /^item update --id revisit --next /);
+  assert.match(byId.revisit.commands[0], /^item park --id revisit --reason /);
   assert.equal(byId.old.ageDays, 60);
   assert.deepEqual(staleItems(s, NOW).map((entry) => entry.cls).slice(0, 3), ["empty-group", "review-overdue", "review-overdue"]);
 });

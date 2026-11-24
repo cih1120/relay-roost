@@ -54,24 +54,20 @@ test("完成與取消可省略下一步，其他狀態仍必填", () => {
     assert.equal(validateTaskState(s).ok, ["done", "cancelled"].includes(status), status);
   }
 });
-test("實際 CLI 接受過寬標題並保存 Full，仍拒絕控制文字", t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-text-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const s = fixture(); const file = path.join(dir, "task-state.json"); fs.writeFileSync(file, JSON.stringify(s));
-  const input = path.join(dir, "request.json");
-  const longTitle = "中".repeat(15) + "a";
-  fs.writeFileSync(input, JSON.stringify({ commandId: "接受長標題", expectedRevision: s.revision, actor: { host: "synthetic", id: "驗證" }, data: { id: "group", changes: { title: longTitle } } }));
-  const cli = args => spawnSync(process.execPath, [new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url).pathname, "task", "item", "update", "--dir", dir, "--file", input, ...args], { encoding: "utf8" });
-  const accepted = cli([]);
-  assert.equal(accepted.status, 0, accepted.stderr);
-  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal(saved.items[0].titleFull, longTitle);
-  assert.ok(displayWidth(saved.items[0].title) <= 30);
-  fs.writeFileSync(input, JSON.stringify({ commandId: "拒絕控制字元", expectedRevision: saved.revision, actor: { host: "synthetic", id: "驗證" }, data: { id: "group", changes: { title: "甲\n乙" } } }));
-  const rejected = cli([]);
-  assert.equal(rejected.status, 1, rejected.stderr);
-  assert.equal(JSON.parse(rejected.stdout).errors[0].code, "invalid_display_text");
-  assert.equal(fs.readFileSync(file, "utf8"), JSON.stringify(saved, null, 2) + "\n");
+test("實際 CLI 接受過寬或多行標題：面板存單行截短版，完整原文另存 titleFull", t => {
+  for (const longTitle of ["中".repeat(15) + "a", "甲\n乙"]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wtc-text-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const s = fixture(); const file = path.join(dir, "task-state.json"); fs.writeFileSync(file, JSON.stringify(s));
+    const input = path.join(dir, "request.json");
+    fs.writeFileSync(input, JSON.stringify({ commandId: "接受長標題", expectedRevision: s.revision, actor: { host: "synthetic", id: "驗證" }, data: { id: "group", changes: { title: longTitle } } }));
+    const accepted = spawnSync(process.execPath, [new URL("../skills/worktree-console/scripts/console.mjs", import.meta.url).pathname, "task", "item", "update", "--dir", dir, "--file", input], { encoding: "utf8" });
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(saved.items[0].titleFull, longTitle);
+    assert.ok(displayWidth(saved.items[0].title) <= 30);
+    assert.doesNotMatch(saved.items[0].title, /\n/);
+  }
 });
 
 test("CLI 接受並保存等待摘要，過寬時面板存截短、完整原文另存", t => {

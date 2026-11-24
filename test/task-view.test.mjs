@@ -615,7 +615,7 @@ test("外派只列進行中的 run：完成的不列，run 沒有標籤時用項
     ],
   });
   const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["a", "unknown", "核對原執行身分"], ["b", "queued", "b · wait"]]);
+  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["a", "lost", "核對原執行身分"], ["b", "queued", "b · wait"]]);
   assert.equal(buckets.runs[1].at, null);
 });
 

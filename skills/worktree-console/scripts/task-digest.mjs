@@ -1,3 +1,4 @@
+import { runAlerts } from "./task-runs.mjs";
 import { displayWidth, graphemes } from "./display-width.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { activeRun } from "./task-runs.mjs";
@@ -66,7 +67,8 @@ function alertRows(state, now, presence) {
   } else if (presence?.noHandoff) {
     rows.push(row("presence", "[不交接] 自動交棒暫停：只寫交棒說明、不開接班對話"));
   }
-  for (const run of list(state.runs).filter((entry) => ["interrupted", "unknown"].includes(entry.status))) {
+  const alerted = new Set(runAlerts({ ...state, runs: list(state.runs), items: list(state.items) }).map((entry) => entry.id));
+  for (const run of list(state.runs).filter((entry) => alerted.has(entry.id))) {
     rows.push(row(short(run.id), `[要處理] ${titleOf(run.itemId)} · run ${run.status === "interrupted" ? "中斷" : "外派查不到"}${run.nextAction ? ` → ${run.nextAction}` : ""}`));
   }
   for (const claim of list(state.claims).filter((entry) => !["confirmed", "void"].includes(entry.phase))) {

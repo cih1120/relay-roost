@@ -13,6 +13,7 @@ import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
 import { nameTableFor, unknownCodes } from "./task-names.mjs";
+import { effectiveLineId } from "./task-fork-lines.mjs";
 import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
@@ -126,6 +127,9 @@ function applySupersede(root, state, plan, now) {
   const moved = [], merged = [];
   for (const row of plan.rows) {
     const order = Math.max(-1, ...state.items.filter((item) => item.parentId === destination.id).map((item) => item.order)) + 1;
+    // A leaf that inherited its line from the old group keeps it explicitly, so the move never drops it off the line.
+    const leaf = find(state, "items", row.id);
+    if (leaf.lineId === undefined) { const line = effectiveLineId(state, leaf); if (line) leaf.lineId = line; }
     applyTaskOperation(root, state, "item move", { id: row.id, parentId: destination.id, order }, now);
     if (row.verdict === "merge") {
       applyTaskOperation(root, state, "item cancel", { id: row.id, reason: `併入「${destination.titleFull ?? destination.title}」` }, now);
@@ -137,7 +141,7 @@ function applySupersede(root, state, plan, now) {
   propagateCompletion(state);
   const cancelledGroups = [];
   for (const group of sourceInfo) {
-    if (group.status !== "done" && !state.items.some((item) => item.parentId === group.id && !["done", "cancelled"].includes(item.status))) {
+    if (!state.items.some((item) => item.parentId === group.id && !["done", "cancelled"].includes(item.status))) {
       applyTaskOperation(root, state, "item cancel", { id: group.id, reason: `併入「${destination.titleFull ?? destination.title}」` }, now);
       group.merged = { into: destination.id, from: group.id, fromTitle: group.titleFull ?? group.title, at: now };
       cancelledGroups.push(group.id);
@@ -289,9 +293,13 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     case "report accept":
     case "report reject": {
       const report = find(state, "reports", data?.id);
-      const review = state.items.find((item) => item.id === report.itemId)?.review;
+      const item = state.items.find((entry) => entry.id === report.itemId);
+      const review = item?.review;
+      const copied = review?.revisitAt;
       if (reviewerRole(review?.reviewer)) review.reviewer = reviewerRole(review.reviewer);
       const result = applyTaskOperation(root, state, command, { ...data, by: reviewerRole(data.by) ?? data.by }, now);
+      // The review's revisit time was copied onto the item; once the review is over it is not the item's own any more.
+      if (item && copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
       report.ack = true;
       return result;
     }
@@ -308,8 +316,13 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       if (command === "item update" && data?.changes && "lineId" in data.changes) return bindItemLine(root, state, data, now);
       if (command === "item move" && data?.parentId === null && state.items.find((item) => item.id === data.id)?.kind === "leaf") groupRequired(state, command);
       if (command === "item reopen" && data.attemptId && state.runs.some((run) => run.itemId === data.id && run.attemptId === data.attemptId)) fail("REUSED_ATTEMPT", "重開不可重用 attempt");
+      const copied = command === "item reopen" ? state.items.find((item) => item.id === data?.id)?.review?.revisitAt : undefined;
       const result = applyTaskOperation(root, state, command, data, now);
-      if (command === "item reopen") delete find(state, "items", data.id).merged;
+      if (command === "item reopen") {
+        const item = find(state, "items", data.id);
+        delete item.merged;
+        if (copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
+      }
       return result;
   }
 }
@@ -397,7 +410,7 @@ const PREVIEW_COMMANDS = Object.freeze({
     if (!moves.length) { console.log("沒有未掛大項的未完成小項。"); return 0; }
     const by = new Map();
     for (const move of moves) by.set(move.group, [...(by.get(move.group) ?? []), move]);
-    const why = { line: "工作線", tag: "標題【】", none: "無來源" };
+    const why = { line: "工作線", none: "無工作線" };
     console.log([`預覽（沒有寫入）：${moves.length} 個未掛大項的未完成小項 → ${by.size} 個大項；確認後加 --yes。已完成與取消的不動。`,
       ...[...by].flatMap(([group, list]) => [`【${group}】${list[0].groupId ? `沿用 ${list[0].groupId}` : "新建"}（${why[list[0].source]}）· ${list.length} 項`,
         ...list.map((move) => `  ${move.id}  ${move.from}${move.title !== move.from ? ` → ${move.title}` : ""}`)])].join("\n"));

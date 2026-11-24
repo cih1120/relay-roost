@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { nameTableFor } from "./task-names.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -289,6 +290,7 @@ function taskModel(data) {
     if (!fs.statSync(data.scope.task).isDirectory()) return null;
     const now = Date.now();
     const folder = readTaskFolder(data.scope.task);
+    if (folder.view) folder.names = nameTableFor(data.scope.task);
     folder.receipts = data.scope.receipts;
     folder.notice = data.scope.notice;
     const sessions = data.rows.flatMap((row) => row.sessions.map((session) => ({ ...session, cwd: row.path, branch: row.branch })));
@@ -312,7 +314,9 @@ async function standaloneTaskModel() {
   if (readTaskMode().forkLegacy) return null;
   const root = selectedTask();
   if (!root) return null;
-  const { facts, ...model } = taskBoardModel({ folder: readTaskFolder(root) });
+  const folder = readTaskFolder(root);
+  if (folder.view) folder.names = nameTableFor(root);
+  const { facts, ...model } = taskBoardModel({ folder });
   return { ...model, freshness: { stale: false, observedAgoMs: 0, boardAgoMs: null } };
 }
 

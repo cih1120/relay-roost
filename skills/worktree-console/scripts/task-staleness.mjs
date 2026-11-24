@@ -49,7 +49,7 @@ function commands(cls, item, report) {
       : [`question ask --item ${id} --text <請 ${ownerName()} 驗收什麼> --option 通過 --option 退回`, `item update --id ${id} --next <在等 ${ownerName()} 驗收什麼>`];
     case "revisit-passed": return item.status === "waiting"
       ? [`item resume --id ${id} --next <下一步>`, `item wait --id ${id} --on <在等誰> --until <ISO 時間>`]
-      : [`item update --id ${id} --next <下一步>`, `item park --id ${id} --until <ISO 時間>`, `item cancel --id ${id} --reason <為什麼不做>`];
+      : [`item park --id ${id} --reason <為什麼先放> --until <新的回頭時間>`, `item cancel --id ${id} --reason <為什麼不做>`];
     case "self-started-idle": return [`item start --id ${id} --undo`, `item update --id ${id} --next <下一步>`];
     case "queued-long": return [`item park --id ${id} --until <ISO 時間>`, `item cancel --id ${id} --reason <為什麼不做>`];
     default: return [];

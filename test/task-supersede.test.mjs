@@ -99,3 +99,45 @@ test("run start --new-item --continues 也在同一交易建立並接續舊大�
   assert.deepEqual(result.json.result.superseded.moved, ["old-queued"]);
   assert.equal(task.state().runs.find((run) => run.id === "run-new").itemId, result.json.result.itemId);
 });
+
+test("supersede 保留承襲的工作線、拒絕併入有外派的小項、舊大項有完成小項也記併入，新一輪卡片寫併入幾項", async (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["line", "add", "--label", "原型", "--id", "jl"]).status, 0);
+  addGroup(task, "old", "舊版"); addGroup(task, "next", "新版");
+  assert.equal(cli(task, ["item", "update", "--id", "old", "--line", "jl"]).status, 0);
+  addLeaf(task, "done-leaf", "old", "做完的"); addLeaf(task, "rev", "old", "待驗收"); addLeaf(task, "busy", "old", "外派中");
+  assert.equal(cli(task, ["report", "submit", "--item", "done-leaf", "--evidence", "r0.md", "--reviewer", "commander"]).status, 0);
+  assert.equal(cli(task, ["report", "accept", "--id", task.state().reports[0].id, "--by", "commander"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "rev", "--evidence", "r1.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["run", "start", "--item", "busy", "--id", "run-busy"]).status, 0);
+  const refused = cli(task, ["item", "supersede", "--from", "old", "--into", "next", "--merge", "busy", "--yes"]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout + refused.stderr, /RUN_ACTIVE/);
+  assert.equal(cli(task, ["item", "supersede", "--from", "old", "--into", "next", "--yes"]).status, 0);
+  const state = task.state();
+  const at = (id) => state.items.find((item) => item.id === id);
+  assert.equal(at("rev").lineId, "jl");
+  assert.equal(at("busy").lineId, "jl");
+  assert.equal(at("old").status, "cancelled");
+  assert.equal(at("old").merged.into, "next");
+  const { taskBoardModel } = await import("../skills/worktree-console/scripts/task-view.mjs");
+  const { readTaskFolder } = await import("../skills/worktree-console/scripts/task-board.mjs");
+  const model = taskBoardModel({ folder: readTaskFolder(task.root) });
+  const card = model.sections.flatMap((section) => section.cards).find((entry) => entry.key.endsWith(":item:next"));
+  assert.match(card.detail, /^併入前一輪 1 項（未驗收）/);
+});
+
+test("退回或重開後，從驗收複製來的回頭日不再算小項自己的", async (t) => {
+  const { staleItems } = await import("../skills/worktree-console/scripts/task-staleness.mjs");
+  const task = makeTask(t);
+  addGroup(task, "g", "大項"); addLeaf(task, "a", "g", "退回的"); addLeaf(task, "b", "g", "重開的");
+  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "Morgan", "--revisit", new Date(Date.now() + 1000).toISOString()]).status, 0);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const reportOf = (id) => task.state().reports.find((report) => report.itemId === id).id;
+  assert.equal(cli(task, ["report", "reject", "--id", reportOf("a"), "--by", "Morgan", "--reason", "不對"]).status, 0);
+  assert.equal(cli(task, ["item", "reopen", "--id", "b", "--reason", "重做"]).status, 0);
+  const state = task.state();
+  assert.equal(state.items.find((item) => item.id === "a").revisitAt, undefined);
+  assert.equal(state.items.find((item) => item.id === "b").revisitAt, undefined);
+  assert.deepEqual(staleItems(state).filter((entry) => ["a", "b"].includes(entry.id)), []);
+});

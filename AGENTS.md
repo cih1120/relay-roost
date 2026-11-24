@@ -145,7 +145,7 @@ are English.
 
 - `console.mjs task --help`（或 `task help`、任一 `task …` 帶 `-h`）在找任務之前印 `task-help.mjs` 的指令表，未綁定也可用。
 - 交易鎖只在持有者確認存活（「另一個交易仍在執行」）時重試，共 3 次、間隔 `TASK_LOCK_RETRY_MS`（預設 500ms）；身分不明、回收競爭等其他 LOCKED 立即失敗。重試不改 commandId 與 revision 檢查。測試在 `test/task-help-lock.test.mjs`。
-- 小項一定在大項底下（2026-11-22 Morgan「結構保證：細項必屬大項」）：`item add`／`run start --new-item` 沒有 `--parent`／`--group-title`、`item move` 把小項移到根層，一律 `GROUP_REQUIRED` 不寫入；fork 在 `applyTyped`，精簡版在 `executeCoreOrRename`，旗標、`--file` 都擋。回答題目建立的小項放進該題項目所屬大項，否則放進唯一的「未分組」大項（接在最後），不失敗。`task item regroup` 一次性搬移舊的根層未完成小項（工作線 → 開頭【…】標籤 → 未分組，預設只預覽，`--yes` 才寫，完成與取消不動）。不靠標題規則。測試在 `test/task-commands-records.test.mjs`。
+- 小項一定在大項底下（2026-11-22 Morgan「結構保證：細項必屬大項」）：`item add`／`run start --new-item` 沒有 `--parent`／`--group-title`、`item move` 把小項移到根層，一律 `GROUP_REQUIRED` 不寫入；fork 在 `applyTyped`，精簡版在 `executeCoreOrRename`，旗標、`--file` 都擋。回答題目建立的小項放進該題項目所屬大項，否則放進唯一的「未分組」大項（接在最後），不失敗。`task item regroup` 一次性搬移舊的根層未完成小項（工作線 → 未分組，不讀標題，預設只預覽，`--yes` 才寫，完成與取消不動）。不靠標題規則。測試在 `test/task-commands-records.test.mjs`。
 
 ## Task home (fork)
 

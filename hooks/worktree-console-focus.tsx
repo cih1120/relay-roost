@@ -346,7 +346,8 @@ const CARD_STATE: Record<string, { glyph: string; word: string; tone: Token; bar
   authorization: { glyph: '⊛', word: '待授權', tone: 'blocked', bar: 'text3' },
   idle: { glyph: '-', word: '閒置', tone: 'text3', bar: 'text3' },
   offline: { glyph: '◌', word: '未連', tone: 'text3', bar: 'text3' },
-  unknown: { glyph: '?', word: '查不到', tone: 'blocked', bar: 'text3' },
+  unknown: { glyph: '?', word: '未確認', tone: 'blocked', bar: 'text3' },
+  lost: { glyph: '?', word: '查不到', tone: 'blocked', bar: 'text3' },
   gone: { glyph: '?', word: '無分頁', tone: 'error', bar: 'error' },
   anomaly: { glyph: '!', word: '異常', tone: 'error', bar: 'error' },
   blocked: { glyph: '!', word: '受阻', tone: 'error', bar: 'text3' },
@@ -356,7 +357,7 @@ const CARD_STATE: Record<string, { glyph: string; word: string; tone: Token; bar
 }
 const legendPairs = () => [
   ['✳', '工作中', BOARD_THEME.busy], ['◊', '待回答', BOARD_THEME.waiting], ['⊛', '待授權', BOARD_THEME.blocked], ['-', '閒置', BOARD_THEME.text3],
-  ['↩', '已回覆', BOARD_THEME.text2], ['?', '查不到', BOARD_THEME.blocked], ['↠', '外派中', BOARD_THEME.busy], ['▷', '排隊中', BOARD_THEME.text3],
+  ['↩', '已回覆', BOARD_THEME.text2], ['?', '未確認', BOARD_THEME.blocked], ['↠', '外派中', BOARD_THEME.busy], ['▷', '排隊中', BOARD_THEME.text3],
   ['⊘', '中斷', BOARD_THEME.error], ['➞', '進行', BOARD_THEME.busy], ['✓', '完成', BOARD_THEME.text3], ['=', '停泊', BOARD_THEME.text3],
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
@@ -1557,7 +1558,9 @@ export const register: Register = on => {
         const flat = card.detail.replace(/[\r\n\t]/g, ' ')
         // The chosen card reads its whole next step (up to DETAIL_MAX rows); the others keep one clipped row.
         const wrapped = chosen && !dense ? wrapCells(flat, cols - 4) : []
-        const details = wrapped.length > 1 ? [...wrapped.slice(0, DETAIL_MAX - 1), wrapped.length > DETAIL_MAX ? cut(wrapped.slice(DETAIL_MAX - 1).join(''), cols - 4) : wrapped[DETAIL_MAX - 1]].filter((row): row is string => row !== undefined) : [cut(flat, cols - 4)]
+        // Never taller than the window keeps room for: the name row, a narrow bar row and the session action row stay visible.
+        const most = Math.max(1, Math.min(DETAIL_MAX, room - 1 - (barRow ? 1 : 0) - (chosen && byKey(card.key) ? 1 : 0)))
+        const details = wrapped.length > 1 ? [...wrapped.slice(0, most - 1), wrapped.length > most ? cut(wrapped.slice(most - 1).join(''), cols - 4) : wrapped[most - 1]].filter((row): row is string => row !== undefined) : [cut(flat, cols - 4)]
         const rows = dense ? 1 + (barRow ? 1 : 0) : 1 + details.length + (barRow ? 1 : 0)
         const session = chosen ? byKey(card.key) : undefined
         return put(rows + (session ? 1 : 0), () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : BOARD_THEME.card}>

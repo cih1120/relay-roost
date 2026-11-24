@@ -2741,7 +2741,7 @@ test('工作線 46 欄：待決框、三個區段與卡片列照 demo 逐列相�
   expect(await rowText(ui, 'task-row:lines:1')).toBe(' ▷ 排隊中 M2 在途與交接                     —')
   expect(await rowText(ui, 'task-bar:lines:1')).toBe('   ···················· 0/5 項')
   expect(await rowText(ui, 'task-row:sessions:0')).toBe(' - 閒置　 reviewer（S3）                 3 分')
-  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 查不到 observer（S5）                 5 分')
+  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 未確認 observer（S5）                 5 分')
   expect(await rowText(ui, 'task-row:runs:0')).toBe(' ↠ 外派中 結果提交（D3）                 8 分')
   expect(await rowText(ui, 'task-bar:runs:0')).toBe('   ·······⠒⠶⣿⣿⠶⠒·······')
   expect(await rowText(ui, 'task-row:runs:1')).toBe(' ⊘ 中斷　 整合 smoke（D2）              12 分')
@@ -2755,7 +2755,7 @@ test('工作線 80 欄：進度條、n/m 項與時間在同一列的固定欄位
   expect(await rowText(ui, 'task-row:lines:0')).toBe(' ✳ 工作中 task-state M1 · Codex              ⣿⣿⣿⣿⣿⣿⣿⠶⠒··········· 1/3 項   3 分')
   expect(await rowText(ui, 'task-row:lines:1')).toBe(' ▷ 排隊中 M2 在途與交接                      ···················· 0/5 項      —')
   expect(await rowText(ui, 'task-row:runs:0')).toBe(' ↠ 外派中 結果提交（D3）                     ·······⠒⠶⣿⣿⠶⠒·······          8 分')
-  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 查不到 observer（S5）                                                   5 分')
+  expect(await rowText(ui, 'task-row:sessions:1')).toBe(' ? 未確認 observer（S5）                                                   5 分')
   expect(await ui.find({ key: 'task-bar:lines:0' })).toBeUndefined()
   await ui.unmount()
 })
@@ -2766,7 +2766,7 @@ test('顏色與粗細：狀態詞各依狀態上色、卡片底 S1／選中 SEL�
   expect(await colorOf('工作中 ')).toBe(BOARD_THEME.busy)
   expect(await colorOf('排隊中 ')).toBe(BOARD_THEME.text3)
   expect(await colorOf('閒置　 ')).toBe(BOARD_THEME.text3)
-  expect(await colorOf('查不到 ')).toBe(BOARD_THEME.blocked)
+  expect(await colorOf('未確認 ')).toBe(BOARD_THEME.blocked)
   expect(await colorOf('外派中 ')).toBe(BOARD_THEME.busy)
   expect(await colorOf('中斷　 ')).toBe(BOARD_THEME.error)
   expect(await colorOf('待回答 ')).toBe(BOARD_THEME.waiting)
@@ -3652,7 +3652,7 @@ test('資料過期：標頭右側寫「~ 資料 N 分前」取代更新時間；
 })
 
 test('未確認的外派：問題列只列來源問題，執行狀態由外派區帶身分與下一步，不重複成問題列', async ($, on) => {
-  const runs = [{ key: 'run:unk', name: '結果提交（D3）', state: 'unknown', detail: '看外派分頁還在不在', at: minutesAgo(8) }]
+  const runs = [{ key: 'run:unk', name: '結果提交（D3）', state: 'lost', detail: '看外派分頁還在不在', at: minutesAgo(8) }]
   const { ui } = await demoUi($, on, 46, 40, {}, {
     runAlerts: [{ status: 'unknown' }], problems: ['表格欄位錯誤', '? 外派查不到 unk 結果提交', '下一步：看外派分頁還在不在'],
     buckets: { attention: [], lines: [], sessions: [], runs },

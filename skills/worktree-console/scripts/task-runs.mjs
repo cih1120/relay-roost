@@ -20,14 +20,16 @@ export function runLiveness(run, state, { liveHandles } = {}) {
 
   // The executor's own writes after the run was last judged show it alive; an owner running its own work proves nothing about the run.
   const since = Date.parse(run.observedAt ?? run.startedAt);
-  const executorEvents = run.owner && sameIdentity(run.owner, run.executor) ? [] : (state.events ?? []).filter((event) => sameIdentity(event.actor, run.executor)
+  // Every CLI write is signed local:task-cli, so that identity (or an owner running its own work) proves nothing about the run.
+  const anonymous = sameIdentity(run.executor, { host: "local", id: "task-cli" }) || (run.owner && sameIdentity(run.owner, run.executor));
+  const executorEvents = anonymous ? [] : (state.events ?? []).filter((event) => sameIdentity(event.actor, run.executor)
     && Number.isFinite(since) && Date.parse(event.occurredAt) >= since);
   // A launch reserved for a run that never had a runner (`run launch` before the guard existed) says nothing about the run.
   if ((!run.launch && run.launchPhase) || executorEvents.length) {
     const last = executorEvents.reduce((latest, event) => !latest || Date.parse(event.occurredAt) > Date.parse(latest.occurredAt) ? event : latest, null);
     return { state: "running", word: "外派中", lastSeenAt: last ? Date.parse(last.occurredAt) : null };
   }
-  if (liveHandles !== undefined && !handlesPane(liveHandles, run.hostIds?.pane)) {
+  if (liveHandles !== undefined && run.hostIds?.pane && !handlesPane(liveHandles, run.hostIds.pane)) {
     return { state: "gone", word: "分頁不在了", lastSeenAt: null };
   }
   return { state: "missing", word: "查不到", lastSeenAt: null };

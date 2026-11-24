@@ -123,10 +123,9 @@ export function answerGroup(state, question) {
   const bucket = openGroups(state).find((item) => item.title === UNGROUPED_TITLE);
   return bucket ? { id: bucket.id } : { title: UNGROUPED_TITLE };
 }
-const TAG = /^\s*【([^】]+)】\s*(.*)$/;
 /**
- * One-time migration of open root leaves: each goes under its line's group, else the group its leading 【…】 tag names (the tag
- * leaves the title), else 未分組. Same-titled open root groups are reused. Done and cancelled items are never touched.
+ * One-time migration of open root leaves: each goes under its line's group, else 未分組. Fields only (the line), never the title.
+ * Same-titled open root groups are reused. Done and cancelled items are never touched.
  */
 export function regroupPlan(state) {
   const groups = openGroups(state);
@@ -134,12 +133,9 @@ export function regroupPlan(state) {
   for (const item of [...state.items].sort((a, b) => a.order - b.order)) {
     if (item.kind !== "leaf" || item.parentId !== undefined || ["done", "cancelled"].includes(item.status)) continue;
     const line = item.lineId && state.lines?.find((entry) => entry.id === item.lineId);
-    const fullTitle = item.titleFull ?? item.title;
-    const tag = TAG.exec(fullTitle);
-    const lineLabel = line?.labelFull ?? line?.label;
-    const [source, group, title] = line ? ["line", lineLabel, fullTitle] : tag && tag[1].trim() && tag[2].trim() ? ["tag", tag[1].trim(), tag[2].trim()] : ["none", UNGROUPED_TITLE, fullTitle];
-    const fittedGroup = fitDisplay(group, DISPLAY_LIMITS.title).shown;
-    moves.push({ id: item.id, from: fullTitle, title, group, source, groupId: groups.find((entry) => (entry.titleFull ?? entry.title) === group || entry.title === fittedGroup)?.id ?? null });
+    const title = item.titleFull ?? item.title;
+    const [source, group] = line ? ["line", line.labelFull ?? line.label] : ["none", UNGROUPED_TITLE];
+    moves.push({ id: item.id, from: title, title, group, source, groupId: groups.find((entry) => (entry.titleFull ?? entry.title) === group)?.id ?? null });
   }
   return moves;
 }
@@ -171,6 +167,7 @@ export function supersedePlan(state, { from, into, merge = [], move = [] }) {
       const running = (state.runs ?? []).some((run) => run.itemId === item.id && activeRun(run));
       const pending = item.status === "review" && (state.reports ?? []).some((report) => report.id === item.review?.reportId && report.acceptance?.status === "pending");
       const automatic = !running && pending ? "merge" : "move";
+      if (running && overrides.get(item.id) === "merge") fail("RUN_ACTIVE", `小項 ${item.id} 有在跑的外派，不能併入；外派交件或中止後再併`);
       const verdict = overrides.get(item.id) ?? automatic;
       rows.push({ id: item.id, title: item.titleFull ?? item.title, groupId: id, groupTitle: group.titleFull ?? group.title, verdict,
         why: overrides.has(item.id) ? `手動指定：${verdict === "merge" ? "併入" : "搬過去"}` : running ? "有執行中的外派" : pending ? "待驗收報告未決" : `狀態 ${item.status}，沒有待驗收報告` });
