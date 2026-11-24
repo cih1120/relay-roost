@@ -14,15 +14,17 @@ state: STATE
 |---|---|
 | 1201／!42 | API client 與命名規則／它的 MR |
 | 1305／後端 !88 | 結帳 API [BE] |
+| 1410／1411 MR | 結帳入口（branch 10-28 已推；MR 開向母票） |
+| 原型 v34 | 管理端原型第三十四版 |
 | \`ACME-12\` | 登入頁 |
 
 ## 其他
 | 9999 | 不在表內 |
 `;
 
-test("名稱對照表：一列多個代號都拿整列名稱，表格結束就停", () => {
+test("名稱對照表：只有長得像代號的才算代號，一列多個都拿整列名稱（括號前），表格結束就停", () => {
   const names = parseNameTable(README);
-  assert.deepEqual([...names], [["1201", "API client 與命名規則／它的 MR"], ["!42", "API client 與命名規則／它的 MR"], ["1305", "結帳 API [BE]"], ["!88", "結帳 API [BE]"], ["ACME-12", "登入頁"]]);
+  assert.deepEqual([...names], [["1201", "API client 與命名規則／它的 MR"], ["!42", "API client 與命名規則／它的 MR"], ["1305", "結帳 API [BE]"], ["!88", "結帳 API [BE]"], ["1410", "結帳入口"], ["1411", "結帳入口"], ["ACME-12", "登入頁"]]);
   assert.equal(parseNameTable("# 沒有表").size, 0);
 });
 

@@ -7,7 +7,13 @@ import { noteFolderCandidates, taskIdentity } from "./commander-scope.mjs";
 const HEADING = /^##\s*名稱對照/;
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 
-/** `| 1201／!42 | API client／它的 MR |`: every code in the row gets the row's whole name (a part like 「它的 MR」 means nothing alone). */
+// Only id-shaped tokens are codes (an MR !42, #12, a key ABC-123, a ticket number 1201); a code cell often carries words
+// too (「1410／1411 MR」), and those must not turn every 「MR」 into a name.
+const ID = /(?<![A-Za-z0-9_\-!#])(![0-9]+|#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+|[0-9]{4,5})(?![A-Za-z0-9_\-])/g;
+// The shown name is the row's name up to its first note: 「管理端原型第三十四版（Fable worker …）」 shows 「管理端原型第三十四版」.
+const shortName = (name) => name.split(/[（(；;]/)[0].trim() || name;
+
+/** `| 1201／!42 | API client／它的 MR |`: every id in the row gets the row's name (a part like 「它的 MR」 means nothing alone). */
 export function parseNameTable(readme) {
   const names = new Map();
   const lines = String(readme ?? "").split(/\r?\n/);
@@ -17,9 +23,9 @@ export function parseNameTable(readme) {
     if (/^#/.test(line)) break;
     if (!line.trim().startsWith("|")) continue;
     const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim().replace(/^`|`$/g, ""));
-    if (cells.length < 2 || /^-+$/.test(cells[0].replace(/:/g, "")) || cells[0] === "代號") continue;
-    const codes = cells[0].split(/[／/]/).map((code) => code.trim().split(/\s+/).at(-1)).filter(Boolean);
-    for (const code of codes) if (!names.has(code)) names.set(code, cells[1]);
+    if (cells.length < 2 || !cells[1] || cells[0] === "代號") continue;
+    const name = shortName(cells[1]);
+    for (const match of cells[0].replace(/`/g, "").matchAll(ID)) if (!names.has(match[1])) names.set(match[1], name);
   }
   return names;
 }
