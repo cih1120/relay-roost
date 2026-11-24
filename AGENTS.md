@@ -137,7 +137,8 @@ are English.
 
 ## Staleness (fork)
 
-- `task-staleness.mjs` 是過時判斷的唯一來源：`itemTouchedAt`（看板的「幾時前」也用它）從 committed events 推每項最後被動到的時間；`staleItems` 依序分六類（空大項、待驗收已過期、寫著在等、自己做卻停著、下一步日期已過、排隊太久；門檻 `STALE_LIMITS`），waiting／parked、有 open question 指名的待驗收、有在跑 run 的項目不算。「寫著在等」要下一步以等／待開頭或寫「等…之後再／才／繼續」；「下一步日期已過」只認日期後接前／止／再／後／起／到期。`task digest` 的 alerts 只印一行 `[過時] … → task sweep`，只有過期待驗收不再另印「[到期]」；`task sweep [--class]` 只讀、逐項印處置指令；takeover 的「過時項目」列只數本代接手紀錄之前最後被動到、且不是「排隊太久」的過時項目（排隊太久只留在 digest 與 sweep）。測試在 `test/task-staleness.test.mjs`、`test/takeover.test.mjs`。
+- `task-staleness.mjs` 是過時判斷的唯一來源，只讀欄位、不解析文字（2026-11-24 維護者「看欄位不看字」）：`itemTouchedAt`（看板的「幾時前」也用它）從 committed events 推每項最後被動到的時間；`staleItems` 依序分五類（空大項、待驗收已過期、回頭日已過、自己做卻停著、排隊太久；門檻 `STALE_LIMITS`）。報告之間沒有「取代」欄位（工作線與報告資料夾在實際任務裡是桶子），所以不猜「已有新版」，新一輪由 `--continues` 明講；「回頭日已過」：未停泊、未完成小項的 `revisitAt` 已過；有 open question 指名、或有在跑 run 的項目不算。`task digest` 的 alerts 只印一行 `[過時] … → task sweep`，只有過期待驗收不再另印「[到期]」；`task sweep [--class]` 只讀、逐項印處置指令；takeover 的「過時項目」列只數本代接手紀錄之前最後被動到、且不是「排隊太久」的過時項目（排隊太久只留在 digest 與 sweep）。測試在 `test/task-staleness.test.mjs`、`test/takeover.test.mjs`。
+- 舊一輪讓位：`task item supersede`（預覽／`--yes`）與 `--continues`；併入只看 `status:review`＋待決的 `review.reportId`，有在跑 run 的一律搬過去，其餘搬過去；併入＝取消並記 `merged`，絕不算擁有者驗收。外派狀態：`run launch` 拒絕沒帶 runner 的 run（`LAUNCH_REQUIRED`）；`runLiveness` 只看 run 欄位、執行者本人在 `observedAt ?? startedAt` 之後的事件與 pane 是否還在，面板寫外派中／無分頁／查不到。名稱只有一張表：筆記 README 的「## 名稱對照」（`task-names.mjs`），顯示成「名稱（代號）」，表外的 `!123`／`ABC-123` 只在寫入時提醒。測試在 `test/task-supersede.test.mjs`、`test/task-runs-liveness.test.mjs`、`test/task-names.test.mjs`。
 - watcher 逾時時 `watchVerdict`（`watch-rearm.mjs`）判定能否停：執行分頁已不在、或分頁上 agent session 的狀態＋起始時間與上一次逾時相同（沒有 agent 的 runner 分頁與總指揮自己的分頁只看在不在；讀不到任務時不覆寫）（存在 scope 的 `watch-runs.json`）的 run 不算在動，列進 idle-stop 要求當輪 abort／submit；只等擁有者驗收的回報不擋停止。測試在 `test/watch-rearm.test.mjs`。
 
 ## Task CLI help and lock (fork)

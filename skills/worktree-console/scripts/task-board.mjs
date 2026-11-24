@@ -1,3 +1,4 @@
+import { nameTableFor } from "./task-names.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -96,7 +97,7 @@ export function readTaskFolder(dir) {
     const alerts = view.runAlerts ?? [];
     return {
       dir, name: view.title, commander: null, lines: (state.lines ?? []).filter(line => line.status !== "closed").map(line => ({ line: line.id, worktree: line.worktree, "白話任務名": line.label })),
-      todos: view.tree, pending: view.pending, view, state, runAlerts: alerts,
+      todos: view.tree, pending: view.pending, view, state, runAlerts: alerts, names: nameTableFor(dir),
       boardEditedAt: null, problems: [...(result.collectionErrors ?? []), ...(result.viewErrors ?? [])],
     };
   }

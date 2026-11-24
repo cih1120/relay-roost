@@ -346,7 +346,8 @@ const CARD_STATE: Record<string, { glyph: string; word: string; tone: Token; bar
   authorization: { glyph: '⊛', word: '待授權', tone: 'blocked', bar: 'text3' },
   idle: { glyph: '-', word: '閒置', tone: 'text3', bar: 'text3' },
   offline: { glyph: '◌', word: '未連', tone: 'text3', bar: 'text3' },
-  unknown: { glyph: '?', word: '未確認', tone: 'blocked', bar: 'text3' },
+  unknown: { glyph: '?', word: '查不到', tone: 'blocked', bar: 'text3' },
+  gone: { glyph: '?', word: '無分頁', tone: 'error', bar: 'error' },
   anomaly: { glyph: '!', word: '異常', tone: 'error', bar: 'error' },
   blocked: { glyph: '!', word: '受阻', tone: 'error', bar: 'text3' },
   running: { glyph: '↠', word: '外派中', tone: 'busy', bar: 'busy' },
@@ -355,19 +356,20 @@ const CARD_STATE: Record<string, { glyph: string; word: string; tone: Token; bar
 }
 const legendPairs = () => [
   ['✳', '工作中', BOARD_THEME.busy], ['◊', '待回答', BOARD_THEME.waiting], ['⊛', '待授權', BOARD_THEME.blocked], ['-', '閒置', BOARD_THEME.text3],
-  ['↩', '已回覆', BOARD_THEME.text2], ['?', '未確認', BOARD_THEME.blocked], ['↠', '外派中', BOARD_THEME.busy], ['▷', '排隊中', BOARD_THEME.text3],
+  ['↩', '已回覆', BOARD_THEME.text2], ['?', '查不到', BOARD_THEME.blocked], ['↠', '外派中', BOARD_THEME.busy], ['▷', '排隊中', BOARD_THEME.text3],
   ['⊘', '中斷', BOARD_THEME.error], ['➞', '進行', BOARD_THEME.busy], ['✓', '完成', BOARD_THEME.text3], ['=', '停泊', BOARD_THEME.text3],
   ['⍚', '待驗收', BOARD_THEME.self], ['◦', '待辦', BOARD_THEME.text3], ['✶', '未核對', BOARD_THEME.star], ['!', '異常／受阻', BOARD_THEME.error],
 ] as const
 const LEGEND_HELP = ['◊⋄ 交替＝目前要回答', '⊛ 明暗＝待授權', '⋄ 標記＝區段／目前分頁', '2/5 項 已完成／全部待辦', '⠒⠶⣿ 移動＝外派中，進度未定', '12 分＝開始後經過時間', '3 分前＝最後動靜', '前置＝要先完成的項目', '本視窗的操作只影響本任務']
 const BAR = 20
+const DETAIL_MAX = 4
 type BarPart = [string, string]
 // Six-cell status word: the ideographic space pads a two-character word the way the demo does.
 const wordCell = (word: string) => word + '　'.repeat(Math.max(0, Math.floor((6 - width(word)) / 2)))
 const ageText = (at: number | null, now: number, suffix = '') => {
   if (at == null || !Number.isFinite(at) || !Number.isFinite(now)) return '—'
   const minutes = Math.max(0, Math.floor((now - at) / 60000))
-  return minutes < 1 ? '剛剛' : minutes < 60 ? `${minutes} 分${suffix}` : `${Math.floor(minutes / 60)} 小時${suffix}`
+  return minutes < 1 ? '剛剛' : minutes < 60 ? `${minutes} 分${suffix}` : minutes < 1440 ? `${Math.floor(minutes / 60)} 小時${suffix}` : `${Math.floor(minutes / 1440)} 天${suffix}`
 }
 // ⣿ filled, ⠶ ⠒ the two edge cells (braille dots stand in for the demo's 75/50/25% dotted mask), · the rest. Like the demo, a queued or unknown bar never fills, and an unknown or interrupted one
 // also tints its dots; `state` is the card's (or, for a todo group, the group's) own.
@@ -1551,9 +1553,12 @@ export const register: Register = on => {
         const name = cut(label, nameRoom)
         const spacer = Math.max(1, cols - (lead + 9) - width(name) - tailWidth - lead)
         const barRow = !wide && hasBar
-        const rows = dense ? 1 + (barRow ? 1 : 0) : 2 + (barRow ? 1 : 0)
         const wordText = wordCell(info.word)
-        const detail = cut(card.detail.replace(/[\r\n\t]/g, ' '), cols - 4)
+        const flat = card.detail.replace(/[\r\n\t]/g, ' ')
+        // The chosen card reads its whole next step (up to DETAIL_MAX rows); the others keep one clipped row.
+        const wrapped = chosen && !dense ? wrapCells(flat, cols - 4) : []
+        const details = wrapped.length > 1 ? [...wrapped.slice(0, DETAIL_MAX - 1), wrapped.length > DETAIL_MAX ? cut(wrapped.slice(DETAIL_MAX - 1).join(''), cols - 4) : wrapped[DETAIL_MAX - 1]].filter((row): row is string => row !== undefined) : [cut(flat, cols - 4)]
+        const rows = dense ? 1 + (barRow ? 1 : 0) : 1 + details.length + (barRow ? 1 : 0)
         const session = chosen ? byKey(card.key) : undefined
         return put(rows + (session ? 1 : 0), () => <Box key={`task-card:${section}:${index}`} flexDirection="column" flexShrink={0} backgroundColor={lit(chosen) ? BOARD_THEME.SEL : BOARD_THEME.card}>
           <Box key={`task-row:${section}:${index}`} flexDirection="row" height={1} width={cols}>
@@ -1569,11 +1574,11 @@ export const register: Register = on => {
             {quiet('time', ' '.repeat(timeSlot - width(time)) + time)}
             {!!lead && <Text> </Text>}
           </Box>
-          {!dense && <Box key={`task-detail:${section}:${index}`} flexDirection="row" height={1} width={cols}>
+          {!dense && details.map((detail, i) => <Box key={i ? `task-detail:${section}:${index}:${i}` : `task-detail:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             <Text>{'   '}</Text>
             <Text color={BOARD_THEME.text2} wrap="truncate-end">{detail}</Text>
             <Text>{' '.repeat(Math.max(0, cols - 3 - width(detail)))}</Text>
-          </Box>}
+          </Box>)}
           {barRow && <Box key={`task-bar:${section}:${index}`} flexDirection="row" height={1} width={cols}>
             <Text>{' '.repeat(lead + 2)}</Text>
             {segments('bar', parts)}

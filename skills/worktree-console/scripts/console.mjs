@@ -1172,7 +1172,7 @@ async function handoff() {
     },
   });
   dispatchBlocked = !!protection.dispatchBlocked;
-  for (const notice of protection.notices ?? []) console.log(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}`);
+  for (const notice of protection.notices ?? []) console.log(`工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "外派查不到"}\n下一步：${notice.nextAction}`);
   if (protection.keepPane) done(true, `[${label}] 已交棒執行；${protection.reason}，舊分頁保留`);
   done(true, `[${label}] 已交棒執行`);
   }

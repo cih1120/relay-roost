@@ -259,15 +259,21 @@ test("a stale item untouched since this generation's receipt holds the takeover 
   assert.equal(group.status, 0, group.stdout + group.stderr);
   const added = task("item", "add", "--parent", "group-1", "--title", "驗收面板", "--criterion", "畫面正確", "--next", "等 Morgan reload 後驗", "--id", "wait-1");
   assert.equal(added.status, 0, added.stdout + added.stderr);
+  const envelope = path.join(f.dir, "revisit.json");
+  fs.writeFileSync(envelope, JSON.stringify({ commandId: "revisit-1", expectedRevision: JSON.parse(fs.readFileSync(path.join(f.task, "task-state.json"), "utf8")).revision, actor: { host: "local", id: "task-cli" },
+    data: { id: "wait-1", changes: { revisitAt: new Date(Date.now() - 60_000).toISOString() } } }));
+  const past = task("item", "update", "--file", envelope);
+  assert.equal(past.status, 0, past.stdout + past.stderr);
   success(f.run());
   finish(f);
   const held = f.run(); success(held);
-  assert.match(held.stdout, /- 過時項目：要你做：.*task sweep --dir .*逐項處置（1 項：寫著在等 1/);
+  assert.match(held.stdout, /- 過時項目：要你做：.*task sweep --dir .*逐項處置（1 項：回頭日已過 1/);
   assert.match(held.stdout, /status=incomplete/);
   const sweep = task("sweep");
   assert.equal(sweep.status, 0, sweep.stderr);
-  assert.match(sweep.stdout, /- \[寫著在等\] 驗收面板（wait-1）· 0 天沒動\n    item wait --id wait-1 --on/);
-  assert.equal(task("item", "update", "--id", "wait-1", "--next", "寫驗收腳本").status, 0);
+  assert.match(sweep.stdout, /- \[回頭日已過\] 驗收面板（wait-1）· 0 天沒動\n    item update --id wait-1 --next/);
+  const parked = task("item", "cancel", "--id", "wait-1", "--reason", "不做了");
+  assert.equal(parked.status, 0, parked.stdout + parked.stderr);
   const done = f.run(); success(done);
   assert.match(done.stdout, /- 過時項目：ok/);
   assert.match(done.stdout, /status=complete/);

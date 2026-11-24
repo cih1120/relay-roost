@@ -6,6 +6,7 @@ import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
 import { renderDigest } from "../skills/worktree-console/scripts/task-digest.mjs";
+import { pruneFullText } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
 
 const LONG_QUESTION = "展示頁要先改作品集的文字，還是先修總指揮面板上看不懂的代號說明";
 const LONG_OPTION = "先改作品集 zoom-out-ux 展示頁的全部文字";
@@ -69,12 +70,44 @@ test("run start --next and a long report summary are kept in full", (t) => {
   assert.equal(report.summaryFull, summary);
 });
 
-test("a title over the limit is still refused: names are not clipped", (t) => {
+test("title over the limit is clipped and its full wording is pruned when replaced", (t) => {
   const task = makeTask(t);
-  const before = task.state();
-  const result = cli(task, ["item", "update", "--id", "leaf-a", "--title", "中".repeat(31)]);
-  assert.equal(result.status, 1);
-  assert.deepEqual(task.state(), before);
+  const title = "中".repeat(31);
+  const result = cli(task, ["item", "update", "--id", "leaf-a", "--title", title]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  let item = task.state().items.find((entry) => entry.id === "leaf-a");
+  assert.ok(displayWidth(item.title) <= DISPLAY_LIMITS.title);
+  assert.equal(item.titleFull, title);
+  assert.equal(cli(task, ["item", "update", "--id", "leaf-a", "--title", "短標題"]).status, 0);
+  item = task.state().items.find((entry) => entry.id === "leaf-a");
+  assert.equal(item.title, "短標題");
+  assert.equal(item.titleFull, undefined);
+});
+
+test("長大項、工作線標籤與 run 標籤保留 Full", (t) => {
+  const task = makeTask(t);
+  const groupTitle = "新一輪".repeat(8);
+  const added = cli(task, ["item", "add", "--id", "leaf-long", "--group-title", groupTitle, "--title", "建立小項", "--criterion", "可驗收", "--next", "開始"]);
+  assert.equal(added.status, 0, added.stdout + added.stderr);
+  const group = task.state().items.find((entry) => entry.id === added.json.result.groupId);
+  assert.ok(displayWidth(group.title) <= DISPLAY_LIMITS.title);
+  assert.equal(group.titleFull, groupTitle);
+  const lineLabel = "作品集重新設計工作線".repeat(2);
+  assert.equal(cli(task, ["line", "add", "--id", "line-long", "--label", lineLabel]).status, 0);
+  assert.equal(task.state().lines[0].labelFull, lineLabel);
+  assert.equal(cli(task, ["item", "update", "--id", "leaf-b", "--line", "line-long"]).status, 0);
+  assert.equal(cli(task, ["item", "regroup", "--yes"]).status, 0);
+  const regrouped = task.state().items.find((entry) => entry.kind === "group" && entry.titleFull === lineLabel);
+  assert.ok(regrouped);
+  const runLabel = "panel-align-1124-run";
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--label", runLabel]).status, 0);
+  assert.equal(task.state().runs[0].labelFull, runLabel);
+  const state = task.state();
+  state.lines[0].label = "新線";
+  state.runs[0].label = "新 run";
+  pruneFullText(state);
+  assert.equal(state.lines[0].labelFull, undefined);
+  assert.equal(state.runs[0].labelFull, undefined);
 });
 
 test("question ask with an open question's id rewrites that question instead of adding one", (t) => {

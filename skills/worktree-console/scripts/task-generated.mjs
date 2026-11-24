@@ -13,7 +13,7 @@ export function forkTaskStateView(state) {
 // The console draws every canonical task this way; core tasks have no runs, so they get the glyphs without an alert block.
 export function renderForkTaskGraph(state, options) {
   const alerts = state.runs ? runAlerts(state) : [];
-  const prefix = alerts.length ? "執行異常\n" + alerts.map((run) => `! ${line(run.id)} ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "";
+  const prefix = alerts.length ? "執行異常\n" + alerts.map((run) => `! ${line(run.id)} ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "外派查不到"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "";
   return prefix + renderTaskGraph(state, { ...options, glyphs: TODO_GLYPHS, star: STAR });
 }
 const PROTECTED_VIEW_NAMES = new Set(["task-state.json", "readme.md", "policy.md"]);
@@ -67,7 +67,7 @@ function authorizationsSection(state) {
 export function generateTaskViews(root, state, fault = () => {}) {
   const errors = [];
   const alerts = runAlerts(state);
-  const boardPrefix = linesSection(state) + (alerts.length ? "## 執行異常\n\n" + alerts.map((run) => `- ! ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "");
+  const boardPrefix = linesSection(state) + (alerts.length ? "## 執行異常\n\n" + alerts.map((run) => `- ! ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "外派查不到"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "");
   const settings = viewSettings(root, state, errors);
   const pending = `# ${settings.pendingTitle}\n\n` + state.questions.filter((question) => question.status === "open").map((question) => `- ${line(question.textFull ?? question.text)}（${line(question.id)}）`
     + (question.options.length ? `\n  選項：${(question.optionsFull ?? question.options).map(line).join(" / ")}` : "") + (question.recommendation ? `\n  建議：${line(question.recommendation)}` : "")).join("\n") + "\n";

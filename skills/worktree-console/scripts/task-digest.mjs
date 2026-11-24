@@ -67,7 +67,7 @@ function alertRows(state, now, presence) {
     rows.push(row("presence", "[不交接] 自動交棒暫停：只寫交棒說明、不開接班對話"));
   }
   for (const run of list(state.runs).filter((entry) => ["interrupted", "unknown"].includes(entry.status))) {
-    rows.push(row(short(run.id), `[要處理] ${titleOf(run.itemId)} · run ${run.status === "interrupted" ? "中斷" : "狀態未確認"}${run.nextAction ? ` → ${run.nextAction}` : ""}`));
+    rows.push(row(short(run.id), `[要處理] ${titleOf(run.itemId)} · run ${run.status === "interrupted" ? "中斷" : "外派查不到"}${run.nextAction ? ` → ${run.nextAction}` : ""}`));
   }
   for (const claim of list(state.claims).filter((entry) => !["confirmed", "void"].includes(entry.phase))) {
     rows.push(row(short(claim.id), `[要核對] 交棒 ${claim.role} 第 ${claim.generation} 代未確認（${claim.phase}）→ task claim reconcile`));
@@ -218,6 +218,6 @@ export function renderSweep(state, { now = Date.now(), dir, cls } = {}) {
   return [
     `過時項目 ${stale.length} 項：${staleSummary(stale)}`,
     `每項選一條處置（指令前面接 console.mjs task，後面接 --dir ${shellQuote(dir)}）；改成 item wait／park 的項目不再列出。`,
-    ...stale.flatMap((entry) => [`- [${entry.label}] ${flat(entry.title)}（${entry.id}）· ${entry.ageDays} 天沒動`, ...entry.commands.map((command) => `    ${command}`)]),
+    ...stale.flatMap((entry) => [`- [${entry.label}] ${flat(entry.title)}（${entry.id}）· ${entry.ageDays} 天沒動`, ...(entry.detail ? [`    ${entry.detail}`] : []), ...entry.commands.map((command) => `    ${command}`)]),
   ].join("\n");
 }

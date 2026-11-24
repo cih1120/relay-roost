@@ -272,7 +272,7 @@ test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、�
       leaf("done", "done"), leaf("blk", "blocked", { blockedBy: ["done-aaaa"] }),
       leaf("wt", "waiting", { revisitAt: past }), leaf("qu", "queued", { dueAt: past }), leaf("run", "doing"),
     ],
-    runs: [{ id: "run-x-aaaa", itemId: "run-aaaa", status: "unknown", startedAt: past, nextAction: "核對原執行身分" }],
+    runs: [{ id: "run-x-aaaa", itemId: "run-aaaa", status: "unknown", startedAt: past, nextAction: "看外派分頁還在不在" }],
     claims: [{ id: "claim-1-aaaa", role: "commander", generation: 4, phase: "launched" }, { id: "claim-0-aaaa", role: "commander", generation: 3, phase: "confirmed" }],
   };
   const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { offline: true, since: "2026-11-03T23:00:00+08:00", noHandoff: true } }).split("\n");
@@ -280,7 +280,7 @@ test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、�
   assert.equal(start, 2, lines.join("\n"));
   const alerts = lines.slice(start + 1, lines.findIndex((line, i) => i > start && line.startsWith("## ")));
   assert.match(alerts.join("\n"), /\[離線\] 使用者 離線（自 2026-11-03T23:00:00\+08:00），不交接/);
-  assert.match(alerts.join("\n"), /\[要處理\] 工作 run · run 狀態未確認 → 核對原執行身分/);
+  assert.match(alerts.join("\n"), /\[要處理\] 工作 run · run 外派查不到 → 看外派分頁還在不在/);
   assert.match(alerts.join("\n"), /\[要核對\] 交棒 commander 第 4 代未確認（launched）/);
   assert.doesNotMatch(alerts.join("\n"), /第 3 代/);
   assert.match(alerts.join("\n"), /\[可恢復\] 工作 blk/);

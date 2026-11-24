@@ -10,8 +10,32 @@ import { validateTaskState } from "./task-schema.mjs";
 export const RUN_START_NEXT = "等待 run 交付結果";
 export const activeRun = (run) => ["running", "unknown", "interrupted"].includes(run.status);
 const belongsToOwner = (run, owner) => !run.owner || sameIdentity(run.owner, owner);
-export function runAlerts(state) {
-  return state.runs.filter((run) => ["interrupted", "unknown"].includes(run.status)).map((run) => ({
+const handlesPane = (handles, pane) => handles instanceof Set ? handles.has(pane) : Array.isArray(handles) && handles.includes(pane);
+
+export function runLiveness(run, state, { liveHandles } = {}) {
+  if (run.status === "running") return { state: "running", word: "外派中", lastSeenAt: null };
+  if (run.status === "interrupted") return { state: "interrupted", word: "中斷", lastSeenAt: null };
+  if (["completed", "aborted"].includes(run.status)) return { state: "done", word: "完成", lastSeenAt: null };
+  if (run.status !== "unknown") return { state: "missing", word: "查不到", lastSeenAt: null };
+
+  // The executor's own writes after the run was last judged show it alive; an owner running its own work proves nothing about the run.
+  const since = Date.parse(run.observedAt ?? run.startedAt);
+  const executorEvents = run.owner && sameIdentity(run.owner, run.executor) ? [] : (state.events ?? []).filter((event) => sameIdentity(event.actor, run.executor)
+    && Number.isFinite(since) && Date.parse(event.occurredAt) >= since);
+  // A launch reserved for a run that never had a runner (`run launch` before the guard existed) says nothing about the run.
+  if ((!run.launch && run.launchPhase) || executorEvents.length) {
+    const last = executorEvents.reduce((latest, event) => !latest || Date.parse(event.occurredAt) > Date.parse(latest.occurredAt) ? event : latest, null);
+    return { state: "running", word: "外派中", lastSeenAt: last ? Date.parse(last.occurredAt) : null };
+  }
+  if (liveHandles !== undefined && !handlesPane(liveHandles, run.hostIds?.pane)) {
+    return { state: "gone", word: "分頁不在了", lastSeenAt: null };
+  }
+  return { state: "missing", word: "查不到", lastSeenAt: null };
+}
+
+export function runAlerts(state, { liveHandles } = {}) {
+  return state.runs.filter((run) => run.status === "interrupted"
+    || (run.status === "unknown" && ["gone", "missing"].includes(runLiveness(run, state, { liveHandles }).state))).map((run) => ({
     id: run.id, itemId: run.itemId, title: state.items.find((item) => item.id === run.itemId)?.title ?? run.id,
     status: run.status, nextAction: run.nextAction, owner: run.owner, hostIds: run.hostIds,
   }));
@@ -35,7 +59,7 @@ export async function protectOwnerRuns(root, owner, host) {
       const run = current;
       const nextStatus = status === "dead" ? "interrupted" : status === "live" ? "running" : "unknown";
       if (nextStatus !== "interrupted") retained.push(run.id);
-      const nextAction = nextStatus === "interrupted" ? "核對日誌並重開工作" : nextStatus === "unknown" ? "核對原執行身分" : "等待原工作交付";
+      const nextAction = nextStatus === "interrupted" ? "核對日誌並重開工作" : nextStatus === "unknown" ? "看外派分頁還在不在" : "等待原工作交付";
       if (current.status !== nextStatus || current.nextAction !== nextAction) updates.push({ id: run.id, status: nextStatus, nextAction });
     }
     if (updates.length) commit({ validate: validateTaskState, commandId: `run-protection:${state.revision}:${createHash("sha256").update(JSON.stringify(updates)).digest("hex")}`,
@@ -87,6 +111,7 @@ export async function launchTaskRun(root, runId, host) {
     const run = state.runs.find((entry) => entry.id === runId);
     if (!run) fail("NOT_FOUND", "找不到 run");
     if (!activeRun(run)) fail("RUN_FINISHED", "run 已提交結果");
+    if (!run.launch && !run.launchPhase) fail("LAUNCH_REQUIRED", "這個外派開始時沒有帶 runner 指令，不需要 run launch；worker 交件用 run submit。狀態沒有改。");
     const request = JSON.parse(fs.readFileSync(taskPath(root, `runs/${run.id}/request.json`), "utf8"));
     if (request.id !== run.id || request.attemptId !== run.attemptId || !sameIdentity(request.owner, run.owner)) fail("REQUEST_MISMATCH", "run 請求身分不符");
     if (run.launchPhase) return { run, launch: false };
@@ -110,7 +135,7 @@ export async function launchTaskRun(root, runId, host) {
         const live = verified && (reservation.launch || receipt.status === "live");
         row.launchPhase = verified ? "launched" : "unknown";
         row.status = live ? "running" : row.status === "interrupted" || receipt?.status === "dead" ? "interrupted" : "unknown";
-        row.nextAction = live ? "等待原工作交付" : row.status === "interrupted" ? "核對日誌並重開工作" : "核對原執行身分";
+        row.nextAction = live ? "等待原工作交付" : row.status === "interrupted" ? "核對日誌並重開工作" : "看外派分頁還在不在";
         if (live) delete row.pendingNotice;
         if (receipt?.hostIds) row.hostIds = { ...row.hostIds, ...receipt.hostIds };
         atomicWrite(taskPath(root, `runs/${row.id}/receipt.json`, true), JSON.stringify({ runId: row.id, receipt: receipt ?? null }) + "\n");

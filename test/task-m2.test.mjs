@@ -55,7 +55,7 @@ function confirmed(root, request) {
 
 // Run notices go to the task inbox for the commander's watcher; they are never typed into a pane.
 const inboxTexts = (root) => { const dir = path.join(root, ".console", "inbox"); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")).text) : []; };
-const typedNotices = (host) => (fs.existsSync(path.join(host, "sends.jsonl")) ? fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : []).filter((entry) => /執行中斷|執行狀態未確認/.test(entry.text));
+const typedNotices = (host) => (fs.existsSync(path.join(host, "sends.jsonl")) ? fs.readFileSync(path.join(host, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse) : []).filter((entry) => /執行中斷|外派查不到/.test(entry.text));
 
 test("M2 relay 與 auto-handoff 並行只產生一個 successor", async (t) => {
   const { root, request } = setup(t);
@@ -208,20 +208,29 @@ test("M2 無法核實 run 時標記 unknown、下一步並保留 pane", async (t
   const protection = await closeTaskSource(context, { inspectRun: async () => { throw new Error("宿主失聯"); }, notify: async () => {}, close: async () => assert.fail("不可關閉") });
   assert.equal(protection.keepPane, true);
   assert.equal(readTask(root).runs[0].status, "unknown");
-  assert.equal(readTask(root).runs[0].nextAction, "核對原執行身分");
+  assert.equal(readTask(root).runs[0].nextAction, "看外派分頁還在不在");
   assert.equal(taskBoardModel({ folder: readTaskFolder(root) }).runAlerts[0].status, "unknown");
-  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /執行狀態未確認.*核對原執行身分/);
+  assert.match(fs.readFileSync(path.join(root, "board.md"), "utf8"), /外派查不到.*看外派分頁還在不在/);
 });
 
 test("M2 run 啟動前保存 request，不明啟動不再呼叫 launcher", async (t) => {
-  const { root, start } = setup(t);
-  start("independent");
+  const { root, command } = setup(t);
+  const review = { reviewer: "Morgan", revisitAt: new Date(Date.now() + 86_400_000).toISOString(), nextAction: "核對完成證據" };
+  command("run start", { id: "run", itemId: "leaf", mode: "independent", owner, executor, hostIds: { pane: "old:pane", session: owner.id, socket: "/tmp/synthetic.sock", scope: "test" }, launch: { argv: ["true"], cwd: root, report: { evidence: [], review } } });
   let launches = 0;
   const host = { async launch(run) { launches++; assert.equal(JSON.parse(fs.readFileSync(path.join(root, "runs/run/request.json"))).id, run.id); throw new Error("不明啟動"); }, async inspect(run) { assert.equal(run.id, "run"); return null; } };
   await launchTaskRun(root, "run", host);
   await launchTaskRun(root, "run", host);
   assert.equal(launches, 1);
   assert.equal(readTask(root).runs[0].status, "unknown");
+});
+
+test("M2 沒帶 runner 指令的外派拒絕 run launch，狀態不變", async (t) => {
+  const { root, start } = setup(t);
+  start("independent");
+  const before = readTask(root);
+  await assert.rejects(launchTaskRun(root, "run", { async launch() { assert.fail("不可啟動"); } }), (error) => error.code === "LAUNCH_REQUIRED");
+  assert.deepEqual(readTask(root), before);
 });
 
 for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "dispatch-recovery", "dispatch-unknown", "ambiguous"]) test(`M2 真正 Stop hook：${mode}`, async (t) => {
@@ -294,7 +303,7 @@ for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "
     const event = path.join(home, "scopes", scopeName(root), "events", `${owner.id}.json`);
     const deadline = Date.now() + 10000;
     while ((!fs.existsSync(event) || JSON.parse(fs.readFileSync(event)).status !== "done") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(JSON.parse(fs.readFileSync(event)).status, "done");
+    assert.equal(JSON.parse(fs.readFileSync(event)).status, "done", fs.readFileSync(event, "utf8"));
     await waitForProcessExit(ids.sourcePid);
     await waitForProcessExit(ids.childPid);
     assert.deepEqual(typedNotices(host), []);
@@ -344,7 +353,7 @@ for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "
   if (mode !== "live") {
     const view = taskBoardModel({ folder: readTaskFolder(root) });
     assert.equal(view.runAlerts[0].status, state.runs[0].status);
-    assert.match(taskBoardText(view, 80).join("\n"), mode === "dead" ? /執行中斷/ : /執行狀態未確認/);
+    assert.match(taskBoardText(view, 80).join("\n"), mode === "dead" ? /執行中斷/ : /外派查不到/);
   }
   const event = JSON.parse(fs.readFileSync(path.join(home, "scopes", scopeName(root), "events", `${owner.id}.json`)));
   assert.equal(event.oldPaneKept, mode !== "dead");

@@ -47,6 +47,7 @@ export function validateTaskState(state) {
   });
   each("lines", (line, path) => {
     displayText(line.label, `${path}.label`, 12);
+    if (line.labelFull !== undefined) string(line.labelFull, `${path}.labelFull`);
     if (line.status !== undefined) enumValue(line.status, `${path}.status`, ["closed"]);
     if (line.status === "closed" || line.closedAt !== undefined) time(line.closedAt, `${path}.closedAt`);
     for (const key of ["worktree", "ownerRole"]) if (line[key] !== undefined) string(line[key], `${path}.${key}`);
@@ -56,6 +57,7 @@ export function validateTaskState(state) {
     string(run.attemptId, `${path}.attemptId`);
     enumValue(run.status, `${path}.status`, RUN_STATUSES);
     if (run.label !== undefined) displayText(run.label, `${path}.label`, 12);
+    if (run.labelFull !== undefined) string(run.labelFull, `${path}.labelFull`);
     if (run.previousStatus !== undefined) enumValue(run.previousStatus, `${path}.previousStatus`, ITEM_STATUSES);
     if (run.previousNextAction !== undefined) string(run.previousNextAction, `${path}.previousNextAction`);
     if (run.status === "aborted" || run.abortReason !== undefined) string(run.abortReason, `${path}.abortReason`);
@@ -133,7 +135,13 @@ export function validateTaskState(state) {
       });
       each("items", (item, path) => {
         if (item.lineId !== undefined && item.lineId !== null) reference(item.lineId, `${path}.lineId`, "lines");
-        for (const key of ["nextActionFull", "waitingOnFull", "parkedReason"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
+        for (const key of ["titleFull", "nextActionFull", "waitingOnFull", "parkedReason"]) if (item[key] !== undefined) string(item[key], `${path}.${key}`);
+        if (item.merged !== undefined && record(item.merged, `${path}.merged`)) {
+          reference(item.merged.into, `${path}.merged.into`, "items");
+          reference(item.merged.from, `${path}.merged.from`, "items");
+          string(item.merged.fromTitle, `${path}.merged.fromTitle`);
+          time(item.merged.at, `${path}.merged.at`);
+        }
         // A missing blockedBy is reported as a missing required field; a present one is checked by the core schema.
         if (item.blockedBy === undefined) references(item.blockedBy, `${path}.blockedBy`, "items");
         // The mechanical git policy names a repo path and branch in one string; the shape is checked, git itself only runs at completion.

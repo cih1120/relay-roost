@@ -6,17 +6,18 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
   read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
   sweep [--class <類別>]（列出過時項目與處置指令，只讀）
 項目（小項一定掛在大項底下）
-  item add --title <名稱> --criterion <完成條件> --next <下一步> (--parent <大項>|--group-title <新大項名稱>) [--id <id>]
+  item add --title <名稱> --criterion <完成條件> --next <下一步> (--parent <大項>|--group-title <新大項名稱> [--continues <舊大項>…]) [--id <id>]
   item add --title <大項名稱> --group（只建空大項；沒帶 --criterion 也沒帶 --group 會被拒絕）
   item update --id <id> [--title <名稱>] [--next <下一步>] [--line <線 id>|--no-line]
   item start --id <id> [--next <下一步>] [--undo] | item move --id <id> --order <n> [--parent <群組>]
   item cancel|item reopen --id <id> --reason <理由> | item wait|item park|item resume --id <id>
   item regroup [--yes]（一次性：把沒掛大項的未完成小項歸進大項；預設只預覽）
+  item supersede --from <舊大項>… --into <新大項> [--merge <小項>…] [--move <小項>…] [--yes]（預設只預覽；指定覆寫自動判斷）
 報告與驗收
   report submit --item <id> --evidence <報告路徑> --reviewer <commander|owner>
   report accept --id <報告> --by <角色> | report reject --id <報告> --reason <未達條件> | report ack [--settled]
 外派（fork）
-  run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item --title <名稱> --criterion <條件> (--parent <大項>|--group-title <新大項>)]
+  run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item --title <名稱> --criterion <條件> (--parent <大項>|--group-title <新大項> [--continues <舊大項>…])]
   run submit --id <run> --executor <host:id> --outcome success|partial|failed --evidence <路徑> --reviewer <角色> [--summary <摘要>]
   run abort --id <run> --reason <理由> | run launch --id <run>
   claim reconcile --id <claim> (--confirm|--void --authorization <id>)

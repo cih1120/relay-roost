@@ -2,12 +2,13 @@ import path from "node:path";
 import os from "node:os";
 import { normalize } from "./commander-scope.mjs";
 import { displayWidth as cells, graphemes } from "./display-width.mjs";
-import { activeRun, RUN_START_NEXT } from "./task-runs.mjs";
+import { activeRun, runLiveness, RUN_START_NEXT } from "./task-runs.mjs";
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
 import { itemTouchedAt } from "./task-staleness.mjs";
+import { expandCodes } from "./task-names.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
@@ -44,10 +45,10 @@ const nodesOf = (node) => [node, ...node.children.flatMap(nodesOf)];
 
 // The 工作線 tab's buckets: 待決 rows, 進行中 lines, 會話 sessions, 外派 runs. Reduced states (items/reports/events only) carry no
 // lines, runs or questions, so every collection is read defensively and a top-level group stands in for a line.
-function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
+function panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say = (text) => text, liveHandles }) {
   const state = folder.state ?? {};
   const items = list(state.items);
-  const titleOf = (id) => items.find((item) => item.id === id)?.title ?? "";
+  const titleOf = (id) => { const item = items.find((entry) => entry.id === id); return say(item?.titleFull ?? item?.title ?? ""); };
   const others = sessions.filter((session) => !isSelf(session, self));
   const kindOf = (session) => session.status?.kind;
   const nameOf = (session, line) => session.branch ?? line?.["白話任務名"] ?? "session";
@@ -67,11 +68,12 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
     const current = leaves.find((leaf) => leaf.status === status);
     // The leaf that set the state names the detail; the leaf of a group with a stated next action only fills in the placeholder the group's own text would otherwise replace.
     const useful = (text) => text && !FILLER_NEXT.has(text) ? text : undefined;
-    const next = useful(current?.nextAction) ?? (nodes.length === 1 ? useful(nodes[0].nextAction) : undefined);
+    const fullNext = (node) => useful(node?.nextAction) && (node.nextActionFull ?? node.nextAction);
+    const next = fullNext(current) || (nodes.length === 1 ? fullNext(nodes[0]) : undefined) || undefined;
     const run = activeRunOf(nodes);
     const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
     return {
-      key, name, state, detail: state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.title ?? "",
+      key, name: say(name), state, detail: say(state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.titleFull ?? current?.title ?? ""),
       executor: run?.executor?.id ?? (live ? "Claude" : null),
       at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
       progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },
@@ -98,9 +100,9 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
         const item = itemOf(node);
         return lineIdOf(item) === line.id && lineIdOf(itemById.get(item.parentId)) !== line.id;
       });
-      return bound.length ? [{ key: `line:${line.id}`, name: line.label ?? line.id, nodes: bound.map((node) => onLine(node, line.id)), line: { line: line.id } }] : [];
+      return bound.length ? [{ key: `line:${line.id}`, name: line.labelFull ?? line.label ?? line.id, nodes: bound.map((node) => onLine(node, line.id)), line: { line: line.id } }] : [];
     })
-    : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
+    : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.titleFull ?? node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
   const carded = candidates.map((candidate) => ({ candidate, card: lineCard(candidate.key, candidate.name, candidate.nodes, candidate.line, candidate.progress) }));
   const lines = carded.flatMap(({ card }) => card ? [card] : []);
   const lineOrder = { blocked: 0, review: 1, working: 2, queued: 3 };
@@ -127,9 +129,12 @@ function panelBuckets({ folder, view, sessions, self, changedAt, lineOf }) {
   const runCards = runs.filter((run) => run.status === "queued" || (RUN_STATUSES.includes(run.status) && !TERMINAL_RUN_STATUSES.includes(run.status))).map((run) => {
     const title = titleOf(run.itemId);
     const id = String(run.id ?? "").slice(0, 8);
+    // An unknown run shows what its fields still prove: the executor writing since (外派中), its pane gone, or nothing found.
+    const live = run.status === "unknown" ? runLiveness(run, state, { liveHandles }) : null;
+    const shown = live ? (live.state === "running" ? "running" : live.state === "gone" ? "gone" : "unknown") : run.status;
     return {
-      key: `run:${run.id}`, name: run.launchLabel ?? run.label ?? title, state: run.status,
-      detail: run.status === "running" || !run.nextAction ? [title, id].filter(Boolean).join(" · ") : run.nextAction,
+      key: `run:${run.id}`, name: say(run.labelFull ?? run.label ?? run.launchLabel ?? title), state: shown,
+      detail: shown === "running" || !run.nextAction ? [title, id].filter(Boolean).join(" · ") : run.nextAction,
       at: run.status === "queued" || !run.startedAt ? null : Date.parse(run.startedAt),
     };
   });
@@ -181,11 +186,14 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     const unreadOf = item => view.reports.filter(report => report.itemId === item.id && report.unread).length;
     const itemById = firstById(folder.state.items);
     const changedAt = itemTouchedAt({ items: folder.state.items, reports: view.reports, events: view.timeline, createdAt: folder.state.createdAt });
+    // Full wording, with ids named from the notes' name table; the panel clips what does not fit.
+    const say = (text) => expandCodes(text, folder.names);
+    const titleText = (item) => say(item.titleFull ?? item.title);
     // Rails grow by one column group per depth, so a grandchild keeps its parent's trunk instead of restarting at ├─.
     function addItem(section, item, rails = "", continuation = "") {
       const at = changedAt(item);
       // A group shows its tree's status, the same one that placed it in this section; its children keep their own.
-      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: item.title, rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextAction].filter(Boolean).join("："), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
+      section.cards.push({ key: `${view.taskId}:item:${item.id}`, name: titleText(item), rails, status: item.children.length ? treeStatus(item) : item.status, progress: item.progress ? { done: item.progress.done, total: item.progress.total, review: item.progress.review } : null, line: item.lineId ?? null, state: ITEM_SECTION[item.status], lineState: item.status === "done" ? "done" : item.status, detail: item.status === "done" ? "" : say(item.review ? `待驗收：${item.review.reviewer}；${item.review.nextAction}` : [ITEM_STATUS_NOTE[item.status], item.nextActionFull ?? item.nextAction].filter(Boolean).join("：")), star: unreadOf(item), at, reportAt: at, attemptId: item.attemptId });
       // A live tree leaves its cancelled children out, as 待辦 does; they show only inside a tree that folded into 已完成.
       item.children.filter(child => section.key === "done" || child.status !== "cancelled").forEach((child, index, shown) => {
         const last = index === shown.length - 1;
@@ -202,7 +210,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       addItem(section, item);
     }
     const todoOf = item => ({
-      id: item.id, title: item.title, status: item.status, tone: treeStatus(item), stars: unreadOf(item),
+      id: item.id, title: titleText(item), status: item.status, tone: treeStatus(item), stars: unreadOf(item),
       progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
       blockers: (item.blockedBy ?? []).map(id => itemById.get(id)).filter(blocker => blocker && !["done", "cancelled"].includes(blocker.status))
         .map(blocker => (blocker.parentId ?? blocker.id) === (item.parentId ?? item.id) || !itemById.get(blocker.parentId) ? blocker.title : `${itemById.get(blocker.parentId).title}/${blocker.title}`),
@@ -229,7 +237,8 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     }
     // The 工作線 rows are extra to the board: one record they cannot read leaves them empty instead of failing the text board and the events too.
     let buckets;
-    try { buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf }); } catch { buckets = { attention: [], lines: [], sessions: [], runs: [] }; }
+    const liveHandles = terminals.length ? new Set(terminals.map((terminal) => terminal.handle).filter(Boolean)) : undefined;
+    try { buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say, liveHandles }); } catch { buckets = { attention: [], lines: [], sessions: [], runs: [] }; }
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
@@ -244,7 +253,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: countedSessions.length + independentWorkers,
       sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,
-      runAlerts: folder.runAlerts ?? [], problems: [...folder.problems, ...(folder.runAlerts ?? []).flatMap(run => [`${run.status === "interrupted" ? "! 執行中斷" : "? 執行狀態未確認"} ${run.id} ${run.title}`, `下一步：${run.nextAction}`])], facts,
+      runAlerts: folder.runAlerts ?? [], problems: [...folder.problems, ...(folder.runAlerts ?? []).flatMap(run => [`${run.status === "interrupted" ? "! 執行中斷" : "? 外派查不到"} ${run.id} ${run.title}`, `下一步：${run.nextAction}`])], facts,
     };
   }
   let current = null;

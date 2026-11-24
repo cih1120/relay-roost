@@ -104,7 +104,8 @@ test("line add and item bind then unbind", (t) => {
   const item = task.state().items[0];
   assert.equal(item.lineId, null);
   assert.equal(item.nextAction, "改做別的");
-  assert.equal(cli(task, ["line", "add", "--label", "超過十二個字的工作線名稱"]).json.code, "INVALID_STATE");
+  assert.equal(cli(task, ["line", "add", "--label", "超過十二個字的工作線名稱", "--id", "l-wide"]).status, 0);
+  assert.equal(task.state().lines.find((line) => line.id === "l-wide").labelFull, "超過十二個字的工作線名稱");
 });
 
 test("every owner-facing command refuses on a reduced state and names task-upgrade", (t) => {

@@ -58,7 +58,7 @@ const protection = await closeTaskSource({ root, owner: claim.owner, claim }, {
   // The commander's watcher hands this over once its pane is idle; nothing is typed into a pane someone may be using.
   notify(notice) {
     const id = `run-notice-${createHash("sha256").update(JSON.stringify([claimId, notice])).digest("hex").slice(0, 16)}`;
-    storeNotice(root, { id, line: "run 異常", text: `工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "執行狀態未確認"}\n下一步：${notice.nextAction}` });
+    storeNotice(root, { id, line: "run 異常", text: `工作 ${notice.runId}｜${notice.status === "interrupted" ? "執行中斷" : "外派查不到"}\n下一步：${notice.nextAction}` });
   },
   close() {
     // A replay after a successful close only resumes observation, never closes a replacement session.

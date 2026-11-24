@@ -15,7 +15,7 @@ const leafOf = board => itemCards(board).find(card => card.key.endsWith(':item:l
 const caseChecks = [
   s => {
     assert.deepEqual(s.notifications, []);
-    assert.doesNotMatch(s.todos, /待驗收|執行中斷|執行狀態未確認/);
+    assert.doesNotMatch(s.todos, /待驗收|執行中斷|外派查不到/);
     assert.equal(leafOf(s.before.taskBoard).section, 'review');
     for (const board of [s.after.taskBoard, s.again.taskBoard]) {
       assert.deepEqual(itemCards(board).map(card => card.section), ['done', 'done']);
@@ -160,11 +160,11 @@ test('M3b 已完成 item 與仍工作中的 session 分列，進度不被 busy �
 test('M3b unknown run 的身分與下一步優先於 doing 待辦，宿主只通知一次', async t => {
   const s = await unknownScenario(); t.after(s.cleanup);
   const output = s.cli('task-todos');
-  assert.match(output, /unknown-run.*執行狀態未確認/);
-  assert.match(output, /核對原執行身分/);
+  assert.match(output, /unknown-run.*外派查不到/);
+  assert.match(output, /看外派分頁還在不在/);
   const board = s.board().split('\n');
   assert.match(board[3], /unknown-run/);
-  assert.match(board[4], /下一步：核對原執行身分/);
+  assert.match(board[4], /下一步：看外派分頁還在不在/);
   assert.equal(s.graph.revision, s.payload.taskBoard.revision);
   assert.equal(s.graph.runAlerts[0].id, 'unknown-run');
   assert.equal(s.state.items[1].status, 'doing');

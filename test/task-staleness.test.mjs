@@ -18,16 +18,15 @@ test("each class is found once, in priority order, with commands naming the item
     { id: "g-empty", kind: "group", title: "空大項", status: "queued", order: 0, nextAction: "x" },
     leaf("rev-c", "review", { review: { reviewer: "總指揮", revisitAt: daysAgo(3), nextAction: "核對", reportId: "r1" } }),
     leaf("rev-h", "review", { review: { reviewer: "使用者", revisitAt: daysAgo(3), nextAction: "核對", reportId: "r2" } }),
-    leaf("says", "queued", { nextAction: "等 Morgan reload 後驗" }),
+    leaf("revisit", "queued", { revisitAt: daysAgo(1) }),
     leaf("self", "doing"),
-    leaf("dated", "queued", { nextAction: "11-10 再談第二批" }),
     leaf("old", "queued"),
   ], { reports: [{ id: "r1", itemId: "rev-c", attemptId: "a-rev-c", outcome: "success", acceptance: { status: "pending" } }] });
-  assert.deepEqual(classes(s), { "g-empty": "empty-group", "rev-c": "review-overdue", "rev-h": "review-overdue", says: "says-waiting", self: "self-started-idle", dated: "next-date-passed", old: "queued-long" });
+  assert.deepEqual(classes(s), { "g-empty": "empty-group", "rev-c": "review-overdue", "rev-h": "review-overdue", revisit: "revisit-passed", self: "self-started-idle", old: "queued-long" });
   const byId = Object.fromEntries(staleItems(s, NOW).map((entry) => [entry.id, entry]));
   assert.match(byId["rev-c"].commands[0], /^report accept --id r1 --by 總指揮$/);
   assert.match(byId["rev-h"].commands[0], /^question ask --item rev-h /);
-  assert.match(byId.says.commands[0], /^item wait --id says --on /);
+  assert.match(byId.revisit.commands[0], /^item update --id revisit --next /);
   assert.equal(byId.old.ageDays, 60);
   assert.deepEqual(staleItems(s, NOW).map((entry) => entry.cls).slice(0, 3), ["empty-group", "review-overdue", "review-overdue"]);
 });
@@ -53,17 +52,38 @@ test("paused, recently touched, asked-about and running items are not stale", ()
   assert.deepEqual(classes(s), {});
 });
 
-test("fractions, reference dates and 等 inside a phrase are not stale; a running item's dated step is not either", () => {
+test("回頭日已過只看 revisitAt：已被提問、停泊、外派中的不列", () => {
+  const s = state([
+    leaf("overdue", "waiting", { revisitAt: daysAgo(2), nextAction: "等 Morgan 驗收；11/01 前補材料" }),
+    leaf("asked", "waiting", { revisitAt: daysAgo(2), nextAction: "等回覆" }),
+    leaf("parked", "parked", { revisitAt: daysAgo(2) }),
+    leaf("running", "doing", { revisitAt: daysAgo(2) }),
+  ], { questions: [{ id: "q", status: "open", affectedItemIds: ["asked"] }], runs: [{ id: "r", itemId: "running", status: "running", startedAt: daysAgo(1) }] });
+  assert.deepEqual(classes(s), { overdue: "revisit-passed" });
+  const entry = staleItems(s, NOW)[0];
+  assert.deepEqual(entry.commands, ["item resume --id overdue --next <下一步>", "item wait --id overdue --on <在等誰> --until <ISO 時間>"]);
+});
+
+test("報告之間沒有取代關係的欄位，所以不猜「已有新版」：同線或同資料夾的後來報告都不讓舊的待驗收變過時", () => {
+  const s = state([
+    { id: "g", kind: "group", title: "等我", status: "queued", order: 0, nextAction: "x", lineId: "L" },
+    leaf("old", "review", { parentId: "g", review: { reviewer: "Morgan", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r1" } }),
+    leaf("later", "review", { parentId: "g", review: { reviewer: "Morgan", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r2" } }),
+  ], { events: ["old", "later"].map((id) => touch(id, 1)), reports: [
+    { id: "r1", itemId: "old", attemptId: "a-old", outcome: "success", evidence: ["/n/lines/x/report-16.md"], acceptance: { status: "pending" } },
+    { id: "r2", itemId: "later", attemptId: "a-later", outcome: "success", evidence: ["/n/lines/x/report-22.md"], acceptance: { status: "pending" } },
+  ] });
+  assert.deepEqual(classes(s), {});
+});
+
+test("下一步文字不判斷過時：寫著等、日期、分數都不算", () => {
   const s = state([
     leaf("frac", "queued", { nextAction: "進度 2/3 完成，補 3/4 頁的圖" }),
-    leaf("ref", "queued", { nextAction: "參考 2026-11-01 的設計" }),
-    leaf("table", "queued", { nextAction: "整理 Table 等元件的後端 mapping" }),
-    leaf("retry", "queued", { nextAction: "處理 timeout 等 error handling 再 retry" }),
-    leaf("run", "doing", { nextAction: "11/20 前交付" }),
     leaf("due", "queued", { nextAction: "11/20 前交付" }),
     leaf("after", "queued", { nextAction: "先寫草稿，等夜間批次跑滿之後再驗" }),
-  ], { events: ["frac", "ref", "table", "retry", "run", "due", "after"].map((id) => touch(id, 1)), runs: [{ id: "r1", itemId: "run", status: "running", startedAt: daysAgo(1) }] });
-  assert.deepEqual(classes(s), { due: "next-date-passed", after: "says-waiting" });
+    leaf("says", "queued", { nextAction: "等 Morgan reload 後驗" }),
+  ], { events: ["frac", "due", "after", "says"].map((id) => touch(id, 1)) });
+  assert.deepEqual(classes(s), {});
 });
 
 test("a group counts its children's events; a report ack does not count as moving an item", () => {
@@ -92,9 +112,9 @@ test("digest folds stale items into one alerts row; only an overdue review loses
 });
 
 test("sweep lists each stale item with its commands, filters by class and refuses an unknown one", () => {
-  const s = state([leaf("old", "queued"), leaf("says", "queued", { nextAction: "等夜間批次跑滿 3 天" })]);
+  const s = state([leaf("old", "queued"), leaf("says", "queued", { revisitAt: daysAgo(1) })]);
   const out = renderSweep(s, { dir: "/t", now: NOW });
-  assert.match(out, /^過時項目 2 項：寫著在等 1（最久 60 天） · 排隊太久 1（最久 60 天）\n/);
+  assert.match(out, /^過時項目 2 項：回頭日已過 1（最久 60 天） · 排隊太久 1（最久 60 天）\n/);
   assert.match(out, /- \[排隊太久\] 工作 old（old）· 60 天沒動\n    item park --id old --until <ISO 時間>\n    item cancel --id old --reason/);
   assert.doesNotMatch(renderSweep(s, { dir: "/t", now: NOW, cls: "排隊太久" }), /says/);
   assert.equal(renderSweep(s, { dir: "/t", now: NOW, cls: "empty-group" }), "沒有「空大項」的項目。");

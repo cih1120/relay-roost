@@ -8,16 +8,12 @@ export const STALE_LIMITS = Object.freeze({ queuedDays: 14, doingDays: 3, emptyG
 export const STALE_CLASSES = Object.freeze({
   "empty-group": "空大項",
   "review-overdue": "待驗收已過期",
-  "says-waiting": "寫著在等",
+  "revisit-passed": "回頭日已過",
   "self-started-idle": "自己做卻停著",
-  "next-date-passed": "下一步的日期已過",
   "queued-long": "排隊太久",
 });
 const CLOSED = ["done", "cancelled"];
 const QUEUED = ["queued", "todo"];
-// A next step that says it waits on someone or something, written on an item still marked queued: it starts with 等／待,
-// or says 等…之後再／才／繼續. Not 「Table 等元件的後端」 or 「timeout 等 error 再 retry」.
-const SAYS_WAITING = /^(等|待)|等[^，。；]{1,20}?之?後(再|才|繼續)/;
 
 /**
  * When each item was last touched, read from the committed events: its own events and its current reports' events (an
@@ -44,19 +40,6 @@ export function itemTouchedAt({ items, reports, events, createdAt }) {
   };
 }
 
-// Deadlines written into a next step: 2026-11-20, 11-20 or 11/20 (this year) followed by 前／止／再／後／起／到期, as in
-// 「11-10 再談第二批」. A bare date is a reference and a bare 2/3 is a fraction, so neither counts.
-function datesIn(text, now) {
-  const year = new Date(now).getFullYear();
-  const found = [];
-  for (const m of String(text ?? "").matchAll(/(?<![\w./-])(?:(\d{4})[-/])?(\d{1,2})[-/](\d{1,2})(?![\w./-])(?=\s*(?:前|止|再|後|起|到期))/g)) {
-    const [y, mo, d] = [Number(m[1] ?? year), Number(m[2]), Number(m[3])];
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
-    found.push(new Date(y, mo - 1, d, 23, 59, 59).getTime());
-  }
-  return found;
-}
-
 function commands(cls, item, report) {
   const id = item.id;
   switch (cls) {
@@ -64,18 +47,19 @@ function commands(cls, item, report) {
     case "review-overdue": return item.review?.reviewer === "總指揮" && report
       ? [`report accept --id ${report.id} --by 總指揮`, `report reject --id ${report.id} --reason <未達的條件>`]
       : [`question ask --item ${id} --text <請 ${ownerName()} 驗收什麼> --option 通過 --option 退回`, `item update --id ${id} --next <在等 ${ownerName()} 驗收什麼>`];
-    case "says-waiting": return [`item wait --id ${id} --on <在等誰／什麼> --until <ISO 時間>`, `item update --id ${id} --next <現在就能做的下一步>`];
+    case "revisit-passed": return item.status === "waiting"
+      ? [`item resume --id ${id} --next <下一步>`, `item wait --id ${id} --on <在等誰> --until <ISO 時間>`]
+      : [`item update --id ${id} --next <下一步>`, `item park --id ${id} --until <ISO 時間>`, `item cancel --id ${id} --reason <為什麼不做>`];
     case "self-started-idle": return [`item start --id ${id} --undo`, `item update --id ${id} --next <下一步>`];
-    case "next-date-passed": return [`item update --id ${id} --next <新的下一步>`];
     case "queued-long": return [`item park --id ${id} --until <ISO 時間>`, `item cancel --id ${id} --reason <為什麼不做>`];
     default: return [];
   }
 }
 
 /**
- * Open items nobody is moving, one class each, with the commands that dispose of them. Waiting and parked items are
- * legitimately paused and never stale here; a review the commander already asked the owner about (an open question naming the
- * item) is waiting on them, not stale. Read-only: deciding is the commander's.
+ * Open items nobody is moving, one class each, with the commands that dispose of them. Every class reads fields only (status,
+ * revisitAt, review, runs, questions, event times); written text never decides. Parked items and items an open question names
+ * are left out. Read-only: deciding is the commander's.
  */
 export function staleItems(state, now = Date.now(), limits = {}) {
   const limit = { ...STALE_LIMITS, ...limits };
@@ -94,13 +78,12 @@ export function staleItems(state, now = Date.now(), limits = {}) {
       if (!items.some((child) => child.parentId === item.id && !CLOSED.includes(child.status)) && now - at >= limit.emptyGroupHours * 3_600_000) cls = "empty-group";
     } else if (item.status === "review") {
       if (item.review?.revisitAt && Date.parse(item.review.revisitAt) <= now && !asked.has(item.id)) cls = "review-overdue";
-    } else if (QUEUED.includes(item.status) && SAYS_WAITING.test(item.nextActionFull ?? item.nextAction ?? "")) cls = "says-waiting";
+    } else if (item.status !== "parked" && item.revisitAt && Date.parse(item.revisitAt) <= now && !asked.has(item.id) && !running.has(item.id)) cls = "revisit-passed";
     else if (item.status === "doing" && !running.has(item.id) && days >= limit.doingDays) cls = "self-started-idle";
-    if (!cls && item.kind === "leaf" && !running.has(item.id) && ["doing", ...QUEUED].includes(item.status) && datesIn(item.nextActionFull ?? item.nextAction, now).some((date) => date < now)) cls = "next-date-passed";
     if (!cls && item.kind === "leaf" && QUEUED.includes(item.status) && days >= limit.queuedDays) cls = "queued-long";
     if (!cls) continue;
     const report = item.review?.reportId && (state.reports ?? []).find((r) => r.id === item.review.reportId);
-    out.push({ id: item.id, title: item.title, cls, label: STALE_CLASSES[cls], touchedAt: at, ageDays: Math.floor(days), commands: commands(cls, item, report) });
+    out.push({ id: item.id, title: item.titleFull ?? item.title, cls, label: STALE_CLASSES[cls], touchedAt: at, ageDays: Math.floor(days), commands: commands(cls, item, report) });
   }
   const rank = Object.keys(STALE_CLASSES);
   return out.sort((a, b) => rank.indexOf(a.cls) - rank.indexOf(b.cls) || a.touchedAt - b.touchedAt);

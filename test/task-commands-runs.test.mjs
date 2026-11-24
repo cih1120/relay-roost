@@ -203,14 +203,22 @@ test("run submit by --file with a wrong actor is still EXECUTOR_MISMATCH", (t) =
   assert.equal(cli(task, ["run", "submit", "--file", file]).json.code, "EXECUTOR_MISMATCH");
 });
 
-test("run start with a refused --label leaves no revision and no orphan request file", (t) => {
+test("run start refused by validation leaves no revision and no orphan request file", (t) => {
   const task = makeTask(t);
   const before = task.state().revision;
-  const result = cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-bad", "--label", "中".repeat(7)]);
+  const result = cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-bad", "--mode", "bogus"]);
   assert.equal(result.status, 1);
   assert.equal(result.json.code, "INVALID_STATE");
   assert.equal(task.state().revision, before);
   assert.equal(fs.existsSync(path.join(task.root, "runs", "r-bad")), false);
+});
+
+test("run start keeps an over-wide --label clipped with its full wording", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--id", "r-wide", "--label", "測試治理 Fable 複審"]).status, 0);
+  const run = task.state().runs.find((entry) => entry.id === "r-wide");
+  assert.equal(run.labelFull, "測試治理 Fable 複審");
+  assert.equal(run.label, "測試治理 Fa…");
 });
 
 test("abort after the item was reopened leaves the item alone", (t) => {
