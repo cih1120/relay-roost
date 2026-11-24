@@ -129,7 +129,7 @@ function view(ctx, state, now, kept) {
   };
 }
 
-export async function commanderAction(manager, kind = "status", { pin, say, questionId, answer, round, reportId, runTask, now = Date.now(), deliver, snapshot } = {}) {
+export async function commanderAction(manager, kind = "status", { pin, say, questionId, answer, round, reportId, expect, runTask, now = Date.now(), deliver, snapshot } = {}) {
   const ctx = commanderContext(manager, kind === "poll" ? snapshot : undefined);
   if (ctx.reason) return { ok: false, reason: ctx.reason };
   const file = scopeStatePath(consoleHome(), "commander-actions.json", ctx.scope);
@@ -181,6 +181,9 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       if (kind === "return" && (round || !reportId)) return fail("退回一次只退一份報告");
       const live = acceptTargets(ctx, { round, reportId });
       if (!live) return fail("項目已變更，沒有寫入");
+      // A round accepts only what was on screen when she pressed (expect); a report that arrived since stops it.
+      const shown = typeof expect === "string" ? expect.split(",").filter(Boolean) : null;
+      if (round && (!shown || [...shown].sort().join() !== [...live.reports].sort().join())) return fail("這一輪的待驗收報告已經變了，沒有寫入；看過新的再按");
       const fresh = commanderContext(manager);
       if (fresh.reason || fresh.scope.key !== ctx.scope.key || fresh.sessionId !== ctx.sessionId) return fail(fresh.reason || "總指揮 session 身分已變更");
       const again = acceptTargets(fresh, { round, reportId });
@@ -188,7 +191,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
       if (!decision.ok) return fail(decision.reason);
       const args = kind === "accept"
-        ? ["report", "accept", ...(round ? ["--round", round] : ["--id", reportId]), "--by", "Morgan", "--via", "panel"]
+        ? ["report", "accept", ...(round ? ["--round", round, "--expect", again.reports.join(",")] : ["--id", reportId]), "--by", "Morgan", "--via", "panel"]
         : ["report", "reject", "--id", reportId, "--by", "Morgan", "--reason", "Morgan 在面板退回，原因待她在對話補", "--via", "panel"];
       try { (runTask ?? taskViaCli)(ctx.scope.task, args); }
       catch (e) { return fail(e.message); }

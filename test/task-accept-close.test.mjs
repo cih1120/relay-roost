@@ -16,7 +16,10 @@ test("整輪驗收：只收大項底下等 Morgan 驗的現行報告，同一筆
   for (const id of ["a", "b", "c", "d"]) leaf(task, id, "g");
   submit(task, "a"); submit(task, "b"); submit(task, "c", "commander");
   const before = task.state().revision;
-  const accepted = cli(task, ["report", "accept", "--round", "g", "--by", "Morgan", "--via", "panel"]);
+  const changed = cli(task, ["report", "accept", "--round", "g", "--by", "Morgan", "--via", "panel", "--expect", task.state().reports[0].id]);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stdout + changed.stderr, /ROUND_CHANGED/);
+  const accepted = cli(task, ["report", "accept", "--round", "g", "--by", "Morgan", "--via", "panel", "--expect", task.state().reports.filter((r) => ["a", "b"].includes(r.itemId)).map((r) => r.id).join(",")]);
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   const state = task.state();
   assert.equal(state.revision, before + 1, "one transaction");

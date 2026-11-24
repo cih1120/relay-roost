@@ -31,8 +31,8 @@ function commander(t, { enabled = true } = {}) {
 const bash = (command, id = "toolu_1") => ({ tool_name: "Bash", tool_use_id: id, tool_input: { command, run_in_background: true }, tool_response: { backgroundTaskId: "b1" } });
 
 test("指令解析：只認 TASK_ITEM 前綴、角色與 --result，不讀 brief", () => {
-  assert.deepEqual(dispatchCall("TASK_ITEM=leaf-a ~/.claude/skills/dispatch/scripts/dispatch.sh code /tmp/b.md --result out.json --cwd /r", "/w"), { item: "leaf-a", role: "code", result: "/w/out.json" });
-  assert.deepEqual(dispatchCall("cd /x && dispatch.sh review '/tmp/b.md' --result /s/r.json"), { item: null, role: "review", result: "/s/r.json" });
+  assert.deepEqual(dispatchCall("TASK_ITEM=leaf-a ~/.claude/skills/dispatch/scripts/dispatch.sh code /tmp/b.md --result out.json --cwd /r", "/w"), { item: "leaf-a", role: "code", result: "/w/out.json", unclear: false });
+  assert.deepEqual(dispatchCall("cd /x && dispatch.sh review '/tmp/b.md' --result /s/r.json"), { item: null, role: "review", result: "/s/r.json", unclear: false });
   for (const command of ["dispatch.sh show /s/r.json", "dispatch.sh status", "dispatch.sh followup /a.json /b.md --result /c.json", "echo dispatch.sh is great", "git push"]) assert.equal(dispatchCall(command), null, command);
 });
 
@@ -83,4 +83,27 @@ test("沒帶 TASK_ITEM 只提醒一次、不寫任務；關閉時什麼都不做
   const off = commander(t, { enabled: false });
   assert.equal(off.run(bash("TASK_ITEM=leaf-a dispatch.sh code /b.md --result /tmp/z.json")), "");
   assert.equal(off.state().runs.length, 0);
+});
+
+test("瞬間結束的外派（結果檔比 hook 記開始還早寫好）也收得回；結果檔沒寫 taskItem 的不收", (t) => {
+  const task = commander(t);
+  assert.equal(cli(task, ["item", "add", "--id", "g", "--title", "大項", "--group"]).status, 0);
+  for (const id of ["a", "b"]) assert.equal(cli(task, ["item", "add", "--id", id, "--parent", "g", "--title", id, "--criterion", "ok", "--next", "派工"]).status, 0);
+  const instant = path.join(task.home, "instant.json");
+  fs.writeFileSync(instant, JSON.stringify({ status: "usage", taskItem: "a" }));
+  task.run(bash(`TASK_ITEM=a dispatch.sh code /missing.md --result ${instant}`, "t1"));
+  const untagged = path.join(task.home, "untagged.json");
+  task.run(bash(`TASK_ITEM=b dispatch.sh code /b.md --result ${untagged}`, "t2"));
+  fs.writeFileSync(untagged, JSON.stringify({ status: "ok" }));
+  assert.equal(cli(task, ["read"]).status, 0);
+  const statusOf = (id) => task.state().runs.find((run) => run.itemId === id).status;
+  assert.deepEqual([statusOf("a"), statusOf("b")], ["completed", "running"]);
+});
+
+test("指令解析：變數、~、cd 之後的相對路徑都不猜，改成提醒", () => {
+  for (const command of ['TASK_ITEM=a dispatch.sh code /b --result "$SP/r.json"', "TASK_ITEM=a dispatch.sh code /b --result ~/r.json", "cd x && TASK_ITEM=a dispatch.sh code /b --result r.json"]) {
+    const call = dispatchCall(command, "/w");
+    assert.deepEqual([call.item, call.result, call.unclear], ["a", null, true], command);
+  }
+  assert.equal(dispatchCall("cd x && TASK_ITEM=a nohup dispatch.sh code /b --result /abs/r.json", "/w").result, "/abs/r.json");
 });

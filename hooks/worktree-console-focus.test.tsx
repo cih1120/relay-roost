@@ -3692,7 +3692,7 @@ test('待辦分頁選中大項：寫併入前一輪幾項，總指揮面板給�
   expect(await rowText(ui, 'todo-actions:round')).toContain('併入前一輪 14 項（未驗收）')
   expect((await ui.find({ key: 'accept:round' }))!.props.label).toBe('整輪驗收 2 項')
   await ui.press({ key: 'accept:round' })
-  expect(w.calls.filter(args => args[0] === 'commander-accept')).toEqual([['commander-accept', '--round', 'round']])
+  expect(w.calls.filter(args => args[0] === 'commander-accept')).toEqual([['commander-accept', '--round', 'round', '--expect', 'r1,r2']])
   await ui.press({ key: 'todo:one' })
   await ui.press({ key: 'todo:one' })
   expect(await ui.find({ key: 'todo-actions:round' })).toBeUndefined()

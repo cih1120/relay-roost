@@ -486,7 +486,7 @@ async function focus() {
 
 async function commanderCommand() {
   const kind = command.slice("commander-".length);
-  const result = await commanderAction(manager(), kind, { pin: positionals[0] === "on" ? true : positionals[0] === "off" ? false : undefined, say: values.text, questionId: values.id, round: values.round, reportId: values.id, deliver });
+  const result = await commanderAction(manager(), kind, { pin: positionals[0] === "on" ? true : positionals[0] === "off" ? false : undefined, say: values.text, questionId: values.id, round: values.round, reportId: values.id, expect: values.expect, deliver });
   console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
 }

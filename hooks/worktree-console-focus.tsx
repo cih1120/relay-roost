@@ -1868,20 +1868,23 @@ export const register: Register = on => {
             </Box>}
           </Box>, [[icon.glyph, TODO_LABEL[glyphState] ?? glyphState], ...(starText ? [[STAR, '未核對報告'] as [string, string]] : [])], toggle ? { key, press } : undefined, true, continuation ? 2 : 1)
           // The chosen group's own actions: what an earlier round handed over, and Morgan's accept / return, which only the bound
-          // commander panel offers (focus.commander); the command re-reads the task and refuses if the reports changed.
+          // commander panel offers (focus.commander). A round sends the report ids on screen; the command refuses if they changed.
           const accepts = focus.commander ? node.accept ?? [] : []
           if (chosen && (accepts.length || node.merged)) {
             const actions = accepts.length === 1
               ? [{ key: `accept:${node.id}`, label: '驗收', args: ['commander-accept', '--id', accepts[0]!] }, { key: `return:${node.id}`, label: '退回', args: ['commander-return', '--id', accepts[0]!] }]
-              : accepts.length ? [{ key: `accept:${node.id}`, label: `整輪驗收 ${accepts.length} 項`, args: ['commander-accept', '--round', node.id] }] : []
+              : accepts.length ? [{ key: `accept:${node.id}`, label: `整輪驗收 ${accepts.length} 項`, args: ['commander-accept', '--round', node.id, '--expect', accepts.join(',')] }] : []
             todoActionKeys = actions.map(action => action.key)
-            const buttons = actions.map(action => ({ key: action.key, press: () => void commanderPress($, action.args) }))
+            // Once written, the buttons go at once instead of waiting for the next poll, so a second press cannot hide the result.
+            const press = (args: string[]) => () => void commanderPress($, args).then(() => { if (focus.commander?.lastAction?.ok) node.accept = []; $.ui.invalidate('ui.render') })
+            const buttons = actions.map(action => ({ key: action.key, press: press(action.args) }))
+            const mergedText = node.merged ? cut(`併入前一輪 ${node.merged} 項（未驗收）`, Math.max(0, cols - 3 - actions.reduce((n, action) => n + width(action.label) + 4, 0))) : ''
             blocks.push({ rows: 1, counted: false, buttons, draw: () => <Box key={`todo-actions:${node.id}`} flexDirection="row" height={1} width={cols} flexShrink={0} columnGap={2}>
               <Text color={BOARD_THEME.trunk}>{last ? '   ' : '│  '}</Text>
-              {!!node.merged && quiet('merged', `併入前一輪 ${node.merged} 項（未驗收）`)}
+              {!!mergedText && quiet('merged', mergedText)}
               {actions.map(action => <Box key={`chip:${action.key}`} flexDirection="row" backgroundColor={BOARD_THEME.button} hover={{ backgroundColor: BOARD_THEME.buttonHover }} flexShrink={0}>
                 <Text color={BOARD_THEME.text1}> </Text>
-                <Button key={action.key} label={action.label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={() => void commanderPress($, action.args)} />
+                <Button key={action.key} label={action.label} plain hover={{ backgroundColor: BOARD_THEME.buttonHover }} onPress={press(action.args)} />
                 <Text color={BOARD_THEME.text1}> </Text>
               </Box>)}
             </Box> })

@@ -19,7 +19,7 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
   summary: { type: "string" }, settled: { type: "boolean" }, "new-item": { type: "boolean" }, "allow-duplicate": { type: "boolean" },
   confirm: { type: "boolean" }, void: { type: "boolean" }, authorization: { type: "string" }, option: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true }, "no-line": { type: "boolean" },
-  round: { type: "string" }, via: { type: "string" },
+  round: { type: "string" }, via: { type: "string" }, expect: { type: "string" },
   from: { type: "string", multiple: true }, into: { type: "string" }, merge: { type: "string", multiple: true }, move: { type: "string", multiple: true }, continues: { type: "string", multiple: true },
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
   report: { type: "string" }, none: { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" }, class: { type: "string" },
@@ -241,7 +241,8 @@ export function forkFlagEnvelope(operation, v, state) {
     case "report reject":
       if (v.round === undefined && v.via === undefined) return null;
       if (v.round !== undefined && (operation === "report reject" || v.id !== undefined)) fail("INVALID_COMMAND", "--round 只搭配 report accept，且不與 --id 同用");
-      return { data: { ...(v.id !== undefined ? { id: v.id } : {}), ...(v.round !== undefined ? { round: v.round } : {}), by: v.by, ...(v.reason !== undefined ? { reason: v.reason } : {}), ...(v.via !== undefined ? { via: v.via } : {}) } };
+      if (v.expect !== undefined && v.round === undefined) fail("INVALID_COMMAND", "--expect 只搭配 --round");
+      return { data: { ...(v.id !== undefined ? { id: v.id } : {}), ...(v.round !== undefined ? { round: v.round } : {}), ...(v.expect !== undefined ? { expect: v.expect.split(",").filter(Boolean) } : {}), by: v.by, ...(v.reason !== undefined ? { reason: v.reason } : {}), ...(v.via !== undefined ? { via: v.via } : {}) } };
     case "item close": return { data: { id: v.id, evidence: v.evidence, ...(v.summary !== undefined ? { summary: v.summary } : {}) } };
     case "claim reconcile":
       if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由> | --void 結清無人接手的工作線交棒)");

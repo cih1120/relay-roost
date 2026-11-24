@@ -9,7 +9,7 @@ import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
 import { itemTouchedAt } from "./task-staleness.mjs";
 import { expandCodes } from "./task-names.mjs";
-import { acceptableUnder } from "./task-accept.mjs";
+import { acceptableIndex } from "./task-accept.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
@@ -215,13 +215,14 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       }
       addItem(section, item);
     }
+    const acceptableFor = acceptableIndex(folder.state);
     const todoOf = item => ({
       id: item.id, title: titleText(item), status: item.status, tone: treeStatus(item), stars: unreadOf(item),
       progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
       blockers: (item.blockedBy ?? []).map(id => itemById.get(id)).filter(blocker => blocker && !["done", "cancelled"].includes(blocker.status))
         .map(blocker => (blocker.parentId ?? blocker.id) === (item.parentId ?? item.id) || !itemById.get(blocker.parentId) ? blocker.title : `${itemById.get(blocker.parentId).title}/${blocker.title}`),
       // What Morgan could accept from the panel under this row, and how many leaves an earlier round handed over (fields only).
-      accept: acceptableUnder(folder.state, item.id).map((entry) => entry.reportId),
+      accept: item.parentId === undefined ? acceptableFor(item.id).map((entry) => entry.reportId) : [],
       merged: item.children.filter((child) => child.merged && child.status === "cancelled").length,
       children: item.children.map(todoOf),
     });

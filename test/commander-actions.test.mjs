@@ -319,9 +319,12 @@ test("面板驗收：整輪與單份都直接寫進任務、不打字進分頁�
   const calls = [];
   const runTask = (root, args) => calls.push({ root, args });
   assert.match((await f.run("accept", { round: "missing", runTask })).reason, /項目已變更/);
-  const round = await f.run("accept", { round: "g", runTask });
+  const shown = [reportOf("a"), reportOf("b")].join(",");
+  assert.match((await f.run("accept", { round: "g", expect: reportOf("a"), runTask })).reason, /已經變了/, "a report not on screen stops the round");
+  assert.match((await f.run("accept", { round: "g", runTask })).reason, /已經變了/);
+  const round = await f.run("accept", { round: "g", expect: shown, runTask });
   assert.equal(round.ok, true, round.reason);
-  assert.deepEqual(calls, [{ root: task.root, args: ["report", "accept", "--round", "g", "--by", "Morgan", "--via", "panel"] }]);
+  assert.deepEqual(calls, [{ root: task.root, args: ["report", "accept", "--round", "g", "--expect", shown, "--by", "Morgan", "--via", "panel"] }]);
   assert.deepEqual([round.lastAction.kind, round.lastAction.count], ["accept", 2]);
   assert.deepEqual(f.sends, []);
   const back = await f.run("return", { reportId: reportOf("a"), runTask });
@@ -329,7 +332,7 @@ test("面板驗收：整輪與單份都直接寫進任務、不打字進分頁�
   assert.deepEqual(calls[1].args.slice(0, 4), ["report", "reject", "--id", reportOf("a")]);
   assert.match((await f.run("return", { round: "g", runTask })).reason, /一次只退一份/);
   fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
-  assert.match((await f.run("accept", { round: "g", runTask })).reason, /只有綁定本任務的總指揮/);
+  assert.match((await f.run("accept", { round: "g", expect: shown, runTask })).reason, /只有綁定本任務的總指揮/);
   assert.equal(calls.length, 2);
 });
 

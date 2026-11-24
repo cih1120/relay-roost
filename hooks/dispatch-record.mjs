@@ -34,13 +34,15 @@ export function dispatchCall(command, cwd = process.cwd()) {
   for (const segment of command.split(/&&|\|\||[;\n]/)) {
     const words = segment.trim().split(/\s+/).map(unquote);
     const at = words.findIndex((word) => /(?:^|\/)dispatch\.sh$/.test(word));
-    // dispatch.sh must be the command run: only VAR=value assignments or a shell may come before it.
-    if (at < 0 || !words.slice(0, at).every((word) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || /^(?:\S*\/)?(?:ba|z)?sh$/.test(word))) continue;
+    // dispatch.sh must be the command run: only VAR=value assignments, env／nohup／time or a shell may come before it.
+    if (at < 0 || !words.slice(0, at).every((word) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || /^(?:\S*\/)?(?:(?:ba|z)?sh|env|nohup|time)$/.test(word))) continue;
     if (!words[at + 1] || NOT_ROLES.has(words[at + 1])) continue;
     const item = words.slice(0, at).map((word) => /^TASK_ITEM=(.+)$/.exec(word)?.[1]).find(Boolean) ?? null;
     const flag = words.indexOf("--result", at);
-    const result = flag > 0 && words[flag + 1] ? path.resolve(cwd, words[flag + 1]) : null;
-    return { item, role: words[at + 1], result };
+    const raw = flag > 0 ? words[flag + 1] : undefined;
+    // Only a path the hook can resolve the way the shell will: no variables, ~, quoting it split, or a cd earlier on the line.
+    const plain = raw && !/[$`~"']/.test(raw) && (raw.startsWith("/") || !/(?:^|[\s;&|(])(?:cd|pushd)\s/.test(command));
+    return { item, role: words[at + 1], result: plain ? path.resolve(cwd, raw) : null, unclear: !!raw && !plain };
   }
   return null;
 }
@@ -66,7 +68,8 @@ export function postToolUse(input, env = process.env) {
     if (fs.existsSync(marker)) return;
     fs.mkdirSync(path.dirname(marker), { recursive: true });
     fs.writeFileSync(marker, new Date().toISOString());
-    say(`（中控台自動提醒，不是使用者的新指令）這次外派沒有記進任務：${call.item ? "" : "指令前沒有 TASK_ITEM=<小項 id>"}${!call.item && !call.result ? "，" : ""}${call.result ? "" : "沒有 --result <檔案>"}。下次派工寫成 \`TASK_ITEM=<小項 id> dispatch.sh <角色> <brief> --result <檔案>\`，外派開始與交件就會自動記。`);
+    const missing = [call.item ? "" : "指令前沒有 TASK_ITEM=<小項 id>", call.result ? "" : call.unclear ? "--result 要寫成不含變數、~ 或 cd 的絕對路徑" : "沒有 --result <檔案>"].filter(Boolean).join("，");
+    say(`（中控台自動提醒，不是使用者的新指令）這次外派沒有記進任務：${missing}。下次派工寫成 \`TASK_ITEM=<小項 id> dispatch.sh <角色> <brief> --result </絕對路徑>\`，外派開始與交件就會自動記。`);
     return;
   }
   const state = readJson(path.join(target.root, "task-state.json"), {});

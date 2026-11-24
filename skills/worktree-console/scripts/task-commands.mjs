@@ -14,7 +14,6 @@ import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-command
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
 import { nameTableFor, unknownCodes } from "./task-names.mjs";
 import { acceptableUnder, commanderVerified } from "./task-accept.mjs";
-import { isRemoteEvidence } from "./task-completion.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, putDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
@@ -46,17 +45,22 @@ function requestHash(command, envelope) {
   return createHash("sha256").update(JSON.stringify(canonical({ command, actor: envelope.actor, data: envelope.data }))).digest("hex");
 }
 const DISPATCH_REVIEW_MS = 86_400_000;
+// The hook records the start after the Bash call returns, so a dispatch that refused at once wrote its result first; a foreground
+// call can run up to the Bash tool's 10 minutes. A result this much older than the recorded start still belongs to the run.
+const DISPATCH_WINDOW_MS = 11 * 60_000;
 /**
  * The hand-in a dispatch run's tool already wrote, as a `run submit` envelope, or null while there is none. Fields only: the
- * file exists, was written after the run started, and names the same task item when it names one (taskItem). `ok` is success,
- * every other final status a failed outcome the commander must look at.
+ * file names this run's item (taskItem, written by the dispatch tool on every result) and was written no earlier than the run's
+ * window. `ok` is success; every other final status is a failed outcome the commander must look at.
  */
 export function dispatchResult(run, now = Date.now()) {
   if (!run.resultFile) return null;
-  let stat, result;
-  try { stat = fs.statSync(run.resultFile); result = JSON.parse(fs.readFileSync(run.resultFile, "utf8")); } catch { return null; }
-  if (stat.mtimeMs < Date.parse(run.startedAt) || typeof result?.status !== "string") return null;
-  if (result.taskItem !== undefined && result.taskItem !== run.itemId) return null;
+  let stat;
+  try { stat = fs.statSync(run.resultFile); } catch { return null; }
+  if (stat.mtimeMs < Date.parse(run.startedAt) - DISPATCH_WINDOW_MS) return null;
+  let result;
+  try { result = JSON.parse(fs.readFileSync(run.resultFile, "utf8")); } catch { return null; }
+  if (typeof result?.status !== "string" || result.taskItem !== run.itemId) return null;
   return { commandId: `dispatch-result:${run.id}`, actor: run.executor, data: { id: run.id, outcome: result.status === "ok" ? "success" : "failed",
     summary: `外派 ${result.status}${result.model ? `（${result.model}）` : ""}`, evidence: [run.resultFile],
     review: { reviewer: "總指揮", revisitAt: new Date(now + DISPATCH_REVIEW_MS).toISOString(), nextAction: "核對外派結果" } } };
@@ -238,14 +242,15 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     case "item close": {
       keys(data, ["id", "evidence", "summary"]);
       const item = find(state, "items", text(data.id, "id"));
-      const refuse = (why) => fail("CLOSE_NEEDS_REVIEW", `${why}，不能一道指令結案；請交報告：task report submit --item ${item.id} --evidence <報告> --reviewer Morgan --summary <結果>`);
+      const refuse = (why, next = "") => fail("CLOSE_NEEDS_REVIEW", `${why}，不能一道指令結案${next ? `；${next}` : ""}`);
       if (item.kind !== "leaf") refuse("只有小項可以結案");
-      if (["done", "cancelled", "review"].includes(item.status)) refuse(`這項目前是 ${item.status}`);
-      if (state.runs.some((run) => run.itemId === item.id && activeRun(run))) refuse("這項還有在跑的外派");
-      if (!commanderVerified(item)) refuse("這項的完成條件不是由總指揮驗（verifier 不是 commander）");
+      if (["done", "cancelled"].includes(item.status)) refuse(`這項已經是 ${item.status}`);
+      if (item.status === "review") refuse("這項已在待驗收", "總指揮驗的用 task report accept --by commander");
+      if (state.runs.some((run) => run.itemId === item.id && activeRun(run))) refuse("這項還有在跑的外派", "等外派交件或 run abort 之後再收");
+      if (!commanderVerified(item)) refuse("這項的完成條件不是由總指揮驗（verifier 不是 commander）", `請交報告：task report submit --item ${item.id} --evidence <報告> --reviewer Morgan --summary <結果>`);
       const link = text(data.evidence, "evidence").trim();
-      const pathOk = link.startsWith("/") && fs.existsSync(link);
-      if (!/^[0-9a-f]{7,40}$/.test(link) && !isRemoteEvidence(link) && !pathOk) fail("INVALID_COMMAND", "--evidence 要是 commit（7–40 位十六進位）、網址，或存在的絕對路徑");
+      const pathOk = link.startsWith("/") && link !== "/" && fs.existsSync(link) && fs.statSync(link).isFile();
+      if (!/^[0-9a-f]{7,40}$/.test(link) && !/^https?:\/\/\S+$/.test(link) && !pathOk) fail("INVALID_COMMAND", "--evidence 要是 commit（7–40 位十六進位）、http(s) 網址，或存在的檔案絕對路徑");
       const submitted = applyTaskOperation(root, state, "report submit", { itemId: item.id, outcome: "success", evidence: [link],
         review: { reviewer: "總指揮", revisitAt: new Date(Date.parse(now) + 86_400_000).toISOString(), nextAction: "核對完成證據" } }, now);
       const report = find(state, "reports", submitted.id);
@@ -332,15 +337,17 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     case "claim reconcile": return reconcileClaim(state, data, now, actor);
     case "report accept":
     case "report reject": {
-      const { via, round, ...rest } = data ?? {};
+      const { via, round, expect, ...rest } = data ?? {};
       if (via !== undefined && via !== "panel") fail("INVALID_COMMAND", "--via 只接受 panel（Morgan 在面板上按的）");
       // A whole round in one transaction: every report under the group the reviewer can accept now, all or nothing.
       if (round !== undefined) {
-        keys(data, ["round", "by", "via"]);
+        keys(data, ["round", "by", "via", "expect"]);
         const by = reviewerRole(rest.by) ?? text(rest.by, "by");
         const group = find(state, "items", text(round, "round"));
         const reports = acceptableUnder(state, group.id, by);
         if (!reports.length) fail("NOTHING_TO_ACCEPT", `「${group.titleFull ?? group.title}」底下沒有等 ${by} 驗收的報告`);
+        // What was on screen when she pressed: a report that arrived since is never accepted in her name.
+        if (data.expect !== undefined && [...reports.map((entry) => entry.reportId)].sort().join() !== [...data.expect].sort().join()) fail("ROUND_CHANGED", "這一輪的待驗收報告已經變了，沒有寫入；看過新的再按");
         const accepted = reports.map(({ reportId }) => applyTyped(root, state, command, { id: reportId, by, ...(via !== undefined ? { via } : {}) }, now, actor, fault, submission, recovering).id);
         return { id: group.id, accepted };
       }
