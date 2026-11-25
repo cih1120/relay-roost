@@ -245,7 +245,9 @@ for (const mode of ["live", "dead", "unknown", "recovery", "dispatch-initial", "
   const pid = mode === "dead" ? Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout) : process.pid;
   const processStart = spawnSync("ps", ["-p", String(process.pid), "-o", "lstart="], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
   if (!mode.startsWith("dispatch-") && mode !== "ambiguous") command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
-    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", ...(["live", "dead"].includes(mode) ? { pid, processStart } : {}) } });
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", ...(["live", "dead"].includes(mode) ? { pid, processStart } : {}) },
+    // fake-herdr's pane close runs `run launch`, which only accepts runs that carry a runner.
+    ...(mode === "dead" ? { launch: { argv: ["true"], cwd: root, report: { evidence: [], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 86_400_000).toISOString(), nextAction: "核對完成證據" } } } } : {}) });
   fs.writeFileSync(path.join(host, "state.json"), JSON.stringify({
     panes: [{ pane_id: "old:pane", tab_id: "old:tab", workspace_id: "w1", cwd: root, foreground_cwd: root, label: "驗收交棒" }],
     agents: [{ pane_id: "old:pane", agent: "claude", name: "source", cwd: root, agent_status: "idle", agent_session: { kind: "id", value: owner.id } }],
@@ -508,7 +510,7 @@ for (const mode of ["death", "rebind"]) test(mode === "death" ? "M2 關 pane 殺
   // The launch receipt arrives after the close preflight, while the child is still alive.
   const exitedPid = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
   command("run start", { id: "run", itemId: "leaf", mode: "session-bound", owner, executor: owner,
-    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: exitedPid, processStart } });
+    hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", pid: exitedPid, processStart }, launch: { argv: ["true"], cwd: root, report: { evidence: [], review: { reviewer: "Morgan", revisitAt: new Date(Date.now() + 86_400_000).toISOString(), nextAction: "核對完成證據" } } } });
   const prepared = prepareHandoff(root, { ...request, hostIds: { pane: "old:pane", session: owner.id, socket, scope: "test", successorPane: "next:pane" } });
   recordHandoff(root, prepared.claim.id, owner, { phase: "launched", successor });
   acceptHandoff(root, prepared.claim.id, successor);
