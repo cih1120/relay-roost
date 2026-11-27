@@ -16,6 +16,7 @@ import { describeExtras, extraConfig, noteAsk, resolveClaudeArgs, runAfterNote, 
 import { dataHome } from "../skills/worktree-console/scripts/state-dirs.mjs";
 import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
 import { ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
+import { refreshRolling } from "./handoff-rolling.mjs";
 
 let handoffScope = null;
 const currentScope = () => handoffScope ?? readCommanderScope();
@@ -199,7 +200,7 @@ export function measure(entries) {
   return null;
 }
 
-function textOf(content) {
+export function textOf(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n");
@@ -292,19 +293,19 @@ export function interactive(entries) {
   return !entries.some((e) => e.entrypoint && e.entrypoint !== "cli");
 }
 
-function clip(text, max) {
+export function clip(text, max) {
   const chars = Array.from(text);
   return chars.length > max ? `${chars.slice(0, max).join("")}…（截斷）` : text;
 }
 
-function conversation(entries) {
+export function conversation(entries) {
   return entries
     .filter((e) => (e.type === "user" || e.type === "assistant") && !e.isSidechain && !e.isMeta)
     .map((e) => ({ role: e.type, text: textOf(e.message?.content).trim() }))
     .filter((m) => m.text && !m.text.startsWith("<local-command") && !m.text.startsWith("<system-reminder>"));
 }
 
-function gitStatus(cwd) {
+export function gitStatus(cwd) {
   const res = spawnSync("git", ["-C", cwd, "status", "--short", "--branch"], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() || "（乾淨）" : `（無法取得：${(res.stderr || "").trim() || "不是 git 目錄"}）`;
 }
@@ -840,6 +841,16 @@ function holdForDispatch(session, st, quiet) {
   return true;
 }
 
+// A bound commander that stops for good (idle, crash, quota) still leaves a handoff no older than its last turn.
+function rolling(input, entries) {
+  const term = terminalOf();
+  if (term?.kind !== "herdr") return;
+  const role = roleOf(term, input.session_id);
+  if (role.kind !== "bound" || !role.task) return;
+  try { refreshRolling({ entries, cwd: input.cwd || process.cwd(), task: role.task, session: input.session_id, pane: term.handle, transcript: input.transcript_path }); }
+  catch (error) { process.stderr.write(`auto-handoff: 滾動交接沒寫成（${error.message}）\n`); }
+}
+
 async function stop(input) {
   const session = input.session_id;
   if (!session || !input.transcript_path) return;
@@ -851,6 +862,7 @@ async function stop(input) {
   let st = readJson(stateFile(session), {});
   const entries = readEntries(input.transcript_path, true);
   if (!interactive(entries)) return;
+  rolling(input, entries);
   const trigger = manualTrigger(entries);
   const cacheHit = cacheTrigger(entries);
   const cache = !!cacheHit && cacheHit.id !== st.consumed;
