@@ -4,6 +4,7 @@ import { coreTaskMain } from "./task-core-cli.mjs";
 import { DIGEST_COMMANDS } from "./task-digest.mjs";
 import { OUTWARD_COMMANDS } from "./task-outward.mjs";
 import { RECONCILE_COMMANDS } from "./task-reconcile.mjs";
+import { ARCHIVE_COMMANDS, refuseArchivedAnswer } from "./task-archive.mjs";
 import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded, isMechanicalVerifier } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
@@ -497,6 +498,7 @@ const PREVIEW_COMMANDS = Object.freeze({
     if (!values.file) {
       const state = readTask(root, validateTaskState);
       const question = state.questions.find((entry) => entry.id === values.id);
+      if (!question) refuseArchivedAnswer(root, values.id);
       if (question?.status === "answered" && question.answer === values.answer) {
         // A replay only when the resend asks for the same changes; different item flags are a new request, not a lost reply.
         const asked = operationsDigest(forkFlagEnvelope("question answer", values, state).data.operations);
@@ -529,7 +531,7 @@ function codeReminder(root, data) {
   } catch {}
 }
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS }, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS, ...ARCHIVE_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const quota = (command === "run launch" || command === "run start" && envelope.data?.launch) && !args.includes("--over-quota") ? tightQuota() : null;
     if (quota) fail("QUOTA_TIGHT", quotaRefusal(quota, "--over-quota"));
     const result = command === "run launch"

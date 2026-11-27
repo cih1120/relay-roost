@@ -5,6 +5,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 讀取
   read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
   sweep [--class <類別>]（列出過時項目與處置指令，只讀）
+  archive [--yes]（把已結案題目與讀取用不到的舊事件搬到 history/；預設只預覽）
 項目（小項一定掛在大項底下）
   item add --title <名稱> --criterion <完成條件> --next <下一步> (--parent <大項>|--group-title <新大項名稱> [--continues <舊大項>…]) [--id <id>]
   item add --title <大項名稱> --group（只建空大項；沒帶 --criterion 也沒帶 --group 會被拒絕）

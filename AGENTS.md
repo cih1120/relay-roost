@@ -154,6 +154,7 @@ are English.
 - `console.mjs task --help`（或 `task help`、任一 `task …` 帶 `-h`）在找任務之前印 `task-help.mjs` 的指令表，未綁定也可用。
 - 交易鎖只在持有者確認存活（「另一個交易仍在執行」）時重試，共 3 次、間隔 `TASK_LOCK_RETRY_MS`（預設 500ms）；身分不明、回收競爭等其他 LOCKED 立即失敗。重試不改 commandId 與 revision 檢查。測試在 `test/task-help-lock.test.mjs`。
 - 小項一定在大項底下（2026-11-22 Morgan「結構保證：細項必屬大項」）：`item add`／`run start --new-item` 沒有 `--parent`／`--group-title`、`item move` 把小項移到根層，一律 `GROUP_REQUIRED` 不寫入；fork 在 `applyTyped`，精簡版在 `executeCoreOrRename`，旗標、`--file` 都擋。回答題目建立的小項放進該題項目所屬大項，否則放進唯一的「未分組」大項（接在最後），不失敗。`task item regroup` 一次性搬移舊的根層未完成小項（工作線 → 未分組，不讀標題，預設只預覽，`--yes` 才寫，完成與取消不動）。不靠標題規則。測試在 `test/task-commands-records.test.mjs`。
+- `console.mjs task archive [--yes]`（`task-archive.mjs`，2026-11-27）讓正本變小：預設只預覽（目前大小、會搬走幾題／幾筆、搬走後估計大小、封存檔名，仍超過 1 MB 時列出留下的大宗），`--yes` 才寫。只搬已結案滿 24 小時、正本其他地方（任何欄位或其他題目的子字串）都沒提到的題目，以及讀取路徑用不到的事件；保留每個項目與報告最後一筆非 ack 事件（`itemTouchedAt`）、最新 200 筆與 24 小時內的事件、最新 50 筆時間線動詞事件、commandId 指向未結束 run 或未結案 claim 的事件、未結束 run 的 executor 最新事件、task archive／upgrade／slim 紀錄。看板模型、待辦、digest、sweep 輸出不變，只有 board.md 的完整時間線與 Focus「時間線 · N」總數變少。先以 link 建立 `history/archive-<日期>-r<revision>.json`（同名不覆寫，改加 `-2`），再走一般交易提交並記 `task archive` 事件（數量與檔名）；提交失敗後重跑依 id 去重、不重寫。回答已封存的題目回 `QUESTION_ARCHIVED` 並指出檔案（也認 11-11 一次性瘦身的舊格式）。測試在 `test/task-archive.test.mjs`。
 
 ## Task home (fork)
 
