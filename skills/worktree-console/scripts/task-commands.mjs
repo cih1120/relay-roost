@@ -13,6 +13,7 @@ import { activeRun, launchTaskRun, RUN_START_NEXT } from "./task-runs.mjs";
 import { taskRunHost } from "./task-run-host.mjs";
 import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-commands.mjs";
 import { quotaRefusal, tightQuota } from "./quota.mjs";
+import { STATUS_COMMANDS } from "./task-status.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
 import { nameTableFor, unknownCodes } from "./task-names.mjs";
 import { acceptableUnder, commanderVerified } from "./task-accept.mjs";
@@ -531,7 +532,7 @@ function codeReminder(root, data) {
   } catch {}
 }
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS, ...ARCHIVE_COMMANDS }, execute: async (root, command, envelope = {}) => {
+  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS, ...ARCHIVE_COMMANDS, ...STATUS_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const quota = (command === "run launch" || command === "run start" && envelope.data?.launch) && !args.includes("--over-quota") ? tightQuota() : null;
     if (quota) fail("QUOTA_TIGHT", quotaRefusal(quota, "--over-quota"));
     const result = command === "run launch"

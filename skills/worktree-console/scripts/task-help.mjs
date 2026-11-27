@@ -3,6 +3,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 每個寫入指令印一行 JSON；結束碼 2 表示已提交但產生畫面失敗，不要重試。完整說明：skills/task-writing/SKILL.md。
 
 讀取
+  status [--line <線名或 id>]（給 Morgan 的固定「狀況」範本，唯讀，原樣貼出）
   read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
   sweep [--class <類別>]（列出過時項目與處置指令，只讀）
   archive [--yes]（把已結案題目與讀取用不到的舊事件搬到 history/；預設只預覽）
