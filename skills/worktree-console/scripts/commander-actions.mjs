@@ -123,21 +123,26 @@ function openNextViaCli(task, { notes, handoff, log }) {
   try {
     const child = spawn(process.execPath, [CONSOLE_SCRIPT, "commander-open", "--dir", task, ...(notes ? ["--notes", notes] : []), ...(handoff ? ["--handoff", handoff] : [])],
       { detached: true, stdio: ["ignore", out, out] });
+    child.once("error", (error) => { try { fs.appendFileSync(log, `commander-open 失敗：啟動：${error.message}\n`); } catch {} });
     child.unref();
   } finally { fs.closeSync(out); }
 }
-function nextOutcome(next) {
+// Ready and delivery each wait a minute; a run with no verdict well past that died without printing one.
+const NEXT_SILENT_MS = 5 * 60 * 1000;
+function nextOutcome(next, now = Date.now()) {
   if (!next) return null;
   let text = "";
   try { text = fs.readFileSync(next.log, "utf8"); } catch {}
   const pane = /^terminal: (\S+)$/m.exec(text)?.[1];
   if (pane) return { ...next, state: "opened", pane, name: /^name: (.+)$/m.exec(text)?.[1] ?? null };
   const failure = /^commander-open 失敗：(.+)$/m.exec(text)?.[1];
-  return failure ? { ...next, state: "failed", reason: failure } : { ...next, state: "opening" };
+  if (failure) return { ...next, state: "failed", reason: failure };
+  return now - next.at > NEXT_SILENT_MS ? { ...next, state: "failed", reason: `5 分鐘沒有結果，請看 ${next.log}` } : { ...next, state: "opening" };
 }
-function nextBlocked(state, now, reason) {
+function nextBlocked(state, now, reason, handoff) {
   if (reason) return reason;
-  const next = nextOutcome(state.next);
+  if (handoff && ["sent", "writing"].includes(handoff.state)) return "交接文件撰寫中，寫完再開";
+  const next = nextOutcome(state.next, now);
   if (next?.state === "opening") return "下一任開啟中";
   if (next?.state === "opened" && now - next.at < NEXT_COOLDOWN_MS) return `${clock(next.at)} 已開下一任（${next.pane}）`;
   return null;
@@ -153,8 +158,8 @@ function view(ctx, state, now, kept) {
     sayBlocked: reason || (state.sayStopAt !== undefined && state.sayStopAt === ctx.agent?.stateStartedAt ? "這次停下已送出，不重送" : null),
     recommend: recommendOf(ctx),
     handoff: confirmed(state.handoff, now),
-    nextBlocked: nextBlocked(state, now, reason),
-    next: nextOutcome(state.next),
+    nextBlocked: nextBlocked(state, now, reason, confirmed(state.handoff, now)),
+    next: nextOutcome(state.next, now),
     lastAction: state.lastAction ?? null,
   };
 }

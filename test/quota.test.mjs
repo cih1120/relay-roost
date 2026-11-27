@@ -39,7 +39,7 @@ test("額度緊時 open、start 與外派啟動都拒絕並說怎麼放行；加
   const run = (...args) => spawnSync(process.execPath, [consoleScript, ...args], { env, encoding: "utf8", timeout: 30000 });
   const open = run("open", "--path", os.tmpdir());
   assert.equal(open.status, 1);
-  assert.match(open.stdout + open.stderr, /5 小時額度已用 92%：暫停開新 worker（狀態列 \d\d:\d\d 的讀數）。確定要開就加 --over-quota/);
+  assert.match(open.stdout + open.stderr, /5 小時額度已用 92%：暫停開新 worker（狀態列 \d\d:\d\d 的讀數）。先問 Morgan；她說照開才加 --over-quota/);
   const start = run("start", "--repo", os.tmpdir(), "--branch", "b", "--dir", "d", "--", "開工");
   assert.match(start.stdout + start.stderr, /暫停開新 worker/);
   const forced = run("open", "--path", os.tmpdir(), "--over-quota");

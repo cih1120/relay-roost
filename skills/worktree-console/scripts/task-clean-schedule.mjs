@@ -38,9 +38,10 @@ function lockState(env, tries) {
 }
 
 /** Only an explicit command calls this; nothing else ever sets approved. */
-export function approveCleanup({ env = process.env, now = Date.now(), tries = 40 } = {}) {
+export function approveCleanup({ env = process.env, now = Date.now(), tries = 40, prune = false } = {}) {
   const release = lockState(env, tries);
-  try { writeCleanupState({ ...readCleanupState(env), approved: true, approvedAt: new Date(now).toISOString() }, env); }
+  const at = new Date(now).toISOString();
+  try { writeCleanupState({ ...readCleanupState(env), approved: true, approvedAt: at, ...(prune ? { pruneApproved: true, pruneApprovedAt: at } : {}) }, env); }
   finally { release(); }
 }
 
@@ -71,12 +72,15 @@ export function cleanupTick({ task = null, env = process.env, now = Date.now(), 
     writeCleanupState({ ...state, lastCheckAt: now, ...(cleanDue ? { lastCleanAt: now } : {}) }, env);
     fault("afterClaim");
     const plan = combined(task, env, now);
-    const expired = plan.trashPrune.batches.length;
-    const update = { lastPreview: { files: plan.files, bytes: plan.bytes, ...(expired ? { expiredBatches: expired } : {}), at: new Date(now).toISOString() } };
+    // Moving to the Trash and deleting from it are two consents: the second is irreversible.
+    const expiredAll = plan.trashPrune.batches.length;
+    const expired = state.pruneApproved ? expiredAll : 0;
+    const pruneAsk = expiredAll && !state.pruneApproved ? `；另有 ${expiredAll} 批超過 ${PRUNE_DAYS} 天的垃圾桶清理，要自動永久刪除須另外同意（console.mjs task-clean --approve --prune）` : "";
+    const update = { lastPreview: { files: plan.files, bytes: plan.bytes, ...(expiredAll ? { expiredBatches: expiredAll } : {}), at: new Date(now).toISOString() } };
     let lines = [];
     if (!state.approved) {
-      if (plan.files > 0 || expired) lines = [`清理預覽：${plan.files} 個檔、${mib(plan.bytes)}${expired ? `，另有 ${expired} 批超過 ${PRUNE_DAYS} 天的垃圾桶清理會永久刪除` : ""}，說好才會開始自動清理（同意：console.mjs task-clean --approve；先看內容：console.mjs task-clean）`];
-    } else if (cleanDue && (plan.files > 0 || expired)) {
+      if (plan.files > 0 || expiredAll) lines = [`清理預覽：${plan.files} 個檔、${mib(plan.bytes)}，說好才會開始自動清理（同意：console.mjs task-clean --approve；先看內容：console.mjs task-clean）${pruneAsk}`];
+    } else if (cleanDue && (plan.files > 0 || expired || pruneAsk)) {
       const parts = [];
       if (plan.files > 0) {
         const result = applyClean(plan, { env, now });
@@ -88,6 +92,7 @@ export function cleanupTick({ task = null, env = process.env, now = Date.now(), 
         update.lastPrune = { batches: pruned.deleted.length, files: pruned.files, bytes: pruned.bytes };
         parts.push(`[清理] 已永久刪除 ${pruned.deleted.length} 批超過 ${PRUNE_DAYS} 天的垃圾桶清理（${pruned.files} 個檔、${mib(pruned.bytes)}）${pruned.failed.length ? `；${pruned.failed.length} 批沒刪成功` : ""}`);
       }
+      if (pruneAsk) parts.push(`[清理] ${pruneAsk.slice(1)}`);
       lines = parts;
     }
     fault("beforeWrite");

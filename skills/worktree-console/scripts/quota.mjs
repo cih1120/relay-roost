@@ -21,4 +21,4 @@ export function tightQuota(env = process.env, now = Date.now()) {
 }
 
 export const quotaLine = (q) => `5 小時額度已用 ${q.fiveHour}%：暫停開新 worker`;
-export const quotaRefusal = (q, flag) => `${quotaLine(q)}（狀態列 ${new Date(q.at).toTimeString().slice(0, 5)} 的讀數）。確定要開就加 ${flag}。`;
+export const quotaRefusal = (q, flag) => `${quotaLine(q)}（狀態列 ${new Date(q.at).toTimeString().slice(0, 5)} 的讀數）。先問 Morgan；她說照開才加 ${flag}。`;

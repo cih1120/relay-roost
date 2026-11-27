@@ -383,3 +383,17 @@ test("開下一任只給綁定本任務的總指揮視窗", async (t) => {
   assert.match((await f.run("next", { openNext: () => opened.push(1) })).reason, /只有綁定本任務的總指揮/);
   assert.deepEqual(opened, []);
 });
+
+test("開下一任：背景程序 5 分鐘沒結果算失敗可再按；交接文件撰寫中先不開", async (t) => {
+  const f = fixture(t);
+  const opened = [];
+  const first = await f.run("next", { openNext: (task, options) => opened.push(options) });
+  assert.equal(first.ok, true);
+  const later = await commanderAction(f.manager, "status", { now: now + 6 * 60_000 });
+  assert.equal(later.next.state, "failed");
+  assert.match(later.next.reason, /5 分鐘沒有結果/);
+  assert.equal(later.nextBlocked, null);
+  const g = fixture(t);
+  await g.run("handoff");
+  assert.equal((await g.run("next", { openNext: () => assert.fail("不得在撰寫中開") })).reason, "交接文件撰寫中，寫完再開");
+});

@@ -306,7 +306,7 @@ export function conversation(entries) {
 }
 
 export function gitStatus(cwd) {
-  const res = spawnSync("git", ["-C", cwd, "status", "--short", "--branch"], { encoding: "utf8" });
+  const res = spawnSync("git", ["-C", cwd, "status", "--short", "--branch"], { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
   return res.status === 0 ? res.stdout.trim() || "（乾淨）" : `（無法取得：${(res.stderr || "").trim() || "不是 git 目錄"}）`;
 }
 
@@ -843,12 +843,13 @@ function holdForDispatch(session, st, quiet) {
 
 // A bound commander that stops for good (idle, crash, quota) still leaves a handoff no older than its last turn.
 function rolling(input, entries) {
-  const term = terminalOf();
-  if (term?.kind !== "herdr") return;
-  const role = roleOf(term, input.session_id);
-  if (role.kind !== "bound" || !role.task) return;
-  try { refreshRolling({ entries, cwd: input.cwd || process.cwd(), task: role.task, session: input.session_id, pane: term.handle, transcript: input.transcript_path }); }
-  catch (error) { process.stderr.write(`auto-handoff: 滾動交接沒寫成（${error.message}）\n`); }
+  try {
+    const term = terminalOf();
+    if (term?.kind !== "herdr") return;
+    const role = roleOf(term, input.session_id);
+    if (role.kind !== "bound" || !role.task) return;
+    refreshRolling({ entries, cwd: input.cwd || process.cwd(), task: role.task, session: input.session_id, pane: term.handle, transcript: input.transcript_path, cacheFile: path.join(handoffHome(), "rolling-folders.json") });
+  } catch (error) { process.stderr.write(`auto-handoff: 滾動交接沒寫成（${error.message}）\n`); }
 }
 
 async function stop(input) {

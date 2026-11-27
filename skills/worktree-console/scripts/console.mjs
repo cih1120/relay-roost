@@ -231,6 +231,7 @@ const { values, positionals } = parseArgs({
     own: { type: "boolean", default: false },
     restore: { type: "string" },
     approve: { type: "boolean", default: false },
+    prune: { type: "boolean", default: false },
     text: { type: "string" },
     id: { type: "string" },
   },

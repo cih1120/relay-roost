@@ -304,12 +304,12 @@ test("--locate lists notes folders whose home is here, with their state folder a
 });
 
 // A fork task state holding one commander claim at generation 3 whose handoff asked two hours ago and was never confirmed.
-function claimedTask(f, { successorPane = "w1:p25" } = {}) {
-  const now = new Date().toISOString(), asked = new Date(Date.now() - 2 * 3_600_000).toISOString();
+function claimedTask(f, { successorPane = "w1:p25", role = "commander", hoursAgo = 2 } = {}) {
+  const now = new Date().toISOString(), asked = new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const owner = { host: "herdr", id: "old-commander" };
   fs.writeFileSync(path.join(f.task, "task-state.json"), JSON.stringify({ schemaVersion: 1, taskId: "takeover-claims", revision: 0, title: "接手測試", timezone: "Asia/Taipei", createdAt: now, updatedAt: now,
     items: [], questions: [], decisions: [], authorizations: [], lines: [], runs: [], reports: [], events: [],
-    claims: [{ id: "c".repeat(64), role: "commander", generation: 3, owner, successor: null, phase: "unknown", nextAction: "核對原交棒請求",
+    claims: [{ id: "c".repeat(64), role, generation: 3, owner, successor: null, phase: "unknown", nextAction: "核對原交棒請求",
       hostIds: { pane: "w1:p9", session: owner.id, socket: "/fixture/herdr.sock", scope: "fixture", successorPane, launchLabel: "h-cccccccccc" },
       handoffRequest: { id: "handoff:old-commander", reason: "接續任務", requestedAt: asked, sourceGeneration: 3 } }] }));
   return JSON.parse(fs.readFileSync(path.join(f.task, "task-state.json"), "utf8")).claims[0];
@@ -326,14 +326,40 @@ test("an unconfirmed handoff whose successor pane is gone is voided by the verif
   assert.deepEqual(after.voidedBy, { host: "herdr", id: "session-one" });
 });
 test("an unconfirmed handoff whose successor pane is still open holds the takeover and becomes one question for Morgan", (t) => {
-  const f = fixture(t);
-  const claim = claimedTask(f, { successorPane: "w1:p1" });
+  const f = fixture(t, { labels: ["別的分頁"] });
+  const claim = claimedTask(f, { successorPane: "w1:p50" });
   const result = f.run(); success(result);
-  assert.match(result.stdout, /- 未確認交棒：1 筆；要你做：.*claim cccccccccccc（commander 第 3 代，目的 pane w1:p1）→ 待決題 claim-cccccccccccc/);
+  assert.match(result.stdout, /- 未確認交棒：1 筆；要你做：.*claim cccccccccccc（commander 第 3 代，目的 pane w1:p50）→ 待決題 claim-cccccccccccc/);
   assert.match(result.stdout, /status=incomplete/);
   assert.equal(stateOf(f).claims[0].phase, "unknown");
   const again = f.run(); success(again);
   const questions = stateOf(f).questions.filter((question) => question.id === `claim-${claim.id.slice(0, 12)}`);
   assert.equal(questions.length, 1, "重跑不重複登記");
   assert.equal(questions[0].status, "open");
+});
+
+test("the handoff that launched this very pane is confirmed by its verified commander, not asked about", (t) => {
+  const f = fixture(t);
+  claimedTask(f, { successorPane: "w1:p1" });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 未確認交棒：ok（0 筆，已確認 1 筆接到本分頁的）/);
+  const claim = stateOf(f).claims[0];
+  assert.equal(claim.phase, "confirmed");
+  assert.deepEqual(claim.successor, { host: "herdr", id: "session-one" });
+  assert.equal(stateOf(f).questions.length, 0);
+});
+test("a handoff requested minutes ago is still being confirmed: no void, no question, no hold", (t) => {
+  const f = fixture(t, { labels: ["別的分頁"] });
+  claimedTask(f, { successorPane: "w1:p50", hoursAgo: 0.1 });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 未確認交棒：ok（0 筆，另 1 筆剛送出、還在確認/);
+  assert.equal(stateOf(f).claims[0].phase, "unknown");
+  assert.equal(stateOf(f).questions.length, 0);
+});
+test("a worker chain's claim is left to its own lapse, not voided by the takeover", (t) => {
+  const f = fixture(t);
+  claimedTask(f, { role: "worker:a" });
+  const result = f.run(); success(result);
+  assert.equal(stateOf(f).claims[0].phase, "unknown");
+  assert.match(result.stdout, /- 未確認交棒：1 筆；.*worker:a 第 3 代/);
 });

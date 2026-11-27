@@ -87,3 +87,28 @@ test("rollingNote 讀不到任務狀態時照樣產出", () => {
   assert.match(text, /讀不到任務狀態/);
   assert.match(text, /## Morgan 最後一句原話\n\n（找不到）/);
 });
+
+test("正式交接寫在最後一回合時優先於隨後才更新的滾動交接；更早的正式交接讓位", (t) => {
+  const w = world(t);
+  const formal = path.join(w.notes, "handoff-v3.md"), rolling = path.join(w.notes, "handoff-rolling.md");
+  const turn = new Date(Date.now() - 300_000);
+  fs.writeFileSync(rolling, `# 滾動交接\n<!-- turn-start: ${turn.toISOString()} -->\n`);
+  fs.utimesSync(formal, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  assert.equal(latestHandoff(w.notes).kind, "formal", "最後一回合裡寫的正式交接");
+  fs.utimesSync(formal, new Date(Date.now() - 600_000), new Date(Date.now() - 600_000));
+  assert.equal(latestHandoff(w.notes).kind, "rolling", "之後又做了幾回合");
+});
+
+test("Stop hook 的真實順序：這回合寫了正式交接，接著滾動交接更新，開下一任仍讀正式那份；內容沒變不重寫", (t) => {
+  const w = world(t);
+  const at = new Date().toISOString();
+  fs.appendFileSync(w.transcript, JSON.stringify({ type: "user", uuid: "u2", timestamp: at, message: { role: "user", content: "寫交接文件" } }) + "\n");
+  fs.writeFileSync(path.join(w.notes, "handoff-v4.md"), "# v4\n");
+  assert.equal(w.stop().status, 0);
+  const rolling = path.join(w.notes, "handoff-rolling.md");
+  assert.match(fs.readFileSync(rolling, "utf8"), new RegExp(`<!-- turn-start: ${at.replace(/[.]/g, "\\.")} -->`));
+  assert.deepEqual([latestHandoff(w.notes).kind, path.basename(latestHandoff(w.notes).file)], ["formal", "handoff-v4.md"]);
+  const mtime = fs.statSync(rolling).mtimeMs;
+  assert.equal(w.stop().status, 0);
+  assert.equal(fs.statSync(rolling).mtimeMs, mtime, "只有時間不同就不重寫");
+});

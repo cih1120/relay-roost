@@ -198,14 +198,35 @@ export function unsettledClaims(state) {
  * Voids an unsettled claim whose successor the caller saw gone, on the word of a source proven to be the current
  * commander. `reason` says what was observed; it takes the place of an authorisation the way a lapse does.
  */
-export function voidVacantClaim(root, id, actor, reason) {
+const sameObservation = (claim, seen) => !seen || claim.phase === seen.phase && claim.successor?.id === seen.successor?.id && claim.hostIds?.successorPane === seen.hostIds?.successorPane;
+export function voidVacantClaim(root, id, actor, reason, seen = null) {
   return mutate(root, actor, (state) => {
     const claim = state.claims.find((entry) => entry.id === id);
-    if (!claim || !unsettledClaims(state).includes(claim)) return { result: null };
+    // The vacancy was judged on the claim as it was then; a claim that moved since is judged again next time.
+    if (!claim || !unsettledClaims(state).includes(claim) || !sameObservation(claim, seen)) return { result: null };
     return { commandId: `claim:${id}:vacant`, apply(next, now) {
       const row = next.claims.find((entry) => entry.id === id);
       row.phase = "void"; row.voidedAt = now; row.voidedBy = actor; row.reason = reason; row.lapsed = reason;
       delete row.nextAction;
+      return row;
+    } };
+  });
+}
+
+/**
+ * Settles an unsettled claim whose recorded successor pane is the one the asking session runs in, the asking session
+ * proven the current commander there: the launch reached it, only its confirmation was lost.
+ */
+export function confirmBySuccessor(root, id, successor, seen) {
+  return mutate(root, successor, (state) => {
+    const claim = state.claims.find((entry) => entry.id === id);
+    if (!claim || !unsettledClaims(state).includes(claim) || !sameObservation(claim, seen)) return { result: null };
+    if (claim.successor && !sameIdentity(claim.successor, successor)) return { result: null };
+    return { commandId: `claim:${id}:successor`, apply(next, now) {
+      const row = next.claims.find((entry) => entry.id === id);
+      row.successor = successor; row.phase = "confirmed"; row.confirmedAt = now;
+      delete row.nextAction;
+      row.reconciled = { action: "confirm", at: now, by: successor, evidence: `目的分頁 ${row.hostIds?.successorPane} 上現任總指揮 ${successor.id} 核對通過`, promptAt: now };
       return row;
     } };
   });

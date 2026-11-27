@@ -9,6 +9,8 @@ export const CLOSED_DAYS = 14;
 export const OWN_DAYS = 30;
 export const NO_STATE_DAYS = 30;
 export const ROUNDS_KEEP = 3;
+// A superseded round still being looked at (a review in progress) stays until it has sat this long.
+export const ROUND_IDLE_DAYS = 3;
 export const PRUNE_DAYS = 14;
 export const AUDIT_ROTATE_BYTES = 10 * 1048576;
 const AUDIT_FILE = "herdr-audit.jsonl";
@@ -20,6 +22,7 @@ const KEEP = /keep/i;
 const PROTECTED_FILE = [/^readme/i, /^policy\.md$/i, /^decision-notes.*\.md$/i, /^decisions\.md$/i, /^handoff-v/i, KEEP];
 const PROTECTED_DIR = [/^history$/i, KEEP];
 const ROUND = /^(.+)-(\d+)$/;
+const VENDORED = new Set([".git", "node_modules"]);
 
 export const mib = (bytes) => `${(bytes / 1048576).toFixed(1)} MiB`;
 const within = (root, target) => target === root || target.startsWith(root + path.sep);
@@ -188,12 +191,16 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     claimed.add(round);
     if (guard) { skip(round, guard); return; }
     if (unsure()) { skip(round, unsure()); return; }
+    const idle = Math.floor((now - newestMtime(round)) / DAY);
+    if (idle < ROUND_IDLE_DAYS) { skip(round, `被取代的輪次，但最近 ${Math.max(0, idle)} 天內有更動`); return; }
     const files = [];
     const collect = (current, inherited) => {
-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      let entries;
+      try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { files.push({ full: current, reason: "讀不到" }); return; }
+      for (const entry of entries) {
         const full = path.join(current, entry.name);
         if (entry.isSymbolicLink()) { files.push({ full, reason: "符號連結" }); continue; }
-        if (entry.isDirectory()) { collect(full, inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null)); continue; }
+        if (entry.isDirectory()) { collect(full, inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : VENDORED.has(entry.name) ? "版本庫或套件目錄" : null)); continue; }
         if (!entry.isFile()) continue;
         const reason = inherited ?? (PROTECTED_FILE.some((re) => re.test(entry.name)) ? "保護檔名" : /\.md$/i.test(entry.name) ? "Markdown 文件" : referenced(full) ? "任務狀態引用" : null);
         files.push({ full, reason });
@@ -211,7 +218,8 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
     const series = new Map();
     for (const entry of entries) {
       const match = entry.isDirectory() && !PROFILE.test(entry.name) ? ROUND.exec(entry.name) : null;
-      if (match) series.set(match[1], [...(series.get(match[1]) ?? []), { entry, n: Number(match[2]) }]);
+      // `2026-11-01` is a date, not round 1 of `2026-11`: a series name needs something other than digits and dashes.
+      if (match && /[^\d-]/.test(match[1])) series.set(match[1], [...(series.get(match[1]) ?? []), { entry, n: Number(match[2]) }]);
     }
     const old = new Set();
     for (const rounds of series.values()) {
@@ -223,7 +231,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
       }
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || old.has(entry.name) || PROFILE.test(entry.name)) continue;
+      if (!entry.isDirectory() || old.has(entry.name) || PROFILE.test(entry.name) || VENDORED.has(entry.name)) continue;
       const inner = guard ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null);
       if (!inner) sweepRounds(path.join(current, entry.name), null);
     }
@@ -465,14 +473,20 @@ export function planTrashPrune({ env = process.env, now = Date.now(), days = PRU
 export function applyTrashPrune({ env = process.env, now = Date.now() } = {}) {
   const deleted = [], failed = [];
   for (const batch of planTrashPrune({ env, now }).batches) {
+    // The manifest says the batch is gone before it goes, so a restore never reports "not found" for a deleted batch.
+    let before = null;
     try {
-      fs.rmSync(batch.root, { recursive: true });
-      const manifest = JSON.parse(fs.readFileSync(manifestFile(batch.id, env), "utf8"));
+      before = fs.readFileSync(manifestFile(batch.id, env), "utf8");
+      const manifest = JSON.parse(before);
       for (const entry of manifest.entries) if (entry.state === "moved" && !entry.restored) entry.pruned = true;
       manifest.prunedAt = new Date(now).toISOString();
       writeManifest(manifest, env);
+      fs.rmSync(batch.root, { recursive: true });
       deleted.push(batch);
-    } catch (error) { failed.push({ id: batch.id, root: batch.root, why: error.message }); }
+    } catch (error) {
+      if (before !== null && fs.existsSync(batch.root)) { try { writeManifest(JSON.parse(before), env); } catch {} }
+      failed.push({ id: batch.id, root: batch.root, why: error.message });
+    }
   }
   return { deleted, failed, files: deleted.reduce((n, b) => n + b.files, 0), bytes: deleted.reduce((n, b) => n + b.bytes, 0) };
 }

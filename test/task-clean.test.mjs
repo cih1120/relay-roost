@@ -32,6 +32,18 @@ function fixture(t) {
 }
 const touch = (file, days) => { const at = new Date(NOW - days * 86400000); fs.utimesSync(file, at, at); };
 const rels = (plan) => plan.candidates.map((c) => c.rel).sort();
+// Superseded rounds wait ROUND_IDLE_DAYS; files a test just wrote into a numbered round are aged past that.
+function ageRounds(f, days = 5) {
+  const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+    else if (/-\d+(\/|$)/.test(path.relative(f.task, full)) && fs.lstatSync(full).mtimeMs > NOW - 3 * 86400000) {
+      const at = new Date(NOW - days * 86400000);
+      if (entry.isSymbolicLink()) fs.lutimesSync(full, at, at); else touch(full, days);
+    }
+  } };
+  walk(path.join(f.task, "lines"));
+}
 
 test("只有結案滿 14 天的工作線，其截圖、日誌與瀏覽器 profile 是候選", (t) => {
   const f = fixture(t);
@@ -253,9 +265,11 @@ test("--approve 後每 7 天實際清一次，下一則訊息寫明數量、大�
   const { cleanupTick, readCleanupState } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
   const f = fixture(t);
   const file = f.put("lines/old/a.png", "x");
-  const approve = spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env });
+  const approve = spawnSync(process.execPath, [consolePath, "task-clean", "--approve", "--prune"], { encoding: "utf8", env: f.env });
   assert.equal(approve.status, 0);
+  assert.match(approve.stdout, /也同意永久刪除/);
   assert.equal(readCleanupState(f.env).approved, true);
+  assert.equal(readCleanupState(f.env).pruneApproved, true);
   const lines = cleanupTick({ task: f.task, env: f.env, now: NOW });
   assert.equal(lines.length, 1);
   const id = lines[0].match(/清單 (\S+?)（/)[1];
@@ -565,6 +579,7 @@ test("D1：未結案或仍活躍的資料夾裡 <名稱>-<N> 輪次只留最新 
   for (const n of [1, 2, 3, 4]) touch(f.put(`lines/busy/shots-${n}/a.png`), 90);
   touch(f.put("lines/busy/new.txt"), 1);
   for (const n of [1, 2, 3, 4]) touch(f.put(`lines/fresh/shots-${n}/a.png`), 90);
+  ageRounds(f);
   const plan = planTaskClean({ dir: f.task, now: NOW });
   assert.deepEqual(rels(plan), ["lines/busy/shots-1", "lines/open/build-1", "lines/open/shots-2", "lines/open/shots-9"]);
   assert.ok(plan.candidates.every((c) => c.kind === "round-dir" && c.why === "被取代的輪次（保留最新 3 輪）"));
@@ -588,6 +603,7 @@ test("D1 保護：舊輪次裡的 keep、被引用、README、md、符號連結�
   const state = JSON.parse(fs.readFileSync(f.task + "/task-state.json", "utf8"));
   state.reports = [{ id: "r", evidence: ["lines/open/shots-1/sub/state-ref.png"] }];
   fs.writeFileSync(f.task + "/task-state.json", JSON.stringify(state));
+  ageRounds(f);
   const plan = planTaskClean({ dir: f.task, now: NOW });
   assert.deepEqual(rels(plan), ["lines/open/shots-1/plain.png", "lines/open/shots-3"]);
   const skipped = Object.fromEntries(plan.protectedSkipped.map((p) => [p.rel, p.why]));
@@ -608,6 +624,7 @@ test("D1 保護：路徑含 keep 的舊輪次整輪保留，且仍佔最新 3 �
   for (const n of [1, 2, 3, 4, 5]) f.put(`lines/open/shots-${n}/a.png`);
   f.put("lines/open/shots-9-keep/a.png");
   f.put("lines/open/keep-7/a.png"); f.put("lines/open/keep-8/a.png"); f.put("lines/open/keep-9/a.png"); f.put("lines/open/keep-10/a.png");
+  ageRounds(f);
   const plan = planTaskClean({ dir: f.task, now: NOW });
   assert.deepEqual(rels(plan), ["lines/open/shots-1", "lines/open/shots-2"]);
   assert.equal(plan.protectedSkipped.find((p) => p.rel === "lines/open/keep-7").why, "保護目錄");
@@ -617,6 +634,7 @@ test("D1 保護：引用文件過大讀不完時，舊輪次整輪保護", (t) =
   const f = fixture(t);
   for (const n of [1, 2, 3, 4]) f.put(`lines/open/shots-${n}/a.png`);
   f.put("lines/other/huge.md", "x".repeat(4 * 1048576 + 1));
+  ageRounds(f);
   const plan = planTaskClean({ dir: f.task, now: NOW });
   assert.deepEqual(rels(plan), []);
   assert.match(plan.protectedSkipped.find((p) => p.rel === "lines/open/shots-1").why, /整批保護/);
@@ -713,11 +731,36 @@ test("D5：watcher 每週的已同意清理也永久刪除過期批次；未同�
   f.put("lines/old/a.png");
   const old = applyClean(planTaskClean({ dir: f.task, now: NOW }), { env: f.env, now: NOW - 20 * 86400000 });
   const first = cleanupTick({ task: f.task, env: f.env, now: NOW });
-  assert.match(first[0], /^清理預覽：0 個檔、0\.0 MiB，另有 1 批超過 14 天的垃圾桶清理會永久刪除，說好才會開始自動清理/);
+  assert.match(first[0], /^清理預覽：0 個檔、0\.0 MiB，說好才會開始自動清理.*；另有 1 批超過 14 天的垃圾桶清理，要自動永久刪除須另外同意/);
   assert.ok(fs.existsSync(old.trashRoot));
-  assert.equal(spawnSync(process.execPath, [consolePath, "task-clean", "--approve"], { encoding: "utf8", env: f.env }).status, 0);
+  assert.equal(spawnSync(process.execPath, [consolePath, "task-clean", "--approve", "--prune"], { encoding: "utf8", env: f.env }).status, 0);
   const lines = cleanupTick({ task: f.task, env: f.env, now: NOW + 2 * 86400000 });
   assert.match(lines[0], /^\[清理\] 已永久刪除 1 批超過 14 天的垃圾桶清理/);
   assert.ok(!fs.existsSync(old.trashRoot));
   assert.equal(readCleanupState(f.env).lastPrune.batches, 1);
+});
+
+test("輪次：最近 3 天內動過的舊輪次先留著；日期命名的資料夾不算輪次", (t) => {
+  const f = fixture(t);
+  for (const n of [1, 2, 3, 4]) f.put(`lines/open/shots-${n}/a.png`);
+  for (const day of ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"]) f.put(`lines/open/${day}/a.png`);
+  const fresh = planTaskClean({ dir: f.task, now: NOW });
+  assert.deepEqual(rels(fresh), []);
+  assert.match(fresh.protectedSkipped.find((p) => p.rel === "lines/open/shots-1")?.why ?? "", /最近 0 天內有更動/);
+  ageRounds(f);
+  assert.deepEqual(rels(planTaskClean({ dir: f.task, now: NOW })), ["lines/open/shots-1"]);
+});
+
+test("只用 --approve 同意搬垃圾桶時，watcher 不會永久刪除過期批次，只提醒要另外同意", async (t) => {
+  const { cleanupTick, approveCleanup } = await import("../skills/worktree-console/scripts/task-clean-schedule.mjs");
+  const f = fixture(t);
+  f.put("lines/old/a.png", "x");
+  approveCleanup({ env: f.env, now: NOW - 1000 });
+  const first = cleanupTick({ task: f.task, env: f.env, now: NOW });
+  const id = first[0].match(/清單 (\S+?)（/)[1];
+  const batch = path.join(f.env.WORKTREE_CONSOLE_TRASH_DIR, `worktree-console-clean-${id}`);
+  assert.ok(fs.existsSync(batch));
+  const later = cleanupTick({ task: f.task, env: f.env, now: NOW + 16 * 86400000 });
+  assert.ok(fs.existsSync(batch), "沒另外同意就不刪");
+  assert.ok(later.some((line) => /要自動永久刪除須另外同意（console\.mjs task-clean --approve --prune）/.test(line)), later.join("\n"));
 });

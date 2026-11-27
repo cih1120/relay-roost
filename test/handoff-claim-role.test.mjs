@@ -332,3 +332,21 @@ test("訪談轉執行從 worker 來源交棒時走該線 claim，不撞總指揮
   assert.equal(w.hostState().panes.some((pane) => pane.pane_id === workers.a.pane), false, "訪談來源分頁已關");
   assert.equal(tabCreates(w.calls()), 1);
 });
+
+test("現任總指揮就是那筆未確認交棒的接手者（原來源沒來得及確認就停了）：直接確認並接下一代", async (t) => {
+  const w = world(t);
+  const saved = readTask(w.state);
+  Object.assign(saved.claims[0].hostIds, { successorPane: commander.pane });
+  saved.claims[0].handoffRequest.requestedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  fs.writeFileSync(path.join(w.state, "task-state.json"), JSON.stringify(saved));
+  const file = w.transcript(commander, { message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } });
+  const done = w.handOff(commander, file, w.root);
+  assert.doesNotMatch(done.stdout, /自動交棒失敗/, done.stdout);
+  const claims = readTask(w.state).claims;
+  const old = claims.find((claim) => claim.generation === 6);
+  assert.equal(old.phase, "confirmed");
+  assert.deepEqual(old.successor, { host: "herdr", id: commander.session });
+  assert.equal(old.reconciled.action, "confirm");
+  assert.equal(claims.find((claim) => claim.generation === 7).phase, "confirmed");
+  assert.equal(readTask(w.state).questions.length, 0);
+});

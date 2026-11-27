@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readTask, withTaskLock, fail } from "./task-store.mjs";
-import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity, unsettledClaims, voidVacantClaim } from "./task-claims.mjs";
+import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity, unsettledClaims, voidVacantClaim, confirmBySuccessor } from "./task-claims.mjs";
 import { currentCommander, herdrKey, normalize, readCommanderScope, taskIdentity } from "./commander-scope.mjs";
 import { protectOwnerRuns } from "./task-runs.mjs";
 import { executeTaskCommand } from "./task-commands.mjs";
@@ -65,24 +65,40 @@ const paneOf = (snapshot, ids) => (snapshot.panes ?? []).find((pane) => ids.succ
  * Why an unsettled claim has nobody left to confirm it: on the herdr server the claim names, its successor pane is gone
  * and its successor session (when one was recorded) runs in no pane. Null when that cannot be seen.
  */
+const sameServer = (claim, env) => claim.owner?.host === "herdr" && (claim.hostIds?.socket ?? null) === (env.HERDR_SOCKET_PATH ?? "") && (claim.hostIds?.scope ?? null) === (env.HERDR_SESSION ?? "");
+export const settling = (claim, now = Date.now()) => {
+  const asked = Date.parse(claim.handoffRequest?.requestedAt);
+  return !Number.isFinite(asked) || now - asked < VACANT_GRACE_MS;
+};
+/** This session is the claim's successor: it runs in the pane the claim launched, on the same herdr server. */
+export const isSuccessorHere = (claim, pane, session, env = process.env) => sameServer(claim, env)
+  && (claim.hostIds?.successorPane === pane || claim.successor?.id === session);
+
 export function vacantReason(claim, snapshot, now = Date.now(), env = process.env) {
   const ids = claim.hostIds ?? {};
-  if (!snapshot || claim.owner?.host !== "herdr" || ids.socket !== (env.HERDR_SOCKET_PATH ?? "") || ids.scope !== (env.HERDR_SESSION ?? "")) return null;
-  const asked = Date.parse(claim.handoffRequest?.requestedAt);
-  if (!Number.isFinite(asked) || now - asked < VACANT_GRACE_MS) return null;
+  if (!snapshot || !sameServer(claim, env)) return null;
+  if (settling(claim, now)) return null;
   if (paneOf(snapshot, ids)) return null;
   if (claim.successor && (snapshot.agents ?? []).some((agent) => agent.agent_session?.value === claim.successor.id)) return null;
   return VACANT_REASON;
 }
 
-/** Voids every unsettled claim of the task whose successor is gone; the caller has proven `actor` the current commander. */
-export function voidVacantClaims(root, actor, snapshot, env = process.env) {
-  const voided = [];
-  for (const claim of unsettledClaims(readTask(root))) {
+/**
+ * Settles what a proven current commander can on the commander chain: a claim whose successor is gone is voided, one
+ * launched into this commander's own pane is confirmed. Worker chains lapse on their own (`lapsedWorkerClaim`).
+ */
+export function settleCommanderClaims(root, actor, pane, snapshot, env = process.env) {
+  const settled = [];
+  for (const claim of unsettledClaims(readTask(root)).filter((entry) => entry.role === "commander")) {
+    // The source confirms its own launch (after /goal, up to ten minutes); only a claim past that is the successor's to settle.
+    if (isSuccessorHere(claim, pane, actor.id, env)) {
+      if (!settling(claim) && confirmBySuccessor(root, claim.id, actor, claim)) settled.push({ claim, action: "confirm" });
+      continue;
+    }
     const reason = vacantReason(claim, snapshot, Date.now(), env);
-    if (reason && voidVacantClaim(root, claim.id, actor, reason)) voided.push({ claim, reason });
+    if (reason && voidVacantClaim(root, claim.id, actor, reason, claim)) settled.push({ claim, action: "void", reason });
   }
-  return voided;
+  return settled;
 }
 
 export const claimQuestionId = (claim) => `claim-${claim.id.slice(0, 12)}`;
@@ -93,6 +109,10 @@ const CONSOLE = fileURLToPath(new URL("./console.mjs", import.meta.url));
  * refusal shown to the blocked session alone was left unresolved five times. Returns the question id, or null.
  */
 export function fileClaimQuestion(root, claim, actor, message) {
+  return claimQuestion(root, claim, actor, message)?.id ?? null;
+}
+/** The claim's question as filed: `{id, status, answer}`; null when it could not be filed. */
+export function claimQuestion(root, claim, actor, message) {
   const id = claimQuestionId(claim);
   const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
   const cli = `node ${quoted(CONSOLE)} task`;
@@ -102,10 +122,10 @@ export function fileClaimQuestion(root, claim, actor, message) {
   try {
     const state = readTask(root);
     const existing = state.questions.find((question) => question.id === id);
-    if (existing) return existing.status === "open" ? id : null;
+    if (existing) return { id, status: existing.status, answer: existing.answer ?? null };
     executeTaskCommand(root, "question ask", { commandId: `claim-question:${claim.id}`, expectedRevision: state.revision, actor,
       data: { id, text: "未確認的交棒：作廢還是先查？", options: ["作廢", "先查接手紀錄"], sourceRef: source } });
-    return id;
+    return { id, status: "open", answer: null };
   } catch { return null; }
 }
 
@@ -122,10 +142,11 @@ export function beginTaskHandoff(root, owner, requestId, hostIds, role = "comman
   } catch (error) {
     const pending = error.pendingClaim;
     if (!pending) throw error;
-    // The current commander may clear a claim nobody is left to confirm, then hand off on the next generation.
+    // The current commander settles a claim nobody else can: launched into its own pane (confirm), or into a pane now gone (void).
     if (role === "commander" && owner.host === "herdr" && provenCommander(root, owner, hostIds)) {
+      if (isSuccessorHere(pending, hostIds.pane, owner.id) && !settling(pending) && confirmBySuccessor(root, pending.id, owner, pending)) return { root, owner, ...reserveCommanderHandoff(root, request, prove), settled: { claim: pending.id, action: "confirm" } };
       const reason = vacantReason(pending, herdrSnapshot());
-      if (reason && voidVacantClaim(root, pending.id, owner, reason)) return { root, owner, ...reserveCommanderHandoff(root, request, prove), vacated: { claim: pending.id, reason } };
+      if (reason && voidVacantClaim(root, pending.id, owner, reason, pending)) return { root, owner, ...reserveCommanderHandoff(root, request, prove), settled: { claim: pending.id, action: "void", reason } };
     }
     const question = fileClaimQuestion(root, pending, owner, error.message);
     if (question) error.message += `。已登記待決題 ${question}（未確認的交棒：作廢還是先查？），Morgan 答了照答案 reconcile`;

@@ -20,20 +20,38 @@ function newestHandoff(folder) {
  * Where a task's handoff documents live: the notes folder whose README names this task's state folder (the one with the
  * newest handoff-v<N>.md when several do), else the bound folder itself.
  */
-export function handoffFolder(task, env = process.env) {
+export function handoffFolder(task, env = process.env, cacheFile = null) {
   const id = taskIdentity(task, env);
+  // Scanning every launch receipt each turn grows with them; a cached answer is kept while it still names this task.
+  const cache = cacheFile ? (() => { try { return JSON.parse(fs.readFileSync(cacheFile, "utf8")); } catch { return {}; } })() : null;
+  const cached = cache?.[task];
+  if (cached && cached !== task && fs.existsSync(cached) && taskIdentity(cached, env) === id) return cached;
+  const found = scanFolder(task, id, env);
+  if (cache && found !== task) { try { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, JSON.stringify({ ...cache, [task]: found })); } catch {} }
+  return found;
+}
+function scanFolder(task, id, env) {
   const folders = [task, ...noteFolderCandidates(env).filter((folder) => folder !== task && fs.existsSync(path.join(folder, "README.md")) && taskIdentity(folder, env) === id)];
   return folders.map((folder) => ({ folder, version: newestHandoff(folder)?.version ?? 0, notes: folder !== task || !fs.existsSync(path.join(folder, "task-state.json")) }))
     .sort((a, b) => b.version - a.version || Number(b.notes) - Number(a.notes))[0].folder;
 }
 
-/** The newer of the folder's newest formal handoff and its rolling one, by modification time; null when neither exists. */
+const TURN = /^<!-- turn-start: (\S+) -->$/m;
+/**
+ * The handoff a successor should read: the formal one when it was written in or after the rolling note's last turn
+ * (the Stop hook rewrites the rolling note right after the turn that wrote it), else the newer of the two.
+ */
 export function latestHandoff(folder) {
   const stat = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return null; } };
   const formal = newestHandoff(folder);
   const rolling = path.join(folder, ROLLING_NAME);
-  const options = [formal && { file: formal.file, kind: "formal", at: stat(formal.file) }, { file: rolling, kind: "rolling", at: stat(rolling) }].filter((entry) => entry && entry.at !== null);
-  return options.sort((a, b) => b.at - a.at)[0] ?? null;
+  const formalAt = formal ? stat(formal.file) : null, rollingAt = stat(rolling);
+  if (formalAt === null && rollingAt === null) return null;
+  if (rollingAt === null) return { file: formal.file, kind: "formal", at: formalAt };
+  let turn = NaN;
+  try { turn = Date.parse(TURN.exec(fs.readFileSync(rolling, "utf8"))?.[1]); } catch {}
+  if (formalAt !== null && (formalAt >= rollingAt || formalAt >= turn)) return { file: formal.file, kind: "formal", at: formalAt };
+  return { file: rolling, kind: "rolling", at: rollingAt };
 }
 
 // What Morgan last typed: a prompt, or text queued while the session was busy (recorded as a queue-operation, not a user entry).
@@ -48,6 +66,12 @@ function lastWords(entries) {
   }
   return null;
 }
+// When the last turn began: its prompt, real or automatic.
+function turnStart(entries) {
+  const prompt = entries.findLast((e) => e.type === "user" && !e.isMeta && !e.isSidechain && !(Array.isArray(e.message?.content) && e.message.content.some((p) => p.type === "tool_result")));
+  const at = Date.parse(prompt?.timestamp);
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
 
 export function rollingNote({ entries, cwd, task, session, pane, transcript, now = new Date() }) {
   let state = null;
@@ -56,6 +80,7 @@ export function rollingNote({ entries, cwd, task, session, pane, transcript, now
   const words = lastWords(entries);
   return [
     "# 滾動交接（hook 每回合結束自動更新，沒有經過模型）",
+    ...(turnStart(entries) ? [`<!-- turn-start: ${turnStart(entries)} -->`] : []),
     "",
     "總指揮突然停下（閒置、當機、額度用完）時用這份接手；正式交接（handoff-v<N>.md）比這份新時以正式的為準。內容是機械擷取，細節以對話原文與任務現況為準。",
     "",
@@ -84,12 +109,17 @@ export function rollingNote({ entries, cwd, task, session, pane, transcript, now
   ].join("\n");
 }
 
-/** Rewrites the task's handoff-rolling.md for a bound commander's stop; returns the path written. */
-export function refreshRolling({ entries, cwd, task, session, pane, transcript, env = process.env }) {
-  const file = path.join(handoffFolder(task, env), ROLLING_NAME);
+const STAMP = /^- 更新時間：.*$/m;
+/** Rewrites the task's handoff-rolling.md for a bound commander's stop, only when more than its clock changed; returns the path. */
+export function refreshRolling({ entries, cwd, task, session, pane, transcript, env = process.env, cacheFile = null }) {
+  const file = path.join(handoffFolder(task, env, cacheFile), ROLLING_NAME);
+  const text = rollingNote({ entries, cwd, task, session, pane, transcript });
+  let before = null;
+  try { before = fs.readFileSync(file, "utf8"); } catch {}
+  if (before !== null && before.replace(STAMP, "") === text.replace(STAMP, "")) return file;
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tmp, rollingNote({ entries, cwd, task, session, pane, transcript }), { flag: "wx" });
+    fs.writeFileSync(tmp, text, { flag: "wx" });
     fs.renameSync(tmp, file);
   } finally { fs.rmSync(tmp, { force: true }); }
   return file;

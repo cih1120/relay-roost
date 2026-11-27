@@ -10,7 +10,7 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
   }
   if (values.approve) {
     const preview = readCleanupState(env).lastPreview;
-    try { approveCleanup({ env, tries: Number(env.TASK_CLEAN_APPROVE_TRIES) || 40 }); }
+    try { approveCleanup({ env, tries: Number(env.TASK_CLEAN_APPROVE_TRIES) || 40, prune: !!values.prune }); }
     catch (error) {
       if (error.code !== "LOCKED") throw error;
       out("清理正在進行，稍後再按一次");
@@ -20,6 +20,7 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
       ? `最近一次預覽（${preview.at}）：${preview.files} 個檔、${mib(preview.bytes)}；同意後每次實際清的以當時重新規劃為準。`
       : "還沒有預覽紀錄：先跑 console.mjs task-clean 看內容，再決定是否同意。");
     out("已同意自動清理：watcher 之後每 7 天把符合規則的檔案搬到垃圾桶，並回報清單編號。");
+    out(values.prune ? "也同意永久刪除：垃圾桶裡本工具搬進去超過 14 天的批次會在同一輪刪掉，刪了無法還原。" : "垃圾桶裡超過 14 天的批次不會自動永久刪除；要的話另跑 console.mjs task-clean --approve --prune。");
     return 0;
   }
   if (values.own) {
