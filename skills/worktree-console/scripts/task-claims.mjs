@@ -37,7 +37,7 @@ export function reserveCommanderHandoff(root, request, prove) {
 const PENDING = { active: "保留中", launching: "啟動中", launched: "已啟動待確認", unknown: "結果未確認" };
 
 // An unconfirmed claim holds its generation until reconciled; name it and what to check instead of a bare refusal.
-function pendingClaim(claim) {
+export function pendingClaim(claim) {
   const ids = claim.hostIds ?? {};
   const chain = claim.role === "commander" ? "總指揮" : claim.role.startsWith("worker:") ? `工作線 ${claim.role.slice(7)}` : claim.role;
   return `交棒來源身分不符：${chain}第 ${claim.generation} 代交棒（claim ${claim.id}）${PENDING[claim.phase] ?? claim.phase}，`
@@ -59,7 +59,10 @@ function reserveHandoff(root, { role = "commander", sourceGeneration = 0, owner,
     const id = existing?.id ?? claimKey(state.taskId, role, sourceGeneration);
     if (existing?.phase === "void") fail("CLAIM_VOID", `第 ${existing.generation} 代交棒（claim ${existing.id}）已作廢，不可重播；須由通過現任證明的來源保留下一代`);
     if (existing) {
-      if (!sameIdentity(existing.owner, owner)) fail("OWNER_MISMATCH", existing.phase === "confirmed" ? "交棒來源身分不符" : pendingClaim(existing));
+      if (!sameIdentity(existing.owner, owner)) {
+        if (existing.phase === "confirmed") fail("OWNER_MISMATCH", "交棒來源身分不符");
+        throw Object.assign(new Error(pendingClaim(existing)), { code: "OWNER_MISMATCH", pendingClaim: existing });
+      }
       if (existing.phase !== "active") return { result: { claim: existing, launch: false, replay: true } };
     }
     checkQueueOwner(state, owner);
@@ -183,6 +186,29 @@ function confirmFromTranscript(claim, chain, evidence, now, actor) {
   delete claim.nextAction;
   claim.reconciled = { action: "confirm", at: now, by: actor, evidence, promptAt: prompt.timestamp, match };
   return { id: claim.id, phase: claim.phase, successor, match };
+}
+
+/** The newest claim of each chain that is neither confirmed nor void: every later handoff on that chain waits on it. */
+export function unsettledClaims(state) {
+  return (state.claims ?? []).filter((claim) => !["confirmed", "void"].includes(claim.phase)
+    && claim.generation === Math.max(...state.claims.filter((entry) => entry.role === claim.role).map((entry) => entry.generation)));
+}
+
+/**
+ * Voids an unsettled claim whose successor the caller saw gone, on the word of a source proven to be the current
+ * commander. `reason` says what was observed; it takes the place of an authorisation the way a lapse does.
+ */
+export function voidVacantClaim(root, id, actor, reason) {
+  return mutate(root, actor, (state) => {
+    const claim = state.claims.find((entry) => entry.id === id);
+    if (!claim || !unsettledClaims(state).includes(claim)) return { result: null };
+    return { commandId: `claim:${id}:vacant`, apply(next, now) {
+      const row = next.claims.find((entry) => entry.id === id);
+      row.phase = "void"; row.voidedAt = now; row.voidedBy = actor; row.reason = reason; row.lapsed = reason;
+      delete row.nextAction;
+      return row;
+    } };
+  });
 }
 
 export const WORKER_CLAIM_LAPSE_MS = 6 * 3_600_000;

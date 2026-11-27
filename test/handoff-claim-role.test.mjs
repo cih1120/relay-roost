@@ -191,6 +191,69 @@ test("總指揮綁定有效但上一代 claim 未決：訊息列出 claim、原�
   assert.match(message, /下一步：核對原交棒請求/);
   assert.equal(tabCreates(w.calls()), 0);
   assert.deepEqual(readTask(w.state).claims, [w.staleClaim]);
+  // A claim requested moments ago may still be launching its successor: never voided, put in front of Morgan instead.
+  const id = `claim-${w.staleClaim.id.slice(0, 12)}`;
+  assert.match(message, new RegExp(`已登記待決題 ${id}`));
+  const asked = readTask(w.state).questions.filter((question) => question.id === id);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].status, "open");
+  assert.match(asked[0].sourceRef, new RegExp(`claim reconcile .*--id ${w.staleClaim.id} --void`));
+  assert.match(asked[0].sourceRef, new RegExp(`authorization record .*--scope ${w.staleClaim.id}`));
+});
+
+// The stale claim's handoff asked two hours ago; its successor pane w1:p25 is not in the host snapshot.
+function ageStaleClaim(w, hours = 2) {
+  const saved = readTask(w.state);
+  saved.claims[0].handoffRequest.requestedAt = new Date(Date.now() - hours * 3_600_000).toISOString();
+  fs.writeFileSync(path.join(w.state, "task-state.json"), JSON.stringify(saved));
+  return saved.claims[0];
+}
+
+test("上一代 claim 的目的分頁已不在、現任總指揮核對通過：自動作廢並照常交棒（結帳 11-26/27 卡住五次的情況）", async (t) => {
+  const w = world(t);
+  const stale = ageStaleClaim(w);
+  const file = w.transcript(commander, { message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } });
+  const done = w.handOff(commander, file, w.root);
+  assert.doesNotMatch(done.stdout, /自動交棒失敗/, done.stdout);
+  const claims = readTask(w.state).claims;
+  const voided = claims.find((claim) => claim.id === stale.id);
+  assert.equal(voided.phase, "void");
+  assert.equal(voided.lapsed, "目的分頁已不在，自動作廢");
+  assert.deepEqual(voided.voidedBy, { host: "herdr", id: commander.session });
+  const next = claims.find((claim) => claim.generation === 7);
+  assert.equal(next.supersedes, stale.id);
+  assert.equal(next.phase, "confirmed");
+  assert.equal(tabCreates(w.calls()), 1);
+  assert.equal(readTask(w.state).questions.length, 0, "作廢得掉就不必問 Morgan");
+});
+
+test("目的分頁還在時不自動作廢：擋下、登記一題待決，重跑不重複登記", async (t) => {
+  const w = world(t);
+  ageStaleClaim(w);
+  const host = w.hostState();
+  host.panes.push({ pane_id: "w1:p25", tab_id: "w1:p25-tab", workspace_id: "w1", cwd: w.root, foreground_cwd: w.root, label: "接手中" });
+  fs.writeFileSync(path.join(w.root, "host", "state.json"), JSON.stringify(host));
+  const file = w.transcript(commander, { message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } });
+  const first = JSON.parse(w.handOff(commander, file, w.root).stdout).systemMessage;
+  assert.match(first, /自動交棒失敗：卡在「認領交棒」/);
+  assert.match(first, /已登記待決題 claim-/);
+  const again = w.stop(commander, file, w.root);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(tabCreates(w.calls()), 0);
+  assert.equal(readTask(w.state).claims[0].phase, "unknown");
+  assert.equal(readTask(w.state).questions.length, 1);
+});
+
+test("不是現任總指揮的 session 不能自動作廢別人的 claim", async (t) => {
+  const { beginTaskHandoff } = await import("../skills/worktree-console/scripts/task-handoff.mjs");
+  const w = world(t);
+  ageStaleClaim(w);
+  const saved = Object.fromEntries(["COMMANDER_REGISTRY_DIR", "COMMANDER_RECEIPTS_DIR", "HERDR_BIN", "FAKE_HERDR_DIR", "HERDR_SOCKET_PATH", "HERDR_SESSION"].map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { COMMANDER_REGISTRY_DIR: w.registry, COMMANDER_RECEIPTS_DIR: path.join(w.root, "receipts"), HERDR_BIN: FAKE, FAKE_HERDR_DIR: path.join(w.root, "host"), HERDR_SOCKET_PATH: w.socket, HERDR_SESSION: "test" });
+  t.after(() => { for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : process.env[key] = value; });
+  const impostor = { host: "herdr", id: "impostor" };
+  assert.throws(() => beginTaskHandoff(w.state, impostor, "handoff:impostor", { pane: "w1:x", session: "impostor", socket: w.socket, scope: "test" }), /交棒來源身分不符/);
+  assert.equal(readTask(w.state).claims[0].phase, "unknown");
 });
 
 test("沒有綁定、回條或工作線交棒紀錄的委任 session 不得認領任何 claim", async (t) => {

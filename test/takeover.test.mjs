@@ -36,7 +36,7 @@ test("takeover binds, names the tab and prints a receipt with the next generatio
   const result = f.run(); success(result);
   assert.equal(JSON.parse(fs.readFileSync(f.binding)).task, f.task);
   assert.equal(f.state().panes[0].label, "測試｜總指揮 v8");
-  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=9\/10 owner=2 status=incomplete/);
+  assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=10\/11 owner=2 status=incomplete/);
   assert.match(result.stdout, /現況：ok/);
 });
 test("rerun in the same session keeps the generation and changes nothing", (t) => {
@@ -215,7 +215,7 @@ test("a fresh takeover without the console skill registers the pane, completes a
   finish(f, { panel: "w1:p77" });
   const result = f.run(); success(result);
   assert.match(result.stdout, /- 面板：ok（已登記為中控台；這個分頁的 mod 有在輪詢/);
-  assert.match(result.stdout, /ok=12\/12 owner=0 status=complete/);
+  assert.match(result.stdout, /ok=13\/13 owner=0 status=complete/);
   assert.ok(JSON.parse(fs.readFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "utf8")).includes("w1:p1"));
   assert.equal(focusOf(f).active, true);
   // The watcher and board register a console through isConsoleSession: the receipt is enough there too.
@@ -250,7 +250,7 @@ test("watcher running, session renamed and the panel polled make a complete take
   assert.match(result.stdout, /- 面板：ok（本分頁最近有面板輪詢/);
   assert.match(result.stdout, /- Claude session 名稱：ok/);
   assert.match(result.stdout, /- watcher：ok/);
-  assert.match(result.stdout, /ok=12\/12 owner=0 status=complete/);
+  assert.match(result.stdout, /ok=13\/13 owner=0 status=complete/);
 });
 test("a stale item untouched since this generation's receipt holds the takeover until it is disposed of", (t) => {
   const f = fixture(t);
@@ -301,4 +301,39 @@ test("--locate lists notes folders whose home is here, with their state folder a
   const elsewhere = spawnSync(process.execPath, [script, "takeover", "--locate"], { env: f.env, encoding: "utf8", cwd: f.dir });
   assert.equal(elsewhere.status, 1);
   assert.match(elsewhere.stdout, /找不到/);
+});
+
+// A fork task state holding one commander claim at generation 3 whose handoff asked two hours ago and was never confirmed.
+function claimedTask(f, { successorPane = "w1:p25" } = {}) {
+  const now = new Date().toISOString(), asked = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const owner = { host: "herdr", id: "old-commander" };
+  fs.writeFileSync(path.join(f.task, "task-state.json"), JSON.stringify({ schemaVersion: 1, taskId: "takeover-claims", revision: 0, title: "接手測試", timezone: "Asia/Taipei", createdAt: now, updatedAt: now,
+    items: [], questions: [], decisions: [], authorizations: [], lines: [], runs: [], reports: [], events: [],
+    claims: [{ id: "c".repeat(64), role: "commander", generation: 3, owner, successor: null, phase: "unknown", nextAction: "核對原交棒請求",
+      hostIds: { pane: "w1:p9", session: owner.id, socket: "/fixture/herdr.sock", scope: "fixture", successorPane, launchLabel: "h-cccccccccc" },
+      handoffRequest: { id: "handoff:old-commander", reason: "接續任務", requestedAt: asked, sourceGeneration: 3 } }] }));
+  return JSON.parse(fs.readFileSync(path.join(f.task, "task-state.json"), "utf8")).claims[0];
+}
+const stateOf = (f) => JSON.parse(fs.readFileSync(path.join(f.task, "task-state.json"), "utf8"));
+test("an unconfirmed handoff whose successor pane is gone is voided by the verified commander and the row reads 0", (t) => {
+  const f = fixture(t);
+  const claim = claimedTask(f);
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 未確認交棒：ok（0 筆，已自動作廢 1 筆目的分頁已不在的）/);
+  const after = stateOf(f).claims.find((entry) => entry.id === claim.id);
+  assert.equal(after.phase, "void");
+  assert.equal(after.lapsed, "目的分頁已不在，自動作廢");
+  assert.deepEqual(after.voidedBy, { host: "herdr", id: "session-one" });
+});
+test("an unconfirmed handoff whose successor pane is still open holds the takeover and becomes one question for Morgan", (t) => {
+  const f = fixture(t);
+  const claim = claimedTask(f, { successorPane: "w1:p1" });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- 未確認交棒：1 筆；要你做：.*claim cccccccccccc（commander 第 3 代，目的 pane w1:p1）→ 待決題 claim-cccccccccccc/);
+  assert.match(result.stdout, /status=incomplete/);
+  assert.equal(stateOf(f).claims[0].phase, "unknown");
+  const again = f.run(); success(again);
+  const questions = stateOf(f).questions.filter((question) => question.id === `claim-${claim.id.slice(0, 12)}`);
+  assert.equal(questions.length, 1, "重跑不重複登記");
+  assert.equal(questions[0].status, "open");
 });

@@ -11,6 +11,8 @@ import { bindTask, registryKey, taskFolderReason } from "./task-home.mjs";
 import { commanderReceipt, noteFolderCandidates, readTakeoverReceipts, takeoverReceiptsFile, processStamp, readCommanderScope, scopePaths, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
 import { holdFile, readTask, withTaskLock } from "./task-store.mjs";
 import { staleItems, staleSummary } from "./task-staleness.mjs";
+import { pendingClaim, unsettledClaims } from "./task-claims.mjs";
+import { fileClaimQuestion, voidVacantClaims } from "./task-handoff.mjs";
 import { adoptConsole, consoleHome } from "./lib.mjs";
 import { loadFocus, modsActive, modsActiveIn, pollSeen } from "./focus.mjs";
 import { transcriptOf } from "./cache-idle.mjs";
@@ -292,6 +294,20 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
       if (since === null) return "略過（代數未確認）";
       const left = staleItems(readTask(task)).filter((entry) => entry.cls !== "queued-long" && entry.touchedAt < since);
       return left.length ? `要你做：node ${quote(path.join(scripts, "console.mjs"))} task sweep --dir ${quote(task)}，逐項處置（${left.length} 項：${staleSummary(left)}）` : "ok";
+    });
+    // An unsettled claim blocks every later handoff on its chain; a takeover is not done while one is left.
+    if (!launch) step("未確認交棒", () => {
+      if (!fs.existsSync(path.join(task, "task-state.json"))) return "略過（Markdown 任務）";
+      const actor = { host: "herdr", id: session };
+      const voided = verified ? voidVacantClaims(task, actor, snapshot(), env) : [];
+      const auto = voided.length ? `，已自動作廢 ${voided.length} 筆目的分頁已不在的` : "";
+      const left = unsettledClaims(readTask(task));
+      if (!left.length) return `ok（0 筆${auto}）`;
+      const listed = left.map((claim) => {
+        const question = fileClaimQuestion(task, claim, actor, pendingClaim(claim));
+        return `claim ${claim.id.slice(0, 12)}（${claim.role} 第 ${claim.generation} 代，目的 pane ${claim.hostIds?.successorPane ?? "未記錄"}）${question ? `→ 待決題 ${question}` : "→ 待決題登記失敗"}`;
+      });
+      return `${left.length} 筆${auto}；要你做：等 Morgan 在待決回答後照答案 claim reconcile（${listed.join("；")}）`;
     });
   }
   if (forOwner.length) console.log([`請 ${ownerName(env)} 做（只有本人能打，不算進 status）：`, ...forOwner].join("\n"));

@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readTask, withTaskLock, fail } from "./task-store.mjs";
-import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity } from "./task-claims.mjs";
+import { reserveCommanderHandoff, recordHandoff, acceptHandoff, sameIdentity, unsettledClaims, voidVacantClaim } from "./task-claims.mjs";
 import { currentCommander, herdrKey, normalize, readCommanderScope, taskIdentity } from "./commander-scope.mjs";
 import { protectOwnerRuns } from "./task-runs.mjs";
+import { executeTaskCommand } from "./task-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 
 export const handoffPayloadHash = (value) => createHash("sha256").update(value).digest("hex");
@@ -54,15 +55,82 @@ export function handoffRole(root, owner, hostIds) {
     && taskIdentity(r.task) === taskIdentity(normalize(root))) ? "commander" : null;
 }
 
+// A handoff may still be starting its successor (a first turn waits up to ten minutes); only an older one is judged.
+const VACANT_GRACE_MS = 30 * 60_000;
+export const VACANT_REASON = "目的分頁已不在，自動作廢";
+const paneOf = (snapshot, ids) => (snapshot.panes ?? []).find((pane) => ids.successorPane ? pane.pane_id === ids.successorPane
+  : (pane.label ?? snapshot.tabs?.find((tab) => tab.tab_id === pane.tab_id)?.label) === ids.launchLabel);
+
+/**
+ * Why an unsettled claim has nobody left to confirm it: on the herdr server the claim names, its successor pane is gone
+ * and its successor session (when one was recorded) runs in no pane. Null when that cannot be seen.
+ */
+export function vacantReason(claim, snapshot, now = Date.now(), env = process.env) {
+  const ids = claim.hostIds ?? {};
+  if (!snapshot || claim.owner?.host !== "herdr" || ids.socket !== (env.HERDR_SOCKET_PATH ?? "") || ids.scope !== (env.HERDR_SESSION ?? "")) return null;
+  const asked = Date.parse(claim.handoffRequest?.requestedAt);
+  if (!Number.isFinite(asked) || now - asked < VACANT_GRACE_MS) return null;
+  if (paneOf(snapshot, ids)) return null;
+  if (claim.successor && (snapshot.agents ?? []).some((agent) => agent.agent_session?.value === claim.successor.id)) return null;
+  return VACANT_REASON;
+}
+
+/** Voids every unsettled claim of the task whose successor is gone; the caller has proven `actor` the current commander. */
+export function voidVacantClaims(root, actor, snapshot, env = process.env) {
+  const voided = [];
+  for (const claim of unsettledClaims(readTask(root))) {
+    const reason = vacantReason(claim, snapshot, Date.now(), env);
+    if (reason && voidVacantClaim(root, claim.id, actor, reason)) voided.push({ claim, reason });
+  }
+  return voided;
+}
+
+export const claimQuestionId = (claim) => `claim-${claim.id.slice(0, 12)}`;
+const CONSOLE = fileURLToPath(new URL("./console.mjs", import.meta.url));
+
+/**
+ * Puts an unsettled claim in front of Morgan as a task question, once per claim: only she can authorise a void, and a
+ * refusal shown to the blocked session alone was left unresolved five times. Returns the question id, or null.
+ */
+export function fileClaimQuestion(root, claim, actor, message) {
+  const id = claimQuestionId(claim);
+  const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
+  const cli = `node ${quoted(CONSOLE)} task`;
+  const source = [message,
+    `作廢：${cli} authorization record --dir ${quoted(root)} --scope ${claim.id} --text 'Morgan 同意作廢這筆交棒' --source '面板待決 ${id}'，再 ${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --void --authorization <授權 id> --reason <理由>`,
+    `確認：${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --confirm --evidence <接手 session transcript>`].join("\n");
+  try {
+    const state = readTask(root);
+    const existing = state.questions.find((question) => question.id === id);
+    if (existing) return existing.status === "open" ? id : null;
+    executeTaskCommand(root, "question ask", { commandId: `claim-question:${claim.id}`, expectedRevision: state.revision, actor,
+      data: { id, text: "未確認的交棒：作廢還是先查？", options: ["作廢", "先查接手紀錄"], sourceRef: source } });
+    return id;
+  } catch { return null; }
+}
+
 // Legacy task folders and non-task sessions keep their existing host flow.
 export function beginTaskHandoff(root, owner, requestId, hostIds, role = "commander") {
   if (!root || !fs.existsSync(path.join(root, "task-state.json"))) return null;
   const request = { owner, role, requestId, hostIds, reason: "接續任務" };
-  const result = reserveCommanderHandoff(root, request, (previous) =>
+  const prove = (previous) =>
     owner.host !== "herdr" ? sameIdentity(previous.successor, owner)
       : role === "commander" ? provenCommander(root, owner, hostIds)
-      : role === `${WORKER}${workerLine(root, owner, hostIds)}`);
-  return { root, owner, ...result };
+      : role === `${WORKER}${workerLine(root, owner, hostIds)}`;
+  try {
+    return { root, owner, ...reserveCommanderHandoff(root, request, prove) };
+  } catch (error) {
+    const pending = error.pendingClaim;
+    if (!pending) throw error;
+    // The current commander may clear a claim nobody is left to confirm, then hand off on the next generation.
+    if (role === "commander" && owner.host === "herdr" && provenCommander(root, owner, hostIds)) {
+      const reason = vacantReason(pending, herdrSnapshot());
+      if (reason && voidVacantClaim(root, pending.id, owner, reason)) return { root, owner, ...reserveCommanderHandoff(root, request, prove), vacated: { claim: pending.id, reason } };
+    }
+    const question = fileClaimQuestion(root, pending, owner, error.message);
+    if (question) error.message += `。已登記待決題 ${question}（未確認的交棒：作廢還是先查？），Morgan 答了照答案 reconcile`;
+    throw error;
+  }
 }
 
 // For a source the caller did not prove to be the commander. A worker's claim keeps the delegating `actor`
