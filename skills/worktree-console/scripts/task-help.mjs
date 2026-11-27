@@ -36,4 +36,5 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 總指揮按鈕（console.mjs 頂層指令，只有綁定本任務的總指揮視窗能用）
   commander-say --text status|continue（送「狀況」／「繼續」，只收這兩個）
   commander-recommend --id <題>（用第一個待決題的建議選項回答；沒有建議或題目已變更就拒絕）
+  commander-next（在旁邊開下一任總指揮，讀正式與滾動交接較新的那份；本任不關）
 `;

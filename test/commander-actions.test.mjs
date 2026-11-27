@@ -344,3 +344,42 @@ test("面板驗收預設走 task report accept，真的寫進任務並記是面�
   assert.deepEqual([report.acceptance.status, report.acceptance.by, report.acceptance.via], ["accepted", "Morgan", "panel"]);
   assert.match((await f.run("accept", { reportId: reportOf("b") })).reason, /項目已變更/);
 });
+
+test("開下一任：讀正式與滾動交接較新的那份、在背景啟動 commander-open，依記錄判開啟中／已開／失敗，十分鐘內不重開", async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.task, "handoff-v4.md"), "# v4\n");
+  fs.writeFileSync(path.join(f.task, "handoff-rolling.md"), "# 滾動\n");
+  fs.utimesSync(path.join(f.task, "handoff-v4.md"), new Date(now - 120_000), new Date(now - 120_000));
+  const opened = [];
+  const openNext = (task, options) => opened.push({ task, ...options });
+  f.agent.state = "working";
+  assert.equal((await f.run("next", { openNext })).reason, "這輪結束後可操作");
+  f.agent.state = "done";
+  const first = await f.run("next", { openNext });
+  assert.equal(first.ok, true, first.reason);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].task, f.task);
+  assert.equal(opened[0].handoff, path.join(f.task, "handoff-rolling.md"));
+  assert.equal(opened[0].notes, undefined, "交接文件在綁定資料夾時不另給筆記資料夾");
+  assert.equal(first.next.state, "opening");
+  assert.equal((await f.run("next", { openNext })).reason, "下一任開啟中");
+  fs.writeFileSync(opened[0].log, "terminal: w1:p9\nname: 任務｜總指揮 v5\n");
+  const status = await f.run("status");
+  assert.deepEqual([status.next.state, status.next.pane, status.next.name], ["opened", "w1:p9", "任務｜總指揮 v5"]);
+  assert.match(status.nextBlocked, /已開下一任（w1:p9）/);
+  assert.equal(opened.length, 1);
+  assert.deepEqual(f.sends, [], "不打字進任何分頁");
+  const later = await commanderAction(f.manager, "status", { now: now + 11 * 60_000 });
+  assert.equal(later.nextBlocked, null, "十分鐘後可再開");
+  fs.writeFileSync(opened[0].log, "commander-open 失敗：開新分頁：no-pane\n");
+  const failed = await f.run("status");
+  assert.deepEqual([failed.next.state, failed.next.reason, failed.nextBlocked], ["failed", "開新分頁：no-pane", null]);
+});
+
+test("開下一任只給綁定本任務的總指揮視窗", async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "consoles.json"), "[]");
+  const opened = [];
+  assert.match((await f.run("next", { openNext: () => opened.push(1) })).reason, /只有綁定本任務的總指揮/);
+  assert.deepEqual(opened, []);
+});

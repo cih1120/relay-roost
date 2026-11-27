@@ -212,6 +212,7 @@ const { values, positionals } = parseArgs({
     continue: { type: "boolean", default: false },
     out: { type: "string" },
     notes: { type: "string" },
+    handoff: { type: "string" },
     launch: { type: "boolean", default: false },
     locate: { type: "boolean", default: false },
     sync: { type: "boolean", default: false },
@@ -1546,7 +1547,7 @@ function prune() {
 
 async function commanderOpenCommand() {
   const { commanderOpen } = await import("./commander-open.mjs");
-  process.exit(await commanderOpen({ dir: values.dir, name: values.name, gen: values.gen, notes: values.notes }));
+  process.exit(await commanderOpen({ dir: values.dir, name: values.name, gen: values.gen, notes: values.notes, handoff: values.handoff }));
 }
 
 const commands = {
@@ -1567,6 +1568,7 @@ const commands = {
   "commander-status": commanderCommand,
   "commander-say": commanderCommand,
   "commander-recommend": commanderCommand,
+  "commander-next": commanderCommand,
   "commander-accept": commanderCommand,
   "commander-return": commanderCommand,
   board,

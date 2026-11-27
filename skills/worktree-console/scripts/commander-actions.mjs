@@ -1,7 +1,7 @@
 import { acceptable, acceptableUnder } from "./task-accept.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkMutation, normalize, readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
 import { consoleHome, isConsole, KEEPALIVE_TEXT, readKeepalive, watcherPrompt } from "./lib.mjs";
@@ -9,6 +9,7 @@ import { ownerName } from "./owner-name.mjs";
 import { KEEPALIVE_AFTER_MS, sessionEntries } from "./keepalive.mjs";
 import { readEntries } from "./log.mjs";
 import { readTask } from "./task-store.mjs";
+import { handoffFolder, latestHandoff } from "../../../hooks/handoff-rolling.mjs";
 
 const HOUR_MS = 60 * 60 * 1000;
 const HANDOFF_TIMEOUT_MS = 15 * 60 * 1000;
@@ -114,6 +115,33 @@ function answerViaCli(root, id, answer) {
   const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", "question", "answer", "--dir", root, "--id", id, "--answer", answer], { encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
   if (run.status !== 0) throw new Error(`${run.stdout}${run.stderr}`.trim().split("\n").at(-1) || "回答失敗");
 }
+// A commander-open run takes longer than a panel command may (ready and delivery each wait up to a minute), so it runs
+// detached and the status reads its log: `terminal:` is a success, `commander-open 失敗` a refusal, nothing yet still opening.
+const NEXT_COOLDOWN_MS = 10 * 60 * 1000;
+function openNextViaCli(task, { notes, handoff, log }) {
+  const out = fs.openSync(log, "w");
+  try {
+    const child = spawn(process.execPath, [CONSOLE_SCRIPT, "commander-open", "--dir", task, ...(notes ? ["--notes", notes] : []), ...(handoff ? ["--handoff", handoff] : [])],
+      { detached: true, stdio: ["ignore", out, out] });
+    child.unref();
+  } finally { fs.closeSync(out); }
+}
+function nextOutcome(next) {
+  if (!next) return null;
+  let text = "";
+  try { text = fs.readFileSync(next.log, "utf8"); } catch {}
+  const pane = /^terminal: (\S+)$/m.exec(text)?.[1];
+  if (pane) return { ...next, state: "opened", pane, name: /^name: (.+)$/m.exec(text)?.[1] ?? null };
+  const failure = /^commander-open 失敗：(.+)$/m.exec(text)?.[1];
+  return failure ? { ...next, state: "failed", reason: failure } : { ...next, state: "opening" };
+}
+function nextBlocked(state, now, reason) {
+  if (reason) return reason;
+  const next = nextOutcome(state.next);
+  if (next?.state === "opening") return "下一任開啟中";
+  if (next?.state === "opened" && now - next.at < NEXT_COOLDOWN_MS) return `${clock(next.at)} 已開下一任（${next.pane}）`;
+  return null;
+}
 function view(ctx, state, now, kept) {
   const until = deadline(ctx);
   const reason = blocked(ctx, now, kept);
@@ -125,11 +153,13 @@ function view(ctx, state, now, kept) {
     sayBlocked: reason || (state.sayStopAt !== undefined && state.sayStopAt === ctx.agent?.stateStartedAt ? "這次停下已送出，不重送" : null),
     recommend: recommendOf(ctx),
     handoff: confirmed(state.handoff, now),
+    nextBlocked: nextBlocked(state, now, reason),
+    next: nextOutcome(state.next),
     lastAction: state.lastAction ?? null,
   };
 }
 
-export async function commanderAction(manager, kind = "status", { pin, say, questionId, answer, round, reportId, expect, runTask, now = Date.now(), deliver, snapshot } = {}) {
+export async function commanderAction(manager, kind = "status", { pin, say, questionId, answer, round, reportId, expect, runTask, openNext, now = Date.now(), deliver, snapshot } = {}) {
   const ctx = commanderContext(manager, kind === "poll" ? snapshot : undefined);
   if (ctx.reason) return { ok: false, reason: ctx.reason };
   const file = scopeStatePath(consoleHome(), "commander-actions.json", ctx.scope);
@@ -210,6 +240,24 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       if (!decision.ok) return fail(decision.reason);
       try { (answer ?? answerViaCli)(ctx.scope.task, again.id, again.answer); }
       catch (e) { return fail(e.message); }
+      state.lastAction = { kind, at: now, ok: true, reason: null };
+      save(file, state);
+      return { ok: true, ...view(ctx, state, now, kept) };
+    }
+    // Opens the next commander beside this one, on the newer of the formal and rolling handoffs; this one is never closed.
+    if (kind === "next") {
+      if (current.nextBlocked) return fail(current.nextBlocked);
+      const fresh = commanderContext(manager);
+      if (fresh.reason || fresh.scope.key !== ctx.scope.key || fresh.sessionId !== ctx.sessionId) return fail(fresh.reason || "總指揮 session 身分已變更");
+      const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
+      if (!decision.ok) return fail(decision.reason);
+      const task = ctx.scope.task;
+      const folder = handoffFolder(task);
+      const handoff = latestHandoff(folder)?.file ?? null;
+      const log = scopeStatePath(consoleHome(), "commander-next.log", ctx.scope);
+      try { (openNext ?? openNextViaCli)(task, { notes: folder !== task ? folder : undefined, handoff, log }); }
+      catch (e) { return fail(e.message); }
+      state.next = { at: now, log, handoff };
       state.lastAction = { kind, at: now, ok: true, reason: null };
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };

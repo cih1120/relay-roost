@@ -63,6 +63,8 @@ type Commander = {
   sayBlocked?: string | null
   recommend?: { id: string; answer: string } | null
   handoff: { state: 'sent' | 'writing' | 'confirmed' | 'failed' | 'uncertain'; path: string; sentAt: number; changedAt?: number } | null
+  nextBlocked?: string | null
+  next?: { state: 'opening' | 'opened' | 'failed'; at: number; pane?: string; name?: string | null; reason?: string; handoff?: string | null } | null
   lastAction: { kind: string; at: number; ok: boolean | null; reason: string | null } | null
 }
 
@@ -434,6 +436,11 @@ function commanderLine(c: Commander): string {
     if (c.handoff?.state === 'writing') return `${eventIcon('writing', forkMotion() ? animationTick : 0).glyph} handoff 撰寫中`
   }
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
+  if (c.lastAction?.kind === 'next' && c.next) {
+    if (c.next.state === 'opened') return `✓ 已開下一任 ${c.next.name ?? ''}（${c.next.pane}）`
+    if (c.next.state === 'failed') return `! 開下一任失敗：${c.next.reason}`
+    return `› 下一任開啟中（${c.next.handoff ? `讀 ${c.next.handoff.split('/').at(-1)}` : '沒有交接文件'}）`
+  }
   if (c.lastAction?.kind === 'say') return `› 已送出「${(c.lastAction as { say?: string }).say === 'continue' ? '繼續' : '狀況'}」 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'recommend') return `› 已照推薦回答 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
   if (c.lastAction?.kind === 'accept') return `› 已驗收 ${(c.lastAction as { count?: number }).count ?? 1} 項 ${new Date(c.lastAction.at).toTimeString().slice(0, 5)}`
@@ -1354,9 +1361,13 @@ export const register: Register = on => {
       const padOf = (label: string) => taskPanel ? [width([...label][0]!) === 1 ? 1 : 0, width([...label].at(-1)!) === 1 ? 1 : 0] as const : [1, 1] as const
       const handoffLabel = '寫交接文件'
       const chipWidth = (label: string) => width(label) + padOf(label)[0] + padOf(label)[1] + cap * 2
-      const labels = [handoffLabel, '狀況', '繼續', '照推薦']
-      // The 照推薦 slot is always reserved, so the other buttons stay put when a recommendation shows up or goes.
-      const buttonsWidth = labels.reduce((sum, label) => sum + chipWidth(label), 0) + labels.length - 1
+      const nextLabel = '開下一任'
+      const rowWidth = (list: string[]) => list.reduce((sum, label) => sum + chipWidth(label), 0) + list.length - 1
+      // 開下一任 is the one a narrow pane drops; the 照推薦 slot is always reserved, so the others stay put when a recommendation shows up or goes.
+      const full = [handoffLabel, nextLabel, '狀況', '繼續', '照推薦']
+      const showNext = rowWidth(full) <= cols
+      const labels = showNext ? full : full.filter(label => label !== nextLabel)
+      const buttonsWidth = rowWidth(labels)
       const button = (key: string, label: string, disabled: boolean, args: string[]) => {
         const [left, right] = padOf(label)
         return (
@@ -1410,9 +1421,10 @@ export const register: Register = on => {
           </Box>
           <Box key="commander-buttons" width={buttonsWidth} height={1} flexDirection="row" columnGap={1} flexShrink={0}>
             {button('handoff', handoffLabel, commanderSending || !!c.handoffBlocked || (!!c.handoff && !['confirmed', 'failed'].includes(c.handoff.state)), ['commander-handoff'])}
-            {button('say-status', labels[1]!, commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'status'])}
-            {button('say-continue', labels[2]!, commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'continue'])}
-            {c.recommend ? button('recommend', labels[3]!, commanderSending, ['commander-recommend', '--id', c.recommend.id]) : <Box key="commander-slot:recommend" width={chipWidth(labels[3]!)} height={1} flexShrink={0} />}
+            {showNext && button('next', nextLabel, commanderSending || !!c.nextBlocked, ['commander-next'])}
+            {button('say-status', '狀況', commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'status'])}
+            {button('say-continue', '繼續', commanderSending || !!c.sayBlocked, ['commander-say', '--text', 'continue'])}
+            {c.recommend ? button('recommend', '照推薦', commanderSending, ['commander-recommend', '--id', c.recommend.id]) : <Box key="commander-slot:recommend" width={chipWidth('照推薦')} height={1} flexShrink={0} />}
           </Box>
         </Box>
       </Box>

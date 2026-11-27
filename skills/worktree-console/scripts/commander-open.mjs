@@ -47,11 +47,12 @@ export function openGenerations(snapshot, name) {
   });
 }
 
-export function takeoverText(task, tabName, notes) {
+export function takeoverText(task, tabName, notes, handoff) {
   const script = quote(CONSOLE_SCRIPT);
   const digest = `node ${script} task digest --dir ${quote(task)}`;
   const naming = notes ? `筆記資料夾是 ${notes}：照 Takeover 把 ${path.join(notes, "README.md")} 第 1 行改成你的分頁名「${tabName}」。` : "";
-  return `${TAKEOVER_HEAD}你是 ${tabName}。你是這個任務的總指揮：載入 commander skill，照它的 Takeover 接手：${boundConsoleText(task, CONSOLE_SCRIPT)}掛 watcher 之前，先用 \`${digest}\` 讀任務現況。${naming}`;
+  const reading = handoff ? `接手前先讀交接文件 ${handoff}（${path.basename(handoff) === "handoff-rolling.md" ? "hook 每回合自動更新的滾動交接" : "上一任寫的正式交接"}，兩種裡較新的那份）。` : "";
+  return `${TAKEOVER_HEAD}你是 ${tabName}。你是這個任務的總指揮：${reading}載入 commander skill，照它的 Takeover 接手：${boundConsoleText(task, CONSOLE_SCRIPT)}掛 watcher 之前，先用 \`${digest}\` 讀任務現況。${naming}`;
 }
 
 // Only an entry nobody has claimed yet is ours to remove: once it carries a session id the new session bound itself.
@@ -65,7 +66,7 @@ function undoPreBinding(paneEnv) {
 }
 
 // Opens a bound commander tab beside the caller's. Returns the process exit code and prints its own report.
-export async function commanderOpen({ dir, name, gen, notes, env = process.env, cwd = process.cwd() }) {
+export async function commanderOpen({ dir, name, gen, notes, handoff, env = process.env, cwd = process.cwd() }) {
   if (env.HERDR_ENV !== "1" || !env.HERDR_PANE_ID || !path.isAbsolute(env.HERDR_SOCKET_PATH || "")) {
     console.log("commander-open 只能在 Herdr 分頁裡用（需要 HERDR_ENV、HERDR_PANE_ID 與絕對路徑的 HERDR_SOCKET_PATH）。");
     return 1;
@@ -105,7 +106,7 @@ export async function commanderOpen({ dir, name, gen, notes, env = process.env, 
     if (!hasOwnEntry(paneEnv)) { bindTask(task, paneEnv); preBound = true; }
   } catch (error) { return fail("綁定任務", error.message); }
 
-  const instruction = takeoverText(task, tabName, notes);
+  const instruction = takeoverText(task, tabName, notes, handoff);
   const agentName = `h-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
   const ready = herdr(["agent", "start", agentName, "--kind", "claude", "--pane", pane, "--timeout", String(Number(env.AUTO_HANDOFF_READY_MS || 60000)), "--", "-n", tabName, ...COMMANDER_SUCCESSOR_ARGS]);
   if (!ready.ok) return fail("等新分頁就緒", ready.error?.code ?? "not-ready");

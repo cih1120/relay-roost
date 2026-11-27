@@ -229,3 +229,10 @@ process.exit(result.status);
   assert.ok(!result.out.includes("新 session 沒收到接手指令"));
   assert.equal(newPanes(f).length, 1);
 });
+
+test("接手指令帶上交接文件，說明是滾動還是正式交接", async () => {
+  const { takeoverText } = await import("../skills/worktree-console/scripts/commander-open.mjs");
+  assert.match(takeoverText("/t", "任務｜總指揮 v2", null, "/n/handoff-rolling.md"), /接手前先讀交接文件 \/n\/handoff-rolling\.md（hook 每回合自動更新的滾動交接/);
+  assert.match(takeoverText("/t", "任務｜總指揮 v2", null, "/n/handoff-v7.md"), /接手前先讀交接文件 \/n\/handoff-v7\.md（上一任寫的正式交接/);
+  assert.doesNotMatch(takeoverText("/t", "任務｜總指揮 v2"), /交接文件/);
+});
