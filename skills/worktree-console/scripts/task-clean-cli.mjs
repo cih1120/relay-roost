@@ -1,6 +1,6 @@
 import { readCommanderScope } from "./commander-scope.mjs";
 import { approveCleanup, readCleanupState } from "./task-clean-schedule.mjs";
-import { applyClean, mib, planOwnClean, planTaskClean, renderPlan, restoreClean } from "./task-clean.mjs";
+import { applyClean, applyTrashPrune, mib, planOwnClean, planTaskClean, planTrashPrune, PRUNE_DAYS, renderPlan, restoreClean } from "./task-clean.mjs";
 
 export function taskCleanCommand(values, { out = (line) => console.log(line), env = process.env } = {}) {
   if (values.restore) {
@@ -23,7 +23,7 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
     return 0;
   }
   if (values.own) {
-    const plan = planOwnClean({ env });
+    const plan = { ...planOwnClean({ env }), trashPrune: planTrashPrune({ env }) };
     if (values.yes) return execute(plan, out, env);
     if (values.json) out(JSON.stringify(plan, null, 2));
     else renderPlan(plan, { hint: "確認後執行：console.mjs task-clean --own --yes" }).forEach(out);
@@ -31,7 +31,7 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
   }
   const dir = values.dir ?? readCommanderScope().task;
   if (!dir) { out("拒絕清理：沒有給 --dir，也無法解析目前綁定的任務。"); return 1; }
-  const plan = planTaskClean({ dir, env });
+  const plan = { ...planTaskClean({ dir, env }), trashPrune: planTrashPrune({ env }) };
   if (values.yes && !plan.unsupported) return execute(plan, out, env);
   if (values.json) out(JSON.stringify(plan, null, 2));
   else renderPlan(plan).forEach(out);
@@ -39,10 +39,21 @@ export function taskCleanCommand(values, { out = (line) => console.log(line), en
 }
 
 export function execute(plan, out, env) {
-  if (!plan.candidates.length && !plan.audit) { out("沒有需要清理的檔案。"); return 0; }
-  const result = applyClean(plan, { env });
-  out(`已搬到垃圾桶：${result.files} 個檔、${mib(result.bytes)}（${result.trashRoot}）`);
-  out(`清單編號 ${result.id}；還原：console.mjs task-clean --restore ${result.id}`);
-  result.failed.forEach((f) => out(`沒搬成功：${f.from}（${f.why}）`));
-  return result.failed.length ? 1 : 0;
+  const pruning = (plan.trashPrune?.batches.length ?? 0) > 0;
+  if (!plan.candidates.length && !plan.audit && !pruning) { out("沒有需要清理的檔案。"); return 0; }
+  let failures = 0;
+  if (plan.candidates.length || plan.audit) {
+    const result = applyClean(plan, { env });
+    out(`已搬到垃圾桶：${result.files} 個檔、${mib(result.bytes)}（${result.trashRoot}）`);
+    out(`清單編號 ${result.id}；還原：console.mjs task-clean --restore ${result.id}`);
+    result.failed.forEach((f) => out(`沒搬成功：${f.from}（${f.why}）`));
+    failures += result.failed.length;
+  }
+  if (pruning) {
+    const pruned = applyTrashPrune({ env });
+    if (pruned.deleted.length) out(`已永久刪除 ${pruned.deleted.length} 批超過 ${PRUNE_DAYS} 天的垃圾桶清理：${pruned.files} 個檔、${mib(pruned.bytes)}（${pruned.deleted.map((b) => b.id).join("、")}）`);
+    pruned.failed.forEach((f) => out(`沒刪成功：${f.root}（${f.why}）`));
+    failures += pruned.failed.length;
+  }
+  return failures ? 1 : 0;
 }

@@ -7,6 +7,9 @@ import { dataHome, logHome } from "./state-dirs.mjs";
 
 export const CLOSED_DAYS = 14;
 export const OWN_DAYS = 30;
+export const NO_STATE_DAYS = 30;
+export const ROUNDS_KEEP = 3;
+export const PRUNE_DAYS = 14;
 export const AUDIT_ROTATE_BYTES = 10 * 1048576;
 const AUDIT_FILE = "herdr-audit.jsonl";
 const DAY = 24 * 60 * 60 * 1000;
@@ -16,6 +19,7 @@ const PROFILE = /^\.?r\d+-chrome-|chrome.*profile/i;
 const KEEP = /keep/i;
 const PROTECTED_FILE = [/^readme/i, /^policy\.md$/i, /^decision-notes.*\.md$/i, /^decisions\.md$/i, /^handoff-v/i, KEEP];
 const PROTECTED_DIR = [/^history$/i, KEEP];
+const ROUND = /^(.+)-(\d+)$/;
 
 export const mib = (bytes) => `${(bytes / 1048576).toFixed(1)} MiB`;
 const within = (root, target) => target === root || target.startsWith(root + path.sep);
@@ -38,14 +42,15 @@ function measure(dir) {
   return { bytes, files };
 }
 
-/** Newest mtime of any file (or symlink) inside `dir`; directories only count when they hold nothing. */
-function newestMtime(dir) {
+/** Newest mtime of any file (or symlink) inside `dir`; directories only count when they hold nothing. `skip(full)` leaves a path out. */
+function newestMtime(dir, skip = () => false) {
   let newest = -Infinity;
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
-    try { newest = Math.max(newest, entry.isDirectory() && !entry.isSymbolicLink() ? newestMtime(full) : fs.lstatSync(full).mtimeMs); } catch {}
+    if (skip(full)) continue;
+    try { newest = Math.max(newest, entry.isDirectory() && !entry.isSymbolicLink() ? newestMtime(full, skip) : fs.lstatSync(full).mtimeMs); } catch {}
   }
   if (newest === -Infinity) { try { return fs.lstatSync(dir).mtimeMs; } catch { return -Infinity; } }
   return newest;
@@ -102,11 +107,20 @@ function lineFor(lines, name) {
 
 /** Read-only: what a clean would move, and why everything else stays. */
 export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env = process.env } = {}) {
-  const plan = { dir, notes: null, resolvedFrom: null, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
+  const plan = { dir, notes: null, resolvedFrom: null, notice: null, candidates: [], protectedSkipped: [], skippedLines: [], unsupported: null, files: 0, bytes: 0 };
   let notes;
   try { notes = fs.realpathSync(dir); } catch { plan.unsupported = `讀不到任務資料夾：${dir}`; return plan; }
-  const found = readState(notes);
-  if (!found || !Array.isArray(found.state.lines)) { plan.unsupported = "沒有 task-state.json，無法判定工作線結案時間，整個任務略過。"; return plan; }
+  let found = readState(notes);
+  if (found && !Array.isArray(found.state.lines)) { plan.unsupported = "task-state.json 沒有工作線清單，無法判定工作線結案時間，整個任務略過。"; return plan; }
+  if (!found) {
+    if (!isDir(path.join(notes, "lines"))) { plan.unsupported = "沒有任務狀態檔（task-state.json），也沒有 lines/，無法掃描，整個任務略過。"; return plan; }
+    // .console/ is rewritten by every board refresh, so it says nothing about whether anyone still works in the folder.
+    const quiet = now - newestMtime(notes, (full) => full === path.join(notes, ".console"));
+    const idle = Math.max(Math.floor(quiet / DAY), 0);
+    if (quiet < NO_STATE_DAYS * DAY) { plan.unsupported = `沒有任務狀態檔，最近 ${idle} 天內有更動（滿 ${NO_STATE_DAYS} 天沒更動才掃描），整個任務略過。`; return plan; }
+    plan.notice = `沒有任務狀態檔，整個任務資料夾已 ${idle} 天沒更動，每個工作線資料夾都照未登記工作線的規則判斷。`;
+    found = { root: notes, state: { lines: [] } };
+  }
   if (!isDir(path.join(notes, "lines"))) {
     const matches = notesFor(real(found.root) ?? found.root, env).filter((folder) => folder !== notes);
     if (matches.length !== 1) {
@@ -145,6 +159,7 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
       const full = path.join(current, entry.name);
       if (entry.isSymbolicLink()) { if (!profilesOnly && (IMAGE.test(entry.name) || LOG.test(entry.name) || PROFILE.test(entry.name))) skip(full, "符號連結"); continue; }
       if (entry.isDirectory()) {
+        if (claimed.has(full)) continue;
         const guarded = inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null);
         if (PROFILE.test(entry.name)) {
           const reason = guarded ?? (hasKeep(full) ? "內含 keep 標記" : unsure() ?? (referenced(full) ? "任務狀態引用" : null));
@@ -167,6 +182,52 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
       add(full, IMAGE.test(entry.name) ? "screenshot" : "log", fs.lstatSync(full).size, 1, `${why}：${IMAGE.test(entry.name) ? "截圖" : "日誌"}`);
     }
   };
+  const claimed = new Set();
+  const sweepRound = (round, n, guard) => {
+    const why = `被取代的輪次（保留最新 ${ROUNDS_KEEP} 輪）`;
+    claimed.add(round);
+    if (guard) { skip(round, guard); return; }
+    if (unsure()) { skip(round, unsure()); return; }
+    const files = [];
+    const collect = (current, inherited) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const full = path.join(current, entry.name);
+        if (entry.isSymbolicLink()) { files.push({ full, reason: "符號連結" }); continue; }
+        if (entry.isDirectory()) { collect(full, inherited ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null)); continue; }
+        if (!entry.isFile()) continue;
+        const reason = inherited ?? (PROTECTED_FILE.some((re) => re.test(entry.name)) ? "保護檔名" : /\.md$/i.test(entry.name) ? "Markdown 文件" : referenced(full) ? "任務狀態引用" : null);
+        files.push({ full, reason });
+      }
+    };
+    collect(round, null);
+    if (!files.length) return;
+    if (files.every((f) => !f.reason)) { const size = measure(round); add(round, "round-dir", size.bytes, size.files, why); return; }
+    for (const f of files) { if (f.reason) skip(f.full, f.reason); else add(f.full, "round-file", fs.lstatSync(f.full).size, 1, why); }
+  };
+  // Siblings `<name>-<N>` form one series; every round older than the newest ROUNDS_KEEP distinct N is superseded.
+  const sweepRounds = (current, guard) => {
+    let entries = [];
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+    const series = new Map();
+    for (const entry of entries) {
+      const match = entry.isDirectory() && !PROFILE.test(entry.name) ? ROUND.exec(entry.name) : null;
+      if (match) series.set(match[1], [...(series.get(match[1]) ?? []), { entry, n: Number(match[2]) }]);
+    }
+    const old = new Set();
+    for (const rounds of series.values()) {
+      const kept = new Set([...new Set(rounds.map((r) => r.n))].sort((a, b) => b - a).slice(0, ROUNDS_KEEP));
+      for (const round of rounds) {
+        if (kept.has(round.n)) continue;
+        old.add(round.entry.name);
+        sweepRound(path.join(current, round.entry.name), round.n, guard ?? (PROTECTED_DIR.some((re) => re.test(round.entry.name)) ? "保護目錄" : null));
+      }
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || old.has(entry.name) || PROFILE.test(entry.name)) continue;
+      const inner = guard ?? (PROTECTED_DIR.some((re) => re.test(entry.name)) ? "保護目錄" : null);
+      if (!inner) sweepRounds(path.join(current, entry.name), null);
+    }
+  };
   for (const folder of folders) {
     if (!folder.isDirectory() && !folder.isSymbolicLink()) continue;
     const rel = `lines/${folder.name}`;
@@ -183,13 +244,14 @@ export function planTaskClean({ dir, now = Date.now(), days = CLOSED_DAYS, env =
       const idle = Math.floor(quiet / DAY);
       if (quiet < days * DAY) {
         plan.skippedLines.push({ rel, why: `未登記工作線，最近 ${Math.max(idle, 0)} 天內有檔案更動` });
+        sweepRounds(full, null);
         walk(full, null, "", { unregistered: true, profilesOnly: true });
         continue;
       }
       walk(full, null, `未登記工作線，資料夾閒置 ${idle} 天`, { unregistered: true });
       continue;
     }
-    if (line.status !== "closed") { plan.skippedLines.push({ rel, why: "尚未結案" }); continue; }
+    if (line.status !== "closed") { plan.skippedLines.push({ rel, why: "尚未結案" }); sweepRounds(full, null); continue; }
     const closed = Date.parse(line.closedAt);
     if (!Number.isFinite(closed)) { plan.skippedLines.push({ rel, why: "已結案但沒有可用的結案時間，無法判定" }); continue; }
     const age = Math.floor((now - closed) / DAY);
@@ -203,10 +265,12 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
   const out = [`清理預覽（${plan.dir}）`];
   if (plan.unsupported) return [...out, plan.unsupported];
   if (plan.notes) out.push(plan.resolvedFrom ? `掃描的筆記資料夾：${plan.notes}（由狀態資料夾 ${plan.resolvedFrom} 反查）` : `掃描的筆記資料夾：${plan.notes}`);
-  if (!plan.candidates.length && !plan.audit) out.push("沒有需要清理的檔案。");
+  if (plan.notice) out.push(plan.notice);
+  const prune = plan.trashPrune?.batches ?? [];
+  if (!plan.candidates.length && !plan.audit && !prune.length) out.push("沒有需要清理的檔案。");
   out.push(`會搬到垃圾桶：${plan.files} 個檔、${mib(plan.bytes)}（只讀，尚未動任何檔案）`);
   const sorted = [...plan.candidates].sort((a, b) => b.bytes - a.bytes);
-  for (const c of sorted.slice(0, limit)) out.push(`  ${c.rel}${c.kind === "profile" ? "/" : ""}  ${mib(c.bytes)}${c.kind === "profile" ? `（${c.files} 檔）` : ""}  ${c.why}`);
+  for (const c of sorted.slice(0, limit)) { const dirLike = c.kind === "profile" || c.kind === "round-dir"; out.push(`  ${c.rel}${dirLike ? "/" : ""}  ${mib(c.bytes)}${dirLike ? `（${c.files} 檔）` : ""}  ${c.why}`); }
   if (plan.audit) out.push(`  ${AUDIT_FILE}  ${mib(plan.audit.total)}，超過 ${mib(AUDIT_ROTATE_BYTES)}：前 ${plan.audit.lines} 行（${mib(plan.audit.bytes)}）搬到垃圾桶，留下最近 ${OWN_DAYS} 天`);
   if (sorted.length > limit) out.push(`  還有 ${sorted.length - limit} 項（--json 看全部）`);
   if (plan.protectedSkipped.length) {
@@ -223,7 +287,12 @@ export function renderPlan(plan, { limit = 30, hint = "確認後執行：console
     for (const s of plan.skippedLines.slice(0, 10)) out.push(`    ${s.rel}  ${s.why}`);
     if (plan.skippedLines.length > 10) out.push(`  還有 ${plan.skippedLines.length - 10} 個（--json 看全部）`);
   }
-  if (plan.candidates.length || plan.audit) out.push(hint);
+  if (prune.length) {
+    out.push(`垃圾桶裡超過 ${PRUNE_DAYS} 天的清理批次會永久刪除：${prune.length} 批、${prune.reduce((n, b) => n + b.files, 0)} 個檔、${mib(prune.reduce((n, b) => n + b.bytes, 0))}（只讀，尚未刪除）`);
+    for (const b of prune) out.push(`  ${b.id}  ${b.createdAt.slice(0, 10)} 建立（${b.ageDays} 天前）  ${mib(b.bytes)}（${b.files} 檔）  ${b.root}`);
+    out.push("  永久刪除後 --restore 無法還原；只刪本工具建立、有清單紀錄的批次，垃圾桶裡其他東西不動。");
+  }
+  if (plan.candidates.length || plan.audit || prune.length) out.push(hint);
   return out;
 }
 
@@ -367,12 +436,58 @@ export function applyClean(plan, { env = process.env, now = Date.now(), io = {} 
   return { id, trashRoot: root, files: moved.reduce((n, e) => n + e.files, 0), bytes: moved.reduce((n, e) => n + e.bytes, 0), failed };
 }
 
+const batchRoot = (id, env) => path.join(trashDir(env), `worktree-console-clean-${id}`);
+
+/** Read-only: batches this tool moved into the Trash (known from its manifests) that are older than `days`. Anything without a matching manifest is never listed. */
+export function planTrashPrune({ env = process.env, now = Date.now(), days = PRUNE_DAYS } = {}) {
+  const plan = { batches: [] };
+  let names = [];
+  try { names = fs.readdirSync(path.join(homeDir(env), "cleanups")); } catch { return plan; }
+  for (const name of names.sort()) {
+    const id = name.replace(/\.json$/, "");
+    if (!name.endsWith(".json") || !ID.test(id)) continue;
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(manifestFile(id, env), "utf8")); } catch { continue; }
+    const created = Date.parse(manifest?.createdAt);
+    const root = batchRoot(id, env);
+    if (manifest?.id !== id || manifest.prunedAt || !Number.isFinite(created) || now - created < days * DAY || manifest.trashRoot !== root) continue;
+    if (!Array.isArray(manifest.entries) || !manifest.entries.some((e) => e.state === "moved" && !e.restored)) continue;
+    const stat = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!stat?.isDirectory()) continue;
+    let size = { bytes: 0, files: 0 };
+    try { size = measure(root); } catch {}
+    plan.batches.push({ id, root, createdAt: manifest.createdAt, ageDays: Math.floor((now - created) / DAY), bytes: size.bytes, files: size.files });
+  }
+  return plan;
+}
+
+/** Re-plans, then really deletes each expired batch folder and records prunedAt in its manifest (the manifest stays so --restore can explain). */
+export function applyTrashPrune({ env = process.env, now = Date.now() } = {}) {
+  const deleted = [], failed = [];
+  for (const batch of planTrashPrune({ env, now }).batches) {
+    try {
+      fs.rmSync(batch.root, { recursive: true });
+      const manifest = JSON.parse(fs.readFileSync(manifestFile(batch.id, env), "utf8"));
+      for (const entry of manifest.entries) if (entry.state === "moved" && !entry.restored) entry.pruned = true;
+      manifest.prunedAt = new Date(now).toISOString();
+      writeManifest(manifest, env);
+      deleted.push(batch);
+    } catch (error) { failed.push({ id: batch.id, root: batch.root, why: error.message }); }
+  }
+  return { deleted, failed, files: deleted.reduce((n, b) => n + b.files, 0), bytes: deleted.reduce((n, b) => n + b.bytes, 0) };
+}
+
 export function restoreClean(id, { env = process.env, io = {} } = {}) {
   if (!ID.test(id ?? "")) return { ok: false, lines: ["清理編號格式不對（例：20261112T103000123Z）。"] };
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(manifestFile(id, env), "utf8")); } catch { return { ok: false, lines: [`找不到清理清單：${manifestFile(id, env)}`] }; }
   const lines = [];
   let restored = 0, conflicts = 0;
+  const gone = manifest.entries.filter((e) => e.pruned && !e.restored);
+  if (gone.length) {
+    const when = String(manifest.prunedAt ?? "").slice(0, 10) || "不明日期";
+    return { ok: false, restored: 0, conflicts: 0, lines: [`清單 ${id} 的垃圾桶內容已在 ${when} 永久刪除（超過 ${PRUNE_DAYS} 天），${gone.length} 項無法還原。`] };
+  }
   for (const entry of manifest.entries.filter((e) => !e.restored)) {
     const inTrash = fs.lstatSync(entry.to, { throwIfNoEntry: false });
     const original = fs.lstatSync(entry.from, { throwIfNoEntry: false });
