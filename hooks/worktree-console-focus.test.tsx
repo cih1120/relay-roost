@@ -891,6 +891,18 @@ test('開下一任：按下走 commander-next，狀態列依開啟中／已開�
   await narrow.unmount()
 })
 
+test('5 小時額度緊時控制列多一行提示，沒有就不顯示', async ($, on) => {
+  const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander(), quota: '5 小時額度已用 91%：暫停開新 worker' }))
+  const clock = await start($, on, w)
+  await openPane($)
+  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  expect((await ui.find({ key: 'panel-controls' }))!.text).toContain('5 小時額度已用 91%：暫停開新 worker')
+  delete (w.focus as { quota?: string }).quota
+  await clock.advance(POLL_MS)
+  expect((await ui.find({ key: 'panel-controls' }))!.text).not.toContain('5 小時額度')
+  await ui.unmount()
+})
+
 test('總指揮四顆按鈕在 36、46、80 欄不超寬，照推薦出現時其他按鈕不移位', async ($, on) => {
   const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander() }))
   const clock = await start($, on, w)

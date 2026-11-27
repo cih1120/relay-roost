@@ -67,6 +67,7 @@ import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
+import { quotaLine, quotaRefusal, tightQuota } from "./quota.mjs";
 import { coldMinutes } from "./cache-idle.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
@@ -213,6 +214,7 @@ const { values, positionals } = parseArgs({
     out: { type: "string" },
     notes: { type: "string" },
     handoff: { type: "string" },
+    "over-quota": { type: "boolean", default: false },
     launch: { type: "boolean", default: false },
     locate: { type: "boolean", default: false },
     sync: { type: "boolean", default: false },
@@ -457,6 +459,8 @@ async function focusOut(data, { change = null } = {}) {
     return { ...card, at: live?.session.agent?.stateStartedAt ?? null, activityAt: live?.session.agent?.stateStartedAt ?? null, sessionId: live?.session.agent?.sessionId ?? null, worktree: live?.worktree ?? "" };
   });
   if (data.rows.scopeReason) payload.scopeReason = `任務範圍：${data.rows.scopeReason}；不顯示其他 session。`;
+  const quota = tightQuota();
+  if (quota) payload.quota = quotaLine(quota);
   const model = taskModel(data);
   // facts feed live-state.json only; the pane never reads them.
   if (model) {
@@ -1244,8 +1248,15 @@ function todo() {
 }
 
 // A claude tab in a worktree that has none (idle row), `--continue` picks its last conversation back up.
+// A worker opened past this point would stop mid-task on the same 5-hour limit the commander shares.
+function quotaGate() {
+  const quota = values["over-quota"] ? null : tightQuota();
+  if (quota) fail(quotaRefusal(quota, "--over-quota"));
+}
+
 function open() {
   if (!values.path) fail("用法：console.mjs open --path <worktree> [--continue]");
+  quotaGate();
   const target = realpath(values.path);
   const m = manager();
   const created = m.create(target, { args: values.continue ? ["--continue"] : [] });
@@ -1261,6 +1272,7 @@ function start() {
   if (!values.repo || !values.branch || !values.dir || !text) {
     fail("用法：console.mjs start --repo R --branch B --dir <資料夾名稱> [--ticket KEY-n | --name <暱稱>] [--interview] [--path P] -- <首則指令>");
   }
+  quotaGate();
   const m = manager();
   if (m.name !== "herdr") fail("Orca 模式照 kickoff.md 用 orca worktree create 開工");
   const main = mainCheckout(realpath(repoArg()));

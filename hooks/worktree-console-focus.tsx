@@ -79,6 +79,7 @@ type Focus = {
   taskBoard?: TaskBoard
   commander?: Commander
   scopeReason?: string
+  quota?: string
 }
 
 type Tab = 'task' | 'todo' | 'pending' | 'all' | 'hidden' | 'idle'
@@ -1351,7 +1352,7 @@ export const register: Register = on => {
       <Button key="legend" hotkey="l" label="圖例" plain onPress={() => toggle('legend')} />,
     ]
     const staleNote = staleHint()
-    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleNote && <Text color={BOARD_THEME.blocked}>{staleNote}</Text>}</Box>
+    const controls = <Box key="panel-controls" height={1} flexDirection="row" columnGap={2} flexShrink={0}>{controlButtons}{!!staleNote && <Text color={BOARD_THEME.blocked}>{staleNote}</Text>}{!!focus.quota && <Text key="quota" color={BOARD_THEME.blocked} wrap="truncate-end">{focus.quota}</Text>}</Box>
     const commanderStrip = () => {
       const c = focus.commander
       if (!c) return null
