@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0
+
+- 小項一定掛在大項底下：`task item add`／`run start --new-item` 沒帶 `--parent` 或 `--group-title`、或把小項移到根層，會被 `GROUP_REQUIRED` 拒絕並列出未結案大項與 `--group-title` 寫法；回答題目建立的小項放進該題所屬大項，否則放進唯一的「未分組」大項。新指令 `task item regroup` 一次性把舊的根層小項依工作線、開頭【…】標籤、未分組歸位（預設預覽，`--yes` 才寫）。
+- 自動交棒門檻改為 `min(比例 × 視窗, cap)`，`cap` 預設 250k tokens；用量提示與交棒說明寫出門檻 tokens。中控台的 watcher（`watch.mjs`）不再算背景工作、不延後交棒，預設逾時改為 50 分鐘。
+- 綁定任務的總指揮接手時不再把整張看板與封存清單貼出來：只自己讀，第一則回覆約 25 行內，先放要 `ownerName` 打的 `/rename`，再列等擁有者的事與在跑的工作線。沒綁任務的中控台照舊。
+- 面板事實只看欄位、不從文字猜：新一輪讓位（`task item supersede`、`--continues`）把舊一輪等驗收的小項併入、記「已併入（未驗收）」，絕不算擁有者驗收；外派狀態只看 run 欄位與分頁是否還在（外派中／無分頁／查不到），`run launch` 拒絕沒帶 runner 的外派；過時判斷拿掉解析文字的類別，改「回頭日已過」；標題、工作線名照收全文，代號依筆記 README「## 名稱對照」顯示成「名稱（代號）」。
+- 面板驗收：總指揮面板的待辦分頁選中大項時，擁有者可按「驗收」「退回」或「整輪驗收 N 項」（一筆交易、記 `via: panel`、驗收者存成 `ownerName`）；新 hook `hooks/panel-only.mjs` 擋下模型自己代按。`task item close` 讓完成條件都由總指揮驗的小項一道指令結案。
+- 外派自動記錄：新 hook `hooks/dispatch-record.mjs`（預設關，`enable` 打開）在總指揮下 `TASK_ITEM=<小項> dispatch.sh … --result <檔>` 時記外派開始；讀任務時看到結果檔寫好且 `taskItem` 相符就自動交件給總指揮核對。需要會在結果檔寫入 `taskItem` 的外部 dispatch 工具。
+- 交棒不再默默卡住：上一筆未確認的交棒，目的分頁已不在就自動作廢；自己就是接手者就直接確認；其他情況登記待決題。接手收據多一列「未確認交棒：N 筆」。
+- 滾動交接：綁定任務的總指揮每次停下由 hook 寫 `handoff-rolling.md`，不經模型；內容含擁有者最後一句原話、最後 3 則對話與 `git status`（見 docs/configuration.md）。
+- 面板總指揮列多「開下一任」按鈕；現任總指揮撞到 5 小時額度、重置後 3 分鐘到 2 小時內沒有再回話，面板自動開下一任（失敗隔 5 分鐘再試，最多 3 次）。
+- 5 小時額度達 85% 時面板一行提示，開工、開分頁、外派啟動、開分身先擋，`--over-quota` 才放行。額度快照檔的位置要自己設（`RELAY_ROOST_RATE_LIMITS`、`WORKTREE_CONSOLE_RATE_LIMITS` 或 config 的 `rateLimitsFile`），沒有預設路徑，都沒設時不檢查。
+- `task status`（含 `--line`）印固定的狀況範本，時間用本機時區；`task archive` 把已關的題目與舊事件移到 history/。
+- 清理：舊輪次留 3 輪、沒狀態檔的任務 30 天沒動也清、垃圾桶批次 14 天後永久刪除（另需 `--approve --prune`）。
+
 ## 2.1.0
 
 - 行為改變：只設 `RELAY_ROOST_HOME`、沒設 `RELAY_ROOST_LOG_DIR` 時，活動紀錄改放 `$RELAY_ROOST_HOME/log`（以前是 `~/.relay-roost`），一個變數就搬走 relay-roost 自己的全部狀態；要沿用原本的活動紀錄就另設 `RELAY_ROOST_LOG_DIR`。舊目錄提示在舊活動紀錄存在時一併列出這個變數。
