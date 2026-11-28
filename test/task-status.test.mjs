@@ -60,3 +60,13 @@ test("task status 只讀：狀態檔一個位元組都不變，找不到線時�
   assert.deepEqual(fs.readFileSync(file), before);
   assert.deepEqual(fs.readdirSync(task.root).map((name) => [name, fs.statSync(path.join(task.root, name)).mtimeMs]), views);
 });
+
+test("其他寫著等你的：用看板同一條規則，「使用者回報」「等他人 review」不算等你", () => {
+  const state = structuredClone(STATE);
+  const leaf = (id, nextAction) => ({ id, kind: "leaf", parentId: "g1", title: `題 ${id}`, status: "queued", order: 9, nextAction });
+  state.items.push(leaf("fp-report-001", "修好使用者回報的白畫面"), leaf("fp-other-0001", "等他人 review 完再合"), leaf("ok-wait-0001", "等你看過再合"));
+  const view = statusView(state, { notes: "/notes/任務", now: NOW });
+  const waiting = view.slice(view.indexOf("*其他寫著等你的"), view.indexOf("**在跑"));
+  assert.match(waiting, /題 ok-wait-0001/);
+  assert.doesNotMatch(waiting, /fp-report|fp-other/);
+});

@@ -118,7 +118,7 @@ export function claimQuestion(root, claim, actor, message) {
   const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
   const cli = `node ${quoted(CONSOLE)} task`;
   const source = [message,
-    `作廢：${cli} authorization record --dir ${quoted(root)} --scope ${claim.id} --text '${ownerName()} 同意作廢這筆交棒' --source '面板待決 ${id}'，再 ${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --void --authorization <授權 id> --reason <理由>`,
+    `作廢：${cli} authorization record --dir ${quoted(root)} --scope ${claim.id} --text ${quoted(`${ownerName()} 同意作廢這筆交棒`)} --source '面板待決 ${id}'，再 ${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --void --authorization <授權 id> --reason <理由>`,
     `確認：${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --confirm --evidence <接手 session transcript>`].join("\n");
   try {
     const state = readTask(root);

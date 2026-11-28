@@ -40,7 +40,9 @@ test("沒設環境變數時讀設定檔的 rateLimitsFile（可用 ~/），兩�
   const file = snapshot(t, 93);
   fs.writeFileSync(path.join(env.RELAY_ROOST_HOME, "config.json"), JSON.stringify({ rateLimitsFile: file }));
   assert.equal(tightQuota(env).fiveHour, 93);
-  assert.equal(quotaFile({ ...env, WORKTREE_CONSOLE_RATE_LIMITS: "/env/wins.json" }, home), "/env/wins.json", "環境變數優先");
+  assert.equal(quotaFile({ ...env, RELAY_ROOST_RATE_LIMITS: "/env/wins.json" }, home), "/env/wins.json", "環境變數優先");
+  assert.equal(quotaFile({ ...env, WORKTREE_CONSOLE_RATE_LIMITS: "~/old.json" }, home), path.join(home, "old.json"), "舊變數名也認，~/ 展開");
+  assert.equal(quotaFile({ ...env, DISPATCH_RATE_LIMITS_FILE: "/x.json" }, home), file, "不讀外部工具的變數");
 });
 
 test("額度緊時 open、start 與外派啟動都拒絕並說怎麼放行；加 --over-quota 才往下走", (t) => {

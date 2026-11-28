@@ -2,13 +2,14 @@ import { readTask } from "./task-store.mjs";
 import { readCommanderScope, taskIdentity } from "./commander-scope.mjs";
 import { expandCodes, nameTableFor } from "./task-names.mjs";
 import { handoffFolder } from "../../../hooks/handoff-rolling.mjs";
-import { escapeRegExp, ownerName } from "./owner-name.mjs";
+import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
 
 // The 「狀況」 view the owner reads without scrolling back: one fixed template, printed by the tool, pasted as is, under a
 // heading of the same shape every time so the owner can spot it in a long conversation.
 // Sections never change order; 等你 is never cut; every row names the thing first and its id last in （）.
 const QUEUE_SHOWN = 5;
-const waitsOnOwner = (name) => new RegExp(`等\\s*(${escapeRegExp(name)}|你|她|他)|${escapeRegExp(name)}\\s*(驗|看|決定|確認|回)`);
+// The same rule the board uses (owner-name.mjs), read per field, plus a row that says 等你.
+const waitsOnOwner = (name) => { const owner = waitsOnOwnerPattern(name); return (...texts) => texts.some((text) => typeof text === "string" && (owner.test(text) || /等\s*你/.test(text))); };
 const CLOSED = new Set(["done", "cancelled"]);
 const short = (id) => String(id).slice(0, 8);
 const pad = (n) => String(n).padStart(2, "0");
@@ -47,9 +48,9 @@ function context(state, { notes, now, names }) {
 function sections(state, c, { leaves = c.leaves, questions = (state.questions ?? []).filter((q) => q.status === "open"), runs = (state.runs ?? []).filter((run) => run.status === "running") } = {}) {
   const { now, say, next, named, reports, link, items } = c;
   const out = [];
-  const owner = ownerName(), waitsOn = waitsOnOwner(owner);
+  const owner = ownerName(), waits = waitsOnOwner(owner);
   const hers = leaves.filter((item) => item.status === "review" && item.review?.reviewer === owner);
-  const waiting = leaves.filter((item) => !hers.includes(item) && ["blocked", "waiting", "queued", "parked"].includes(item.status) && waitsOn.test(`${next(item)} ${item.waitingOnFull ?? item.waitingOn ?? ""}`));
+  const waiting = leaves.filter((item) => !hers.includes(item) && ["blocked", "waiting", "queued", "parked"].includes(item.status) && waits(next(item), item.waitingOnFull ?? item.waitingOn));
   out.push(`**等你（${questions.length + hers.length + waiting.length}）**`);
   let number = 0;
   if (questions.length) {

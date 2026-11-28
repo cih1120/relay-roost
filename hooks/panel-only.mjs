@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url";
 import { ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
-const PANEL_ONLY = /(?:^|[\s;&|(])(?:\S*console\.mjs\s+)?commander-(?:accept|return)(?=\s|$)|--via(?:\s+|=)['"]?panel\b/;
+// A guard against a model pressing them by habit, not a sandbox: it reads the command text, so quoting can slip past it.
+// Only a console.mjs call or a task report accept|reject carrying --via panel counts; grep, commit messages and PR bodies
+// that merely mention them pass.
+const PANEL_ONLY = /(?:^|[;&|(]\s*|\s)(?:\S*console\.mjs\s+commander-(?:accept|return)(?=\s|$)|(?:\S*console\.mjs\s+)?task\s+report\s+(?:accept|reject)\b[^;&|\n]*\s--via(?:\s+|=)['"]?panel\b)/;
 
 export const panelOnly = (command) => typeof command === "string" && PANEL_ONLY.test(command);
 

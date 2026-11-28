@@ -8,7 +8,7 @@ test("面板的驗收／退回與 --via panel 只能從面板來，模型的 Bas
     assert.equal(panelOnly(command), true, command);
     assert.equal(preToolUse({ tool_input: { command } }).hookSpecificOutput.permissionDecision, "deny");
   }
-  for (const command of ["node console.mjs task report accept --id r --by owner", "node console.mjs commander-say --text status", "grep -n via panel.md"]) {
+  for (const command of ["node console.mjs task report accept --id r --by owner", "node console.mjs commander-say --text status", "grep -n via panel.md", "grep -rn commander-accept skills/", "git commit -m \"docs: --via panel button\"", "gh pr create --body 'adds --via panel'"]) {
     assert.equal(panelOnly(command), false, command);
     assert.equal(preToolUse({ tool_input: { command } }), null);
   }

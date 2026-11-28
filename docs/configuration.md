@@ -52,11 +52,11 @@ The `task-writing` skill covers the full workflow. Field-level details are in `s
 
 New tasks write `pending-owner.md`. A task that already has the legacy `pending-hannah.md` (the name used before `ownerName` existed) and no `pending-owner.md` keeps using that file; both names are recognised as waiting on you.
 
-The panel's accept / return buttons and `task report accept --by owner` record the acceptance under this name.
+The panel's accept / return buttons and `task report accept --by owner` record the acceptance under this name. A report is stored with the name in effect when it was submitted, so set `ownerName` before the first report waits on you: after a rename, reports still waiting under the old name drop off the panel and `--by owner` refuses them (accept them with `--by <old name>`).
 
 ## Five-hour usage pause
 
-Off unless something tells it where your status line writes its usage snapshot (`{"at": <epoch seconds>, "five_hour": <percent>}`): `WORKTREE_CONSOLE_RATE_LIMITS`, `DISPATCH_RATE_LIMITS_FILE`, or `rateLimitsFile` in `config.json` (`~/` allowed). When a reading under 15 minutes old shows 85% or more, the panel says so and `console.mjs open`／`start` and `task run launch` refuse new workers until you pass `--over-quota`.
+Off unless something tells it where your status line writes its usage snapshot (`{"at": <epoch seconds>, "five_hour": <percent>}`): `RELAY_ROOST_RATE_LIMITS` (or `WORKTREE_CONSOLE_RATE_LIMITS`), or `rateLimitsFile` in `config.json` (`~/` allowed). When a reading under 15 minutes old shows 85% or more, the panel says so and `console.mjs open`／`start` and `task run launch` refuse new workers until you pass `--over-quota`.
 
 ```json
 {
@@ -118,6 +118,10 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 ## Handoff options
 
 The handoff skill and the auto-handoff hook work without configuration. Optional settings (`cap`, `claudeArgs`, `afterNote`, `noteInstructions`, `effortFromNote`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
+
+## Rolling handoff
+
+A commander bound to a task in herdr rewrites `handoff-rolling.md` on every stop, without the model: the task revision, your last message, unfinished background jobs, the last three exchanges and `git status`. It goes to the notes folder whose README points at the task's state folder, else the task folder, so anything pasted into the conversation lands there too. Plain sessions and unbound consoles never write it.
 
 ## Context usage notices
 

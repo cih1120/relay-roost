@@ -8,11 +8,11 @@ export const QUOTA_TIGHT_PCT = 85;
 const FRESH_MS = 15 * 60_000;
 
 // The statusline's last reading of the Claude subscription ({at: epoch seconds, five_hour: pct, seven_day: pct}).
-// Its path comes from WORKTREE_CONSOLE_RATE_LIMITS, DISPATCH_RATE_LIMITS_FILE or the config's `rateLimitsFile`; without one
+// Its path comes from RELAY_ROOST_RATE_LIMITS (WORKTREE_CONSOLE_RATE_LIMITS also works) or the config's `rateLimitsFile`; without one
 // (or with the file missing) there is no warning and nothing is paused.
 export function quotaFile(env = process.env, home = env.HOME || os.homedir()) {
-  if (env.WORKTREE_CONSOLE_RATE_LIMITS || env.DISPATCH_RATE_LIMITS_FILE) return env.WORKTREE_CONSOLE_RATE_LIMITS || env.DISPATCH_RATE_LIMITS_FILE;
-  let file = null;
+  let file = env.RELAY_ROOST_RATE_LIMITS || env.WORKTREE_CONSOLE_RATE_LIMITS || null;
+  if (file) return file.replace(/^~(?=\/)/, home);
   try { file = JSON.parse(fs.readFileSync(path.join(dataHome(env, home), "config.json"), "utf8"))?.rateLimitsFile; } catch {}
   return typeof file === "string" && file.trim() ? file.trim().replace(/^~(?=\/)/, home) : null;
 }

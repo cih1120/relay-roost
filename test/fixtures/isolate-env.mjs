@@ -11,6 +11,8 @@ process.env.COMMANDER_RECEIPTS_DIR = path.join(scopeFixtures, "receipts");
 delete process.env.RELAY_ROOST_HOME;
 delete process.env.RELAY_ROOST_LOG_DIR;
 delete process.env.WORKTREE_CONSOLE_LOG_DIR;
+delete process.env.RELAY_ROOST_RATE_LIMITS;
+delete process.env.WORKTREE_CONSOLE_RATE_LIMITS;
 process.env.WORKTREE_CONSOLE_HOME = path.join(scopeFixtures, "console");
 // An empty home keeps the hooks from reading the real handoff config (or any other file under the real ~).
 process.env.HOME = path.join(scopeFixtures, "home");
