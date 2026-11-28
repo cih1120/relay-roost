@@ -1,4 +1,3 @@
-process.env.TZ = "Asia/Taipei";
 import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -6,6 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lastLimitStop, limitRelayDue, relayAllowed, RELAY_GRACE_MS, RELAY_RETRY_MS } from "../skills/worktree-console/scripts/limit-relay.mjs";
+
+// The texts carry a local clock time; Node reads TZ on each Date call.
+process.env.TZ = "Asia/Taipei";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const replay = (name) => fs.readFileSync(path.join(here, "fixtures/limit-relay", name), "utf8").trim().split("\n").map((line) => JSON.parse(line));
