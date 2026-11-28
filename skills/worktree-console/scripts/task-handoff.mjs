@@ -9,6 +9,7 @@ import { currentCommander, herdrKey, normalize, readCommanderScope, taskIdentity
 import { protectOwnerRuns } from "./task-runs.mjs";
 import { executeTaskCommand } from "./task-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 export const handoffPayloadHash = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -105,7 +106,7 @@ export const claimQuestionId = (claim) => `claim-${claim.id.slice(0, 12)}`;
 const CONSOLE = fileURLToPath(new URL("./console.mjs", import.meta.url));
 
 /**
- * Puts an unsettled claim in front of Morgan as a task question, once per claim: only she can authorise a void, and a
+ * Puts an unsettled claim in front of the owner as a task question, once per claim: only the owner can authorise a void, and a
  * refusal shown to the blocked session alone was left unresolved five times. Returns the question id, or null.
  */
 export function fileClaimQuestion(root, claim, actor, message) {
@@ -117,7 +118,7 @@ export function claimQuestion(root, claim, actor, message) {
   const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
   const cli = `node ${quoted(CONSOLE)} task`;
   const source = [message,
-    `作廢：${cli} authorization record --dir ${quoted(root)} --scope ${claim.id} --text 'Morgan 同意作廢這筆交棒' --source '面板待決 ${id}'，再 ${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --void --authorization <授權 id> --reason <理由>`,
+    `作廢：${cli} authorization record --dir ${quoted(root)} --scope ${claim.id} --text '${ownerName()} 同意作廢這筆交棒' --source '面板待決 ${id}'，再 ${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --void --authorization <授權 id> --reason <理由>`,
     `確認：${cli} claim reconcile --dir ${quoted(root)} --id ${claim.id} --confirm --evidence <接手 session transcript>`].join("\n");
   try {
     const state = readTask(root);
@@ -149,7 +150,7 @@ export function beginTaskHandoff(root, owner, requestId, hostIds, role = "comman
       if (reason && voidVacantClaim(root, pending.id, owner, reason, pending)) return { root, owner, ...reserveCommanderHandoff(root, request, prove), settled: { claim: pending.id, action: "void", reason } };
     }
     const question = fileClaimQuestion(root, pending, owner, error.message);
-    if (question) error.message += `。已登記待決題 ${question}（未確認的交棒：作廢還是先查？），Morgan 答了照答案 reconcile`;
+    if (question) error.message += `。已登記待決題 ${question}（未確認的交棒：作廢還是先查？），${ownerName()} 答了照答案 reconcile`;
     throw error;
   }
 }

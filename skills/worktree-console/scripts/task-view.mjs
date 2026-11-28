@@ -221,7 +221,7 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
       blockers: (item.blockedBy ?? []).map(id => itemById.get(id)).filter(blocker => blocker && !["done", "cancelled"].includes(blocker.status))
         .map(blocker => (blocker.parentId ?? blocker.id) === (item.parentId ?? item.id) || !itemById.get(blocker.parentId) ? blocker.title : `${itemById.get(blocker.parentId).title}/${blocker.title}`),
-      // What Morgan could accept from the panel under this row, and how many leaves an earlier round handed over (fields only).
+      // What the owner could accept from the panel under this row, and how many leaves an earlier round handed over (fields only).
       accept: item.parentId === undefined ? acceptableFor(item.id).map((entry) => entry.reportId) : [],
       merged: item.children.filter((child) => child.merged && child.status === "cancelled").length,
       children: item.children.map(todoOf),

@@ -5,6 +5,7 @@ import { noteFolderCandidates, taskIdentity } from "../skills/worktree-console/s
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { clip, conversation, gitStatus, realPrompt, textOf } from "./auto-handoff.mjs";
 import { backgroundItems } from "./handoff-background.mjs";
+import { ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
 
 export const ROLLING_NAME = "handoff-rolling.md";
 const HANDOFF = /^handoff-v(\d+)(?:-.*)?\.md$/;
@@ -54,7 +55,7 @@ export function latestHandoff(folder) {
   return { file: rolling, kind: "rolling", at: rollingAt };
 }
 
-// What Morgan last typed: a prompt, or text queued while the session was busy (recorded as a queue-operation, not a user entry).
+// What the owner last typed: a prompt, or text queued while the session was busy (recorded as a queue-operation, not a user entry).
 function lastWords(entries) {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
@@ -89,7 +90,7 @@ export function rollingNote({ entries, cwd, task, session, pane, transcript, now
     `- 總指揮 session：${session}${pane ? `（pane ${pane}）` : ""}`,
     `- 工作目錄：${cwd}`,
     "",
-    "## Morgan 最後一句原話",
+    `## ${ownerName()} 最後一句原話`,
     "",
     words ? clip(words, 2000) : "（找不到）",
     "",

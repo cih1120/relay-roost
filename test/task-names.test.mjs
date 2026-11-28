@@ -9,7 +9,7 @@ import { parseNameTable, nameTableFor, expandCodes, unknownCodes } from "../skil
 const README = `home: /x｜現任總指揮：結帳｜總指揮 v1
 state: STATE
 
-## 名稱對照（給 Morgan 的文字一律「名稱（代號）」）
+## 名稱對照（給擁有者的文字一律「名稱（代號）」）
 | 代號 | 名稱 |
 |---|---|
 | 1201／!42 | API client 與命名規則／它的 MR |

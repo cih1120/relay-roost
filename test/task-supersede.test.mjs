@@ -15,14 +15,14 @@ const addLeaf = (task, id, group, title, next = "開始工作") => {
 test("supersede 只看欄位：待驗收報告未決的併入，其他（含文字寫著等驗收的）搬過去；預覽不寫入", (t) => {
   const task = makeTask(t);
   addGroup(task, "old", "第三十五版"); addGroup(task, "next", "第三十六版");
-  addLeaf(task, "accept", "old", "等驗收", "已在第三十五版，等 Morgan 驗收");
-  addLeaf(task, "queued-accept", "old", "已排第三十六版", "已在第三十六版，等 Morgan 驗收");
+  addLeaf(task, "accept", "old", "等驗收", "已在第三十五版，等使用者驗收");
+  addLeaf(task, "queued-accept", "old", "已排第三十六版", "已在第三十六版，等使用者驗收");
   addLeaf(task, "version-wait", "old", "等待定稿驗收", "等 v36 定稿後驗收");
   addLeaf(task, "review", "old", "待驗收報告");
   addLeaf(task, "misc", "old", "其他排隊項目", "整理元件樣式");
   addLeaf(task, "running", "old", "執行中項目", "更新原型");
-  assert.equal(cli(task, ["item", "wait", "--id", "accept", "--on", "Morgan 驗收", "--until", "2026-12-01T00:00:00Z", "--next", "等 Morgan 驗收第三十五版"]).status, 0);
-  assert.equal(cli(task, ["report", "submit", "--item", "review", "--evidence", "lines/x/report-16.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["item", "wait", "--id", "accept", "--on", "使用者驗收", "--until", "2026-12-01T00:00:00Z", "--next", "等使用者驗收第三十五版"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "review", "--evidence", "lines/x/report-16.md", "--reviewer", "owner"]).status, 0);
   const report = task.state().reports[0];
   assert.equal(cli(task, ["run", "start", "--item", "running", "--id", "run-live"]).status, 0);
   const before = task.state();
@@ -63,7 +63,7 @@ test("--merge 與 --move 覆寫 verdict，來源與目的必須是不同的開�
   addGroup(task, "old", "舊版"); addGroup(task, "next", "新版");
   addLeaf(task, "queued", "old", "一般排隊項");
   addLeaf(task, "review", "old", "驗收項");
-  assert.equal(cli(task, ["report", "submit", "--item", "review", "--evidence", "report-1.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "review", "--evidence", "report-1.md", "--reviewer", "owner"]).status, 0);
   assert.equal(cli(task, ["item", "supersede", "--from", "old", "--into", "next", "--merge", "queued", "--move", "review", "--yes"]).status, 0);
   const state = task.state();
   assert.equal(state.items.find((item) => item.id === "queued").status, "cancelled");
@@ -78,8 +78,8 @@ test("--merge 與 --move 覆寫 verdict，來源與目的必須是不同的開�
 test("建立新一輪小項時 --continues 同交易自動合併，缺少 --group-title 會拒絕", (t) => {
   const task = makeTask(t);
   addGroup(task, "old", "第三十五版");
-  addLeaf(task, "old-review", "old", "舊報告驗收", "等 Morgan 驗收");
-  assert.equal(cli(task, ["report", "submit", "--item", "old-review", "--evidence", "report-16.md", "--reviewer", "Morgan"]).status, 0);
+  addLeaf(task, "old-review", "old", "舊報告驗收", "等使用者驗收");
+  assert.equal(cli(task, ["report", "submit", "--item", "old-review", "--evidence", "report-16.md", "--reviewer", "owner"]).status, 0);
   const created = cli(task, ["item", "add", "--id", "new-leaf", "--title", "新一輪實作", "--criterion", "可驗收", "--next", "開始", "--group-title", "第三十六版", "--continues", "old"]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
   assert.deepEqual(created.json.result.superseded.merged, ["old-review"]);
@@ -92,7 +92,7 @@ test("建立新一輪小項時 --continues 同交易自動合併，缺少 --grou
 test("run start --new-item --continues 也在同一交易建立並接續舊大項", (t) => {
   const task = makeTask(t);
   addGroup(task, "old", "舊版"); addLeaf(task, "old-queued", "old", "等驗收", "等驗收新版報告"); addLeaf(task, "old-review", "old", "舊版驗收");
-  assert.equal(cli(task, ["report", "submit", "--item", "old-review", "--evidence", "report-1.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "old-review", "--evidence", "report-1.md", "--reviewer", "owner"]).status, 0);
   const result = cli(task, ["run", "start", "--new-item", "--title", "新項目", "--criterion", "可驗收", "--next", "開始", "--group-title", "新版本", "--continues", "old", "--id", "run-new"]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.json.result.superseded.merged, ["old-review"]);
@@ -108,7 +108,7 @@ test("supersede 保留承襲的工作線、拒絕併入有外派的小項、舊�
   addLeaf(task, "done-leaf", "old", "做完的"); addLeaf(task, "rev", "old", "待驗收"); addLeaf(task, "busy", "old", "外派中");
   assert.equal(cli(task, ["report", "submit", "--item", "done-leaf", "--evidence", "r0.md", "--reviewer", "commander"]).status, 0);
   assert.equal(cli(task, ["report", "accept", "--id", task.state().reports[0].id, "--by", "commander"]).status, 0);
-  assert.equal(cli(task, ["report", "submit", "--item", "rev", "--evidence", "r1.md", "--reviewer", "Morgan"]).status, 0);
+  assert.equal(cli(task, ["report", "submit", "--item", "rev", "--evidence", "r1.md", "--reviewer", "owner"]).status, 0);
   assert.equal(cli(task, ["run", "start", "--item", "busy", "--id", "run-busy"]).status, 0);
   const refused = cli(task, ["item", "supersede", "--from", "old", "--into", "next", "--merge", "busy", "--yes"]);
   assert.equal(refused.status, 1);
@@ -131,10 +131,10 @@ test("退回或重開後，從驗收複製來的回頭日不再算小項自己�
   const { staleItems } = await import("../skills/worktree-console/scripts/task-staleness.mjs");
   const task = makeTask(t);
   addGroup(task, "g", "大項"); addLeaf(task, "a", "g", "退回的"); addLeaf(task, "b", "g", "重開的");
-  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "Morgan", "--revisit", new Date(Date.now() + 1000).toISOString()]).status, 0);
+  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "owner", "--revisit", new Date(Date.now() + 1000).toISOString()]).status, 0);
   await new Promise((resolve) => setTimeout(resolve, 1100));
   const reportOf = (id) => task.state().reports.find((report) => report.itemId === id).id;
-  assert.equal(cli(task, ["report", "reject", "--id", reportOf("a"), "--by", "Morgan", "--reason", "不對"]).status, 0);
+  assert.equal(cli(task, ["report", "reject", "--id", reportOf("a"), "--by", "owner", "--reason", "不對"]).status, 0);
   assert.equal(cli(task, ["item", "reopen", "--id", "b", "--reason", "重做"]).status, 0);
   const state = task.state();
   assert.equal(state.items.find((item) => item.id === "a").revisitAt, undefined);

@@ -677,7 +677,7 @@ test("R5 設定 ownerName 後，owner 與名字本身都對到同一位驗收者
   ["a", "b"].forEach((id, order) => cmd("item add", leaf(id, { order, title: `小項 ${id}` })));
   cmd("report submit", { id: "r-a", itemId: "a", outcome: "success", evidence: [], review: { ...review(), reviewer: "owner" } });
   cmd("report submit", { id: "r-b", itemId: "b", outcome: "success", evidence: [], review: { ...review(), reviewer: "mei" } });
-  assert.deepEqual(readTask(root).items.map((item) => item.review.reviewer), ["Mei", "Mei"]);
+  assert.deepEqual(readTask(root).items.filter((item) => item.kind === "leaf").map((item) => item.review.reviewer), ["Mei", "Mei"]);
   cmd("report accept", { id: "r-a", by: "owner" });
   cmd("report accept", { id: "r-b", by: "Mei" });
   assert.deepEqual(readTask(root).reports.map((report) => report.acceptance.by), ["Mei", "Mei"]);

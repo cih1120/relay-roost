@@ -3,7 +3,7 @@ import path from "node:path";
 import { noteFolderCandidates, taskIdentity } from "./commander-scope.mjs";
 
 // The one name table: the notes README's 「## 名稱對照」 (代號 | 名稱), which the commander skill already keeps for every id that
-// can reach Morgan. Names only change what is shown; nothing here decides state.
+// can reach the owner. Names only change what is shown; nothing here decides state.
 const HEADING = /^##\s*名稱對照/;
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 
@@ -64,7 +64,7 @@ export function expandCodes(text, names) {
   });
 }
 
-// The one text rule Morgan allowed (2026-11-24): an MR or ticket id with no row in the name table gets a reminder, never a refusal.
+// The one text rule the maintainer allowed (2026-11-24): an MR or ticket id with no row in the name table gets a reminder, never a refusal.
 const CODE = /(?<![A-Za-z0-9_\-!#])(![0-9]+|[A-Z][A-Z0-9]*-[0-9]+)(?![A-Za-z0-9_\-])/g;
 export function unknownCodes(texts, names) {
   const found = new Set();

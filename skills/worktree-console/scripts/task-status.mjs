@@ -2,12 +2,13 @@ import { readTask } from "./task-store.mjs";
 import { readCommanderScope, taskIdentity } from "./commander-scope.mjs";
 import { expandCodes, nameTableFor } from "./task-names.mjs";
 import { handoffFolder } from "../../../hooks/handoff-rolling.mjs";
+import { escapeRegExp, ownerName } from "./owner-name.mjs";
 
-// The 「狀況」 view Morgan reads without scrolling back: one fixed template, printed by the tool, pasted as is, under a
-// heading of the same shape every time so she can spot it in a long conversation.
+// The 「狀況」 view the owner reads without scrolling back: one fixed template, printed by the tool, pasted as is, under a
+// heading of the same shape every time so the owner can spot it in a long conversation.
 // Sections never change order; 等你 is never cut; every row names the thing first and its id last in （）.
 const QUEUE_SHOWN = 5;
-const HER = /等\s*(Morgan|你|她)|Morgan\s*(驗|看|決定|確認|回)/;
+const waitsOnOwner = (name) => new RegExp(`等\\s*(${escapeRegExp(name)}|你|她|他)|${escapeRegExp(name)}\\s*(驗|看|決定|確認|回)`);
 const CLOSED = new Set(["done", "cancelled"]);
 const short = (id) => String(id).slice(0, 8);
 const pad = (n) => String(n).padStart(2, "0");
@@ -18,10 +19,10 @@ function age(stamp, now) {
   const minutes = Math.max(0, Math.floor((now - then) / 60000));
   return minutes < 60 ? `${minutes} 分` : minutes < 2880 ? `${Math.floor(minutes / 60)} 小時` : `${Math.floor(minutes / 1440)} 天`;
 }
-// Asia/Taipei, the task's own zone; the view is for Morgan's clock.
+// The machine's own zone: the view is read on the owner's clock.
 function clock(now) {
-  const local = new Date(now + 8 * 3600_000);
-  return `${pad(local.getUTCMonth() + 1)}-${pad(local.getUTCDate())} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}`;
+  const local = new Date(now);
+  return `${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${pad(local.getHours())}:${pad(local.getMinutes())}`;
 }
 export function obsidianLink(file, notes) {
   const full = file.startsWith("/") ? file : `${notes.replace(/\/$/, "")}/${file}`;
@@ -46,8 +47,9 @@ function context(state, { notes, now, names }) {
 function sections(state, c, { leaves = c.leaves, questions = (state.questions ?? []).filter((q) => q.status === "open"), runs = (state.runs ?? []).filter((run) => run.status === "running") } = {}) {
   const { now, say, next, named, reports, link, items } = c;
   const out = [];
-  const hers = leaves.filter((item) => item.status === "review" && item.review?.reviewer === "Morgan");
-  const waiting = leaves.filter((item) => !hers.includes(item) && ["blocked", "waiting", "queued", "parked"].includes(item.status) && HER.test(`${next(item)} ${item.waitingOnFull ?? item.waitingOn ?? ""}`));
+  const owner = ownerName(), waitsOn = waitsOnOwner(owner);
+  const hers = leaves.filter((item) => item.status === "review" && item.review?.reviewer === owner);
+  const waiting = leaves.filter((item) => !hers.includes(item) && ["blocked", "waiting", "queued", "parked"].includes(item.status) && waitsOn.test(`${next(item)} ${item.waitingOnFull ?? item.waitingOn ?? ""}`));
   out.push(`**等你（${questions.length + hers.length + waiting.length}）**`);
   let number = 0;
   if (questions.length) {
@@ -134,7 +136,7 @@ export function statusView(state, { notes, now = Date.now(), names = new Map() }
 }
 
 /**
- * Which items make up the line Morgan named. A line is a registered state line (id, label or unique id prefix) or,
+ * Which items make up the line the owner named. A line is a registered state line (id, label or unique id prefix) or,
  * as most of them are, the name a worker runs under: runs whose executor id is that name, and reports filed under
  * the notes folder `lines/<name>/`.
  */
@@ -152,7 +154,7 @@ function resolveLine(state, query) {
   return { registered, name, ids };
 }
 
-/** One line's 「狀況」: what it is, its worker, run, newest report, what waits on Morgan, next step and where to look. */
+/** One line's 「狀況」: what it is, its worker, run, newest report, what waits on the owner, next step and where to look. */
 export function lineView(state, query, { notes, now = Date.now(), names = new Map(), receipts = [] }) {
   const c = context(state, { notes, now, names });
   const found = resolveLine(state, query);

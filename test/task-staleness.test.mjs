@@ -54,7 +54,7 @@ test("paused, recently touched, asked-about and running items are not stale", ()
 
 test("回頭日已過只看 revisitAt：已被提問、停泊、外派中的不列", () => {
   const s = state([
-    leaf("overdue", "waiting", { revisitAt: daysAgo(2), nextAction: "等 Morgan 驗收；11/01 前補材料" }),
+    leaf("overdue", "waiting", { revisitAt: daysAgo(2), nextAction: "等使用者驗收；11/01 前補材料" }),
     leaf("asked", "waiting", { revisitAt: daysAgo(2), nextAction: "等回覆" }),
     leaf("parked", "parked", { revisitAt: daysAgo(2) }),
     leaf("running", "doing", { revisitAt: daysAgo(2) }),
@@ -67,8 +67,8 @@ test("回頭日已過只看 revisitAt：已被提問、停泊、外派中的不�
 test("報告之間沒有取代關係的欄位，所以不猜「已有新版」：同線或同資料夾的後來報告都不讓舊的待驗收變過時", () => {
   const s = state([
     { id: "g", kind: "group", title: "等我", status: "queued", order: 0, nextAction: "x", lineId: "L" },
-    leaf("old", "review", { parentId: "g", review: { reviewer: "Morgan", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r1" } }),
-    leaf("later", "review", { parentId: "g", review: { reviewer: "Morgan", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r2" } }),
+    leaf("old", "review", { parentId: "g", review: { reviewer: "使用者", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r1" } }),
+    leaf("later", "review", { parentId: "g", review: { reviewer: "使用者", revisitAt: daysAgo(-3), nextAction: "等驗收", reportId: "r2" } }),
   ], { events: ["old", "later"].map((id) => touch(id, 1)), reports: [
     { id: "r1", itemId: "old", attemptId: "a-old", outcome: "success", evidence: ["/n/lines/x/report-16.md"], acceptance: { status: "pending" } },
     { id: "r2", itemId: "later", attemptId: "a-later", outcome: "success", evidence: ["/n/lines/x/report-22.md"], acceptance: { status: "pending" } },

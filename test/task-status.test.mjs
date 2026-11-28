@@ -8,6 +8,9 @@ import { STATE, NOW } from "./fixtures/task-status/state.mjs";
 import { lineView, statusView } from "../skills/worktree-console/scripts/task-status.mjs";
 import { makeTask, cli } from "./fixtures/task-cli.mjs";
 
+// The view prints the machine's local clock; the golden files were written in UTC+8.
+process.env.TZ = "Asia/Taipei";
+
 const golden = (name) => fs.readFileSync(fileURLToPath(new URL(`./fixtures/task-status/${name}`, import.meta.url)), "utf8").replace(/\n$/, "");
 const receipts = [{ line: "panel-1127", handle: "w1:p7", session: "sess-worker-1", gen: 2, worktree: "/wt/panel" }];
 

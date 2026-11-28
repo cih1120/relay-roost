@@ -107,11 +107,11 @@ function acceptTargets(ctx, { round, reportId }) {
   let state;
   try { state = readTask(ctx.scope.task); } catch { return null; }
   if (round) {
-    const reports = acceptableUnder(state, round, "Morgan").map((entry) => entry.reportId);
+    const reports = acceptableUnder(state, round).map((entry) => entry.reportId);
     return reports.length ? { round, reports } : null;
   }
   const report = (state.reports ?? []).find((entry) => entry.id === reportId);
-  return report && acceptable(state, report, "Morgan") ? { reports: [report.id] } : null;
+  return report && acceptable(state, report) ? { reports: [report.id] } : null;
 }
 function taskViaCli(root, args) {
   const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", ...args, "--dir", root], { encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
@@ -229,7 +229,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };
     }
-    // Morgan's accept / return pressed on the panel: written straight to the task, never typed into the commander's tab.
+    // The owner's accept / return pressed on the panel: written straight to the task, never typed into the commander's tab.
     if (kind === "accept" || kind === "return") {
       if (kind === "return" && (round || !reportId)) return fail("退回一次只退一份報告");
       const live = acceptTargets(ctx, { round, reportId });
@@ -244,8 +244,8 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
       if (!decision.ok) return fail(decision.reason);
       const args = kind === "accept"
-        ? ["report", "accept", ...(round ? ["--round", round, "--expect", again.reports.join(",")] : ["--id", reportId]), "--by", "Morgan", "--via", "panel"]
-        : ["report", "reject", "--id", reportId, "--by", "Morgan", "--reason", "Morgan 在面板退回，原因待她在對話補", "--via", "panel"];
+        ? ["report", "accept", ...(round ? ["--round", round, "--expect", again.reports.join(",")] : ["--id", reportId]), "--by", "owner", "--via", "panel"]
+        : ["report", "reject", "--id", reportId, "--by", "owner", "--reason", `${ownerName()} 在面板退回，原因待本人在對話補`, "--via", "panel"];
       try { (runTask ?? taskViaCli)(ctx.scope.task, args); }
       catch (e) { return fail(e.message); }
       state.lastAction = { kind, at: now, ok: true, reason: null, count: again.reports.length };

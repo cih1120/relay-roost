@@ -325,7 +325,7 @@ test("an unconfirmed handoff whose successor pane is gone is voided by the verif
   assert.equal(after.lapsed, "目的分頁已不在，自動作廢");
   assert.deepEqual(after.voidedBy, { host: "herdr", id: "session-one" });
 });
-test("an unconfirmed handoff whose successor pane is still open holds the takeover and becomes one question for Morgan", (t) => {
+test("an unconfirmed handoff whose successor pane is still open holds the takeover and becomes one question for the owner", (t) => {
   const f = fixture(t, { labels: ["別的分頁"] });
   const claim = claimedTask(f, { successorPane: "w1:p50" });
   const result = f.run(); success(result);

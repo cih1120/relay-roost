@@ -310,7 +310,7 @@ test("照推薦預設走 task question answer，寫進任務並讓題目結案",
 const withReviews = (t) => {
   const task = makeTask(t, { leaves: [] });
   for (const args of [["--id", "g", "--title", "第三十八版", "--group"], ["--id", "a", "--parent", "g", "--title", "甲", "--criterion", "ok", "--next", "做"], ["--id", "b", "--parent", "g", "--title", "乙", "--criterion", "ok", "--next", "做"]]) assert.equal(cli(task, ["item", "add", ...args]).status, 0);
-  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "Morgan"]).status, 0);
+  for (const id of ["a", "b"]) assert.equal(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "owner"]).status, 0);
   return { task, f: fixture(t, { taskDir: task.root }), reportOf: (id) => task.state().reports.find((report) => report.itemId === id).id };
 };
 
@@ -324,7 +324,7 @@ test("面板驗收：整輪與單份都直接寫進任務、不打字進分頁�
   assert.match((await f.run("accept", { round: "g", runTask })).reason, /已經變了/);
   const round = await f.run("accept", { round: "g", expect: shown, runTask });
   assert.equal(round.ok, true, round.reason);
-  assert.deepEqual(calls, [{ root: task.root, args: ["report", "accept", "--round", "g", "--expect", shown, "--by", "Morgan", "--via", "panel"] }]);
+  assert.deepEqual(calls, [{ root: task.root, args: ["report", "accept", "--round", "g", "--expect", shown, "--by", "owner", "--via", "panel"] }]);
   assert.deepEqual([round.lastAction.kind, round.lastAction.count], ["accept", 2]);
   assert.deepEqual(f.sends, []);
   const back = await f.run("return", { reportId: reportOf("a"), runTask });
@@ -341,7 +341,7 @@ test("面板驗收預設走 task report accept，真的寫進任務並記是面�
   const done = await f.run("accept", { reportId: reportOf("b") });
   assert.equal(done.ok, true, done.reason);
   const report = task.state().reports.find((entry) => entry.itemId === "b");
-  assert.deepEqual([report.acceptance.status, report.acceptance.by, report.acceptance.via], ["accepted", "Morgan", "panel"]);
+  assert.deepEqual([report.acceptance.status, report.acceptance.by, report.acceptance.via], ["accepted", "使用者", "panel"]);
   assert.match((await f.run("accept", { reportId: reportOf("b") })).reason, /項目已變更/);
 });
 

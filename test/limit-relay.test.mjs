@@ -15,11 +15,11 @@ const reset = Date.parse("2026-11-27T17:10:00Z");
 const system = (timestamp, content) => ({ type: "system", subtype: "informational", timestamp, content });
 const answer = (timestamp) => ({ type: "assistant", timestamp, message: { model: "claude-opus-5-5", usage: { output_tokens: 3 }, content: [{ type: "text", text: "好" }] } });
 
-test("重播 v78 總指揮 11-27：「set to continue automatically at 1:10am」，自動續跑被擋、沒有再回話 → 重置後 3 分鐘開下一任", () => {
+test("重播一任總指揮 11-27：「set to continue automatically at 1:10am」，自動續跑被擋、沒有再回話 → 重置後 3 分鐘開下一任", () => {
   const entries = replay("commander-limit-blocked.jsonl");
   assert.equal(lastLimitStop(entries).resetAt, reset);
   assert.equal(limitRelayDue(entries, reset + RELAY_GRACE_MS - 1), null, "寬限期內先等舊的自己接上");
-  assert.equal(limitRelayDue(entries, Date.parse("2026-11-28T03:30:00Z")), null, "隔太久（她早上手開 v79 時）不再補開");
+  assert.equal(limitRelayDue(entries, Date.parse("2026-11-28T03:30:00Z")), null, "隔太久（本人早上手開下一任時）不再補開");
   assert.equal(limitRelayDue(entries, reset + RELAY_GRACE_MS).resetAt, reset);
 });
 
@@ -32,7 +32,7 @@ test("同一次停下：開啟中或已開就不再開；失敗隔 5 分鐘再�
   assert.equal(relayAllowed(stop, { attempt: { resetAt: reset, tries: 1, at: now - 60_000, log: "opening" } }, now, outcome), false);
   assert.equal(relayAllowed(stop, { attempt: { resetAt: reset, tries: 1, at: now - 60_000, log: "failed" } }, now, outcome), false, "失敗後先等");
   assert.equal(relayAllowed(stop, { attempt: { resetAt: reset, tries: 1, at: now - RELAY_RETRY_MS, log: "failed" } }, now, outcome), true);
-  assert.equal(relayAllowed(stop, { attempt: { resetAt: reset, tries: 3, at: now - RELAY_RETRY_MS, log: null } }, now, outcome), false, "三次後交給她");
+  assert.equal(relayAllowed(stop, { attempt: { resetAt: reset, tries: 3, at: now - RELAY_RETRY_MS, log: null } }, now, outcome), false, "三次後交給本人");
   assert.equal(relayAllowed(stop, { attempt: { resetAt: reset - 86400_000, tries: 3, at: 0, log: "opened" } }, now, outcome), true, "前一天的停下不算");
   assert.equal(relayAllowed(stop, { manual: { at: stop.at + 1, log: "opened" } }, now, outcome), false);
   assert.equal(relayAllowed(stop, { manual: { at: stop.at + 1, log: "failed" } }, now, outcome), true, "手動開失敗不算已處理");
@@ -46,7 +46,7 @@ test("重播另一個 session 11-27：錯誤列「You've hit your 5-hour limit �
   assert.equal(lastLimitStop(entries).resetAt, reset);
 });
 
-test("停下後有真的回話、或她取消自動續跑，就不開下一任", () => {
+test("停下後有真的回話、或本人取消自動續跑，就不開下一任", () => {
   const stop = system("2026-11-27T13:36:43.807Z", "Usage limit reached · set to continue automatically at 1:10am");
   assert.equal(lastLimitStop([stop, answer("2026-11-27T17:11:20Z")]), null);
   assert.equal(lastLimitStop([stop, system("2026-11-27T14:00:00Z", "Automatic continue cancelled · /rate-limit-options to re-arm")]), null);

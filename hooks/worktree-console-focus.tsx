@@ -1880,7 +1880,7 @@ export const register: Register = on => {
               {quiet('unit', ' 項')}
             </Box>}
           </Box>, [[icon.glyph, TODO_LABEL[glyphState] ?? glyphState], ...(starText ? [[STAR, '未核對報告'] as [string, string]] : [])], toggle ? { key, press } : undefined, true, continuation ? 2 : 1)
-          // The chosen group's own actions: what an earlier round handed over, and Morgan's accept / return, which only the bound
+          // The chosen group's own actions: what an earlier round handed over, and the owner's accept / return, which only the bound
           // commander panel offers (focus.commander). A round sends the report ids on screen; the command refuses if they changed.
           const accepts = focus.commander ? node.accept ?? [] : []
           if (chosen && (accepts.length || node.merged)) {

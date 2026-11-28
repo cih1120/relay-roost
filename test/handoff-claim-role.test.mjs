@@ -191,7 +191,7 @@ test("總指揮綁定有效但上一代 claim 未決：訊息列出 claim、原�
   assert.match(message, /下一步：核對原交棒請求/);
   assert.equal(tabCreates(w.calls()), 0);
   assert.deepEqual(readTask(w.state).claims, [w.staleClaim]);
-  // A claim requested moments ago may still be launching its successor: never voided, put in front of Morgan instead.
+  // A claim requested moments ago may still be launching its successor: never voided, put in front of the owner instead.
   const id = `claim-${w.staleClaim.id.slice(0, 12)}`;
   assert.match(message, new RegExp(`已登記待決題 ${id}`));
   const asked = readTask(w.state).questions.filter((question) => question.id === id);
@@ -209,7 +209,7 @@ function ageStaleClaim(w, hours = 2) {
   return saved.claims[0];
 }
 
-test("上一代 claim 的目的分頁已不在、現任總指揮核對通過：自動作廢並照常交棒（結帳 11-26/27 卡住五次的情況）", async (t) => {
+test("上一代 claim 的目的分頁已不在、現任總指揮核對通過：自動作廢並照常交棒（一個任務 11-26/27 卡住五次的情況）", async (t) => {
   const w = world(t);
   const stale = ageStaleClaim(w);
   const file = w.transcript(commander, { message: { role: "user", content: "<command-name>/worktree-console:handoff</command-name>" } });
@@ -224,7 +224,7 @@ test("上一代 claim 的目的分頁已不在、現任總指揮核對通過：�
   assert.equal(next.supersedes, stale.id);
   assert.equal(next.phase, "confirmed");
   assert.equal(tabCreates(w.calls()), 1);
-  assert.equal(readTask(w.state).questions.length, 0, "作廢得掉就不必問 Morgan");
+  assert.equal(readTask(w.state).questions.length, 0, "作廢得掉就不必問使用者");
 });
 
 test("目的分頁還在時不自動作廢：擋下、登記一題待決，重跑不重複登記", async (t) => {

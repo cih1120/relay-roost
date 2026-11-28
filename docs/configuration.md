@@ -52,6 +52,18 @@ The `task-writing` skill covers the full workflow. Field-level details are in `s
 
 New tasks write `pending-owner.md`. A task that already has the legacy `pending-hannah.md` (the name used before `ownerName` existed) and no `pending-owner.md` keeps using that file; both names are recognised as waiting on you.
 
+The panel's accept / return buttons and `task report accept --by owner` record the acceptance under this name.
+
+## Five-hour usage pause
+
+Off unless something tells it where your status line writes its usage snapshot (`{"at": <epoch seconds>, "five_hour": <percent>}`): `WORKTREE_CONSOLE_RATE_LIMITS`, `DISPATCH_RATE_LIMITS_FILE`, or `rateLimitsFile` in `config.json` (`~/` allowed). When a reading under 15 minutes old shows 85% or more, the panel says so and `console.mjs open`／`start` and `task run launch` refuse new workers until you pass `--over-quota`.
+
+```json
+{
+  "rateLimitsFile": "~/.cache/my-statusline/claude-rate-limits.json"
+}
+```
+
 ## Appearance and themes
 
 Add keys to `config.json` in the config directory; keep any other settings:
@@ -105,7 +117,7 @@ During an interview the new session reads your `## 需求訪談` section, asks y
 
 ## Handoff options
 
-The handoff skill and the auto-handoff hook work without configuration. Optional settings (`claudeArgs`, `afterNote`, `noteInstructions`, `effortFromNote`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
+The handoff skill and the auto-handoff hook work without configuration. Optional settings (`cap`, `claudeArgs`, `afterNote`, `noteInstructions`, `effortFromNote`, `waitForBackground`, `dispatchRuntime`) and their environment variables are described in [`skills/handoff/SKILL.md`](../skills/handoff/SKILL.md). With none set, handoff behaves exactly as upstream's.
 
 ## Context usage notices
 

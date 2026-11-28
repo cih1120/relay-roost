@@ -9,11 +9,11 @@
 
 *要你驗收（1）*
 
-2. panel-1127：開下一任按鈕｜結果：按鈕在 80 欄顯示，窄版收起｜看：[panel-1127/report.md](obsidian://open?path=%2Fnotes%2F%E4%BB%BB%E5%8B%99%2Flines%2Fpanel-1127%2Freport.md)｜下一步：等 Morgan 在面板按一次看新分頁｜等了 26 小時（review-h）
+2. panel-1127：開下一任按鈕｜結果：按鈕在 80 欄顯示，窄版收起｜看：[panel-1127/report.md](obsidian://open?path=%2Fnotes%2F%E4%BB%BB%E5%8B%99%2Flines%2Fpanel-1127%2Freport.md)｜下一步：等使用者在面板按一次看新分頁｜等了 26 小時（review-o）
 
 *其他寫著等你的（1）*
 
-3. 面板改善：帳號權限確認｜等 Morgan 登入後台 看狀態（waiting-）
+3. 面板改善：帳號權限確認｜等使用者登入後台 看狀態（waiting-）
 
 **在跑（2）**
 - panel-1127：滾動交接｜herdr:panel-1127｜已跑 1 小時｜下一步：等 worker 交報告（run-0000）

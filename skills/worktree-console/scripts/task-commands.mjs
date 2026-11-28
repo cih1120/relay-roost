@@ -17,6 +17,7 @@ import { STATUS_COMMANDS } from "./task-status.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
 import { nameTableFor, unknownCodes } from "./task-names.mjs";
 import { acceptableUnder, commanderVerified } from "./task-accept.mjs";
+import { ownerName } from "./owner-name.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, putDisplay, pruneFullText } from "./task-fork-commands.mjs";
 
@@ -250,7 +251,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       if (["done", "cancelled"].includes(item.status)) refuse(`這項已經是 ${item.status}`);
       if (item.status === "review") refuse("這項已在待驗收", "總指揮驗的用 task report accept --by commander");
       if (state.runs.some((run) => run.itemId === item.id && activeRun(run))) refuse("這項還有在跑的外派", "等外派交件或 run abort 之後再收");
-      if (!commanderVerified(item)) refuse("這項的完成條件不是由總指揮驗（verifier 不是 commander）", `請交報告：task report submit --item ${item.id} --evidence <報告> --reviewer Morgan --summary <結果>`);
+      if (!commanderVerified(item)) refuse("這項的完成條件不是由總指揮驗（verifier 不是 commander）", `請交報告：task report submit --item ${item.id} --evidence <報告> --reviewer owner --summary <結果>`);
       const link = text(data.evidence, "evidence").trim();
       const pathOk = link.startsWith("/") && link !== "/" && fs.existsSync(link) && fs.statSync(link).isFile();
       if (!/^[0-9a-f]{7,40}$/.test(link) && !/^https?:\/\/\S+$/.test(link) && !pathOk) fail("INVALID_COMMAND", "--evidence 要是 commit（7–40 位十六進位）、http(s) 網址，或存在的檔案絕對路徑");
@@ -341,7 +342,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
     case "report accept":
     case "report reject": {
       const { via, round, expect, ...rest } = data ?? {};
-      if (via !== undefined && via !== "panel") fail("INVALID_COMMAND", "--via 只接受 panel（Morgan 在面板上按的）");
+      if (via !== undefined && via !== "panel") fail("INVALID_COMMAND", `--via 只接受 panel（${ownerName()} 在面板上按的）`);
       // A whole round in one transaction: every report under the group the reviewer can accept now, all or nothing.
       if (round !== undefined) {
         keys(data, ["round", "by", "via", "expect"]);

@@ -3706,7 +3706,7 @@ test('未確認的外派：問題列只列來源問題，執行狀態由外派�
 })
 
 test('選中的卡片把下一步全文換行畫出（最多四列），沒選中的仍是一列截斷', async ($, on) => {
-  const long = '等 Morgan 驗收 lines/checkout-redesign/report-16.md 第6項，拿掉「現在」並比對 compare/12 的截圖，之後再合併 API client（!42）'
+  const long = '等使用者驗收 lines/checkout-redesign/report-16.md 第6項，拿掉「現在」並比對 compare/12 的截圖，之後再合併 API client（!42）'
   const lines = [{ key: 'line:a', name: '原型第三十七版', state: 'review', detail: long, executor: null, at: minutesAgo(5), progress: { done: 0, total: 3 } },
     { key: 'line:b', name: '測試治理', state: 'queued', detail: long, executor: null, at: null, progress: { done: 0, total: 2 } }]
   const { ui } = await demoUi($, on, 46, 40, {}, { buckets: { attention: [], lines, sessions: [], runs: [] } })

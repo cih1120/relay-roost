@@ -69,7 +69,7 @@ export function scenario(index) {
     state.items[1].status = 'doing';
     fs.writeFileSync(path.join(root, 'task-state.json'), JSON.stringify(state));
     before = poll();
-    const request = { commandId: '完成中斷工作', expectedRevision: state.revision, actor: { host: 'synthetic', id: 'worker' }, data: { id: 'interrupted-run', reportId: 'run-report', outcome: 'success', evidence: [], review: { reviewer: 'Morgan', revisitAt: '2099-01-01T00:00:00Z', nextAction: '核對交付' } } };
+    const request = { commandId: '完成中斷工作', expectedRevision: state.revision, actor: { host: 'synthetic', id: 'worker' }, data: { id: 'interrupted-run', reportId: 'run-report', outcome: 'success', evidence: [], review: { reviewer: 'owner', revisitAt: '2099-01-01T00:00:00Z', nextAction: '核對交付' } } };
     const file = path.join(home, 'submit.json'); fs.writeFileSync(file, JSON.stringify(request));
     cli('task', 'run', 'submit', '--file', file); accept('run-report');
   } else {

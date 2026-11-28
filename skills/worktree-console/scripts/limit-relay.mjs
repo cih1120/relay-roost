@@ -1,5 +1,5 @@
 // When a bound commander stops on the usage limit, the panel opens the next commander once the limit resets,
-// unless this one resumed by itself (Morgan 2026-11-27: open a new commander after the 5-hour limit to check the lines).
+// unless this one resumed by itself (2026-11-27: open a new commander after the 5-hour limit to check the lines).
 // Both texts Claude Code writes are read from the transcript, never from the screen.
 const REACHED = /^Usage limit reached(?: again)? · (?:set to continue|continuing) automatically at (\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
 const HIT = /hit your (?:\d+-hour|session) limit · resets (\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
@@ -7,7 +7,7 @@ const CANCELLED = /^Automatic continue cancelled\b/;
 export const RELAY_GRACE_MS = 3 * 60 * 1000;
 // A panel reopened long after the reset must not open a commander for a stop nobody is waiting on any more.
 export const RELAY_WINDOW_MS = 2 * 60 * 60 * 1000;
-// An attempt that failed is tried again after a pause, a few times, then left to Morgan.
+// An attempt that failed is tried again after a pause, a few times, then left to the owner.
 export const RELAY_RETRY_MS = 5 * 60 * 1000;
 export const RELAY_TRIES = 3;
 

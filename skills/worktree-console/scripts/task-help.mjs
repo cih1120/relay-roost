@@ -3,7 +3,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 每個寫入指令印一行 JSON；結束碼 2 表示已提交但產生畫面失敗，不要重試。完整說明：skills/task-writing/SKILL.md。
 
 讀取
-  status [--line <線名或 id>]（給 Morgan 的固定「狀況」範本，唯讀，原樣貼出）
+  status [--line <線名或 id>]（給擁有者的固定「狀況」範本，唯讀，原樣貼出）
   read | validate | digest [--section <名稱>] | snapshot | reconcile | notes-sync | outward list
   sweep [--class <類別>]（列出過時項目與處置指令，只讀）
   archive [--yes]（把已結案題目與讀取用不到的舊事件搬到 history/；預設只預覽）
@@ -18,7 +18,7 @@ export const TASK_HELP = `用法：console.mjs task <指令> [選項] [--dir <�
 報告與驗收
   report submit --item <id> --evidence <報告路徑> --reviewer <commander|owner>
   report accept --id <報告> --by <角色> | report reject --id <報告> --reason <未達條件> | report ack [--settled]
-  report accept --round <大項> --by Morgan（整輪：大項底下等她驗的報告一次收）；面板按的加 --via panel
+  report accept --round <大項> --by owner（整輪：大項底下等擁有者驗的報告一次收）；面板按的加 --via panel
   item close --id <小項> --evidence <commit|網址|絕對路徑> [--summary <結果>]（只限 verifier 是 commander 的小事；建項時 --verifier commander）
 外派（fork）
   run start --item <id> --label <名稱> --executor <host:id> --mode independent --next <下一步> [--new-item --title <名稱> --criterion <條件> (--parent <大項>|--group-title <新大項> [--continues <舊大項>…])]

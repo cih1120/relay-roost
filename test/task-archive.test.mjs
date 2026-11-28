@@ -32,10 +32,10 @@ function buildTemplate() {
   for (const id of ["c1", "c2", "c3"]) ok(cli(task, ["item", "add", "--id", id, "--parent", "g", "--title", `工作 ${id}`, "--criterion", "成果可驗收", "--next", "開始"]));
   for (const id of ["c1", "c2"]) {
     fs.writeFileSync(path.join(task.root, `${id}.md`), "報告\n");
-    ok(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "Morgan"]));
+    ok(cli(task, ["report", "submit", "--item", id, "--evidence", `${id}.md`, "--reviewer", "owner"]));
   }
   const [r1, r2] = task.state().reports;
-  ok(cli(task, ["report", "accept", "--id", r1.id, "--by", "Morgan"]));
+  ok(cli(task, ["report", "accept", "--id", r1.id, "--by", "owner"]));
   ok(cli(task, ["report", "ack", "--id", r2.id]));
   ok(cli(task, ["run", "start", "--item", "c3", "--id", "run-1", "--executor", "codex:w1", "--mode", "independent", "--next", "等結果"]));
   for (const id of ["q-old", "q-ref", "q-new", "q-open"]) ok(cli(task, ["question", "ask", "--id", id, "--text", `問題 ${id}`, "--option", "好", "--option", "不好"]));

@@ -54,7 +54,7 @@ test("綁定任務的總指揮每次停下都在筆記資料夾更新 handoff-ro
   const text = fs.readFileSync(file, "utf8");
   assert.match(text, /^# 滾動交接/);
   assert.match(text, /revision 1/);
-  assert.match(text, /## Morgan 最後一句原話\n\n我先去洗澡了 你就繼續唄/, "排隊送進來的原話也算");
+  assert.match(text, /## 使用者 最後一句原話\n\n我先去洗澡了 你就繼續唄/, "排隊送進來的原話也算");
   assert.match(text, /- Bash：跑測試（bg1）/);
   assert.match(text, /### 助理\n\n收到，測試在背景跑。/);
   assert.equal(fs.existsSync(path.join(w.state, "handoff-rolling.md")), false, "不寫進狀態資料夾");
@@ -85,7 +85,7 @@ test("handoffFolder 選筆記資料夾；latestHandoff 取正式與滾動交接�
 test("rollingNote 讀不到任務狀態時照樣產出", () => {
   const text = rollingNote({ entries: [], cwd: os.tmpdir(), task: "/nonexistent", session: "s" });
   assert.match(text, /讀不到任務狀態/);
-  assert.match(text, /## Morgan 最後一句原話\n\n（找不到）/);
+  assert.match(text, /## 使用者 最後一句原話\n\n（找不到）/);
 });
 
 test("正式交接寫在最後一回合時優先於隨後才更新的滾動交接；更早的正式交接讓位", (t) => {

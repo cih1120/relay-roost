@@ -1,11 +1,12 @@
 import { currentReport } from "./task-completion.mjs";
 import { reviewerRole as role } from "./task-fork-commands.mjs";
+import { ownerName } from "./owner-name.mjs";
 
 /**
  * Reports `reviewer` can accept right now, read from fields only: the report is the item's current review report, still pending,
  * not history, and the item names `reviewer` as its reviewer.
  */
-export function acceptable(state, report, reviewer = "Morgan") {
+export function acceptable(state, report, reviewer = ownerName()) {
   const item = (state.items ?? []).find((entry) => entry.id === report?.itemId);
   return !!item && !report.history && report.acceptance?.status === "pending" && item.status === "review"
     && item.review?.reportId === report.id && role(item.review?.reviewer) === reviewer && currentReport(item, report);
@@ -15,7 +16,7 @@ export function acceptable(state, report, reviewer = "Morgan") {
  * A lookup for every acceptable report under an item (itself, or all its descendants for a group), in tree order. Built once per
  * state with Maps, so a board of hundreds of items asks it per group without scanning the lists again.
  */
-export function acceptableIndex(state, reviewer = "Morgan") {
+export function acceptableIndex(state, reviewer = ownerName()) {
   // A malformed record (the board tolerates them) is skipped, never thrown on.
   const items = (state.items ?? []).filter((item) => item && typeof item === "object");
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -37,7 +38,7 @@ export function acceptableIndex(state, reviewer = "Morgan") {
     return out;
   };
 }
-export const acceptableUnder = (state, itemId, reviewer = "Morgan") => acceptableIndex(state, reviewer)(itemId);
+export const acceptableUnder = (state, itemId, reviewer = ownerName()) => acceptableIndex(state, reviewer)(itemId);
 
 /** 「item close」 is only for small items the commander verifies: every completion criterion names 總指揮 (or commander). */
 export const commanderVerified = (item) => item?.kind === "leaf" && Array.isArray(item.completionPolicy) && item.completionPolicy.length > 0

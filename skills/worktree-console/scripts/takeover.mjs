@@ -314,7 +314,7 @@ export async function takeover({ dir, notes, name, launch = false, locate: locat
         const asked = !question ? "→ 待決題登記失敗" : question.status === "open" ? `→ 待決題 ${question.id}` : `→ 待決題 ${question.id} 已答「${question.answer ?? question.status}」，照答案 claim reconcile`;
         return `claim ${claim.id.slice(0, 12)}（${claim.role} 第 ${claim.generation} 代，目的 pane ${claim.hostIds?.successorPane ?? "未記錄"}）${asked}`;
       });
-      return `${left.length} 筆${auto}${note}；要你做：等 Morgan 在待決回答後照答案 claim reconcile（${listed.join("；")}）`;
+      return `${left.length} 筆${auto}${note}；要你做：等 ${ownerName()} 在待決回答後照答案 claim reconcile（${listed.join("；")}）`;
     });
   }
   if (forOwner.length) console.log([`請 ${ownerName(env)} 做（只有本人能打，不算進 status）：`, ...forOwner].join("\n"));
