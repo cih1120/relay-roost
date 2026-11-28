@@ -397,3 +397,71 @@ test("開下一任：背景程序 5 分鐘沒結果算失敗可再按；交接�
   await g.run("handoff");
   assert.equal((await g.run("next", { openNext: () => assert.fail("不得在撰寫中開") })).reason, "交接文件撰寫中，寫完再開");
 });
+
+test("額度停下：重置後輪詢自動開下一任一次；舊的自己接上、或已手動開過就不開", async (t) => {
+  const stopAt = now - 5 * 60 * 60_000;
+  const reset = new Date(now - 10 * 60_000);
+  const clockText = `${reset.getHours() % 12 || 12}:${String(reset.getMinutes()).padStart(2, "0")}${reset.getHours() < 12 ? "am" : "pm"}`;
+  const limitTranscript = (f, extra = []) => fs.writeFileSync(f.agent.transcript, [
+    { type: "assistant", timestamp: new Date(stopAt - 1000).toISOString(), message: { model: "claude", usage: { input_tokens: 5 } } },
+    { type: "system", subtype: "informational", timestamp: new Date(stopAt).toISOString(), content: `Usage limit reached · set to continue automatically at ${clockText}` },
+    { type: "system", subtype: "informational", timestamp: reset.toISOString(), content: "Usage limit reset · Continuing automatically" },
+    ...extra,
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+
+  const f = fixture(t);
+  limitTranscript(f);
+  const opened = [];
+  const openNext = (task, options) => opened.push(options);
+  const first = await f.run("poll", { openNext });
+  assert.equal(first.ok, true, first.reason);
+  assert.equal(opened.length, 1);
+  assert.equal(first.next.auto, "limit");
+  fs.writeFileSync(opened[0].log, "terminal: w1:p9\nname: 任務｜總指揮 v5\n");
+  await commanderAction(f.manager, "poll", { now: now + 30 * 60_000, deliver: async () => assert.fail("不打字"), openNext });
+  assert.equal(opened.length, 1, "同一次停下只開一次，十分鐘冷卻過後也不重開");
+  assert.deepEqual(f.sends, []);
+
+  const g = fixture(t);
+  limitTranscript(g, [{ type: "assistant", timestamp: new Date(reset.getTime() + 30_000).toISOString(), message: { model: "claude", usage: { input_tokens: 5 } } }]);
+  await g.run("poll", { openNext: () => assert.fail("舊的已自己接上") });
+
+  const h = fixture(t);
+  limitTranscript(h);
+  const manual = await h.run("next", { now: now - 2 * 60 * 60_000, openNext: (task, options) => fs.writeFileSync(options.log, "terminal: w1:p8\n") });
+  assert.equal(manual.ok, true, manual.reason);
+  await h.run("poll", { openNext: () => assert.fail("停下後已手動開成功") });
+});
+
+test("額度接力：同步失敗隔 5 分鐘重試、最多 3 次；背景失敗也重試；session 換了不重開", async (t) => {
+  const reset = new Date(now - 10 * 60_000);
+  const clockText = `${reset.getHours() % 12 || 12}:${String(reset.getMinutes()).padStart(2, "0")}${reset.getHours() < 12 ? "am" : "pm"}`;
+  const stopped = (f) => fs.writeFileSync(f.agent.transcript, JSON.stringify({ type: "system", subtype: "informational", timestamp: new Date(now - 5 * 3600_000).toISOString(), content: `Usage limit reached · set to continue automatically at ${clockText}` }) + "\n");
+  const f = fixture(t);
+  stopped(f);
+  let tries = 0;
+  const broken = () => { tries++; throw new Error("no herdr"); };
+  const poll = (at, openNext) => commanderAction(f.manager, "poll", { now: at, deliver: async () => assert.fail("不打字"), openNext });
+  const failed = await poll(now, broken);
+  assert.equal(failed.lastAction.auto, "limit");
+  await poll(now + 60_000, broken);
+  assert.equal(tries, 1, "5 分鐘內不重試");
+  await poll(now + 5 * 60_000, broken);
+  await poll(now + 10 * 60_000, broken);
+  await poll(now + 15 * 60_000, broken);
+  assert.equal(tries, 3, "最多 3 次");
+
+  const g = fixture(t);
+  stopped(g);
+  const logs = [];
+  const gpoll = (at) => commanderAction(g.manager, "poll", { now: at, deliver: async () => assert.fail("不打字"), openNext: (task, options) => logs.push(options.log) });
+  await gpoll(now);
+  fs.writeFileSync(logs[0], "commander-open 失敗：開新分頁：no-pane\n");
+  await gpoll(now + 5 * 60_000);
+  assert.equal(logs.length, 2, "背景失敗後再試");
+  fs.writeFileSync(logs[1], "terminal: w1:p9\n");
+  const file = scopeStatePath(g.env.WORKTREE_CONSOLE_HOME, "commander-actions.json", readCommanderScope());
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), sessionId: "before-resume" }));
+  await gpoll(now + 30 * 60_000);
+  assert.equal(logs.length, 2, "session 換了，同一次停下不重開");
+});

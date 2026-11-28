@@ -9,6 +9,7 @@ import { ownerName } from "./owner-name.mjs";
 import { KEEPALIVE_AFTER_MS, sessionEntries } from "./keepalive.mjs";
 import { readEntries } from "./log.mjs";
 import { readTask } from "./task-store.mjs";
+import { limitRelayDue, relayAllowed } from "./limit-relay.mjs";
 import { handoffFolder, latestHandoff } from "../../../hooks/handoff-rolling.mjs";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -73,10 +74,15 @@ function blocked(ctx, now, kept) {
   if (kept) return "上游正在保溫或自動交棒，暫停操作";
   return null;
 }
+function entriesOf(ctx) {
+  if (!ctx.target) return [];
+  if (ctx.entries === undefined) ctx.entries = (ctx.agent?.transcript ? readEntries(ctx.agent.transcript) : sessionEntries({ path: ctx.target.cwd }, { handle: ctx.target.handle, agent: ctx.agent })) ?? [];
+  return ctx.entries;
+}
 function deadline(ctx) {
   if (!ctx.target) return null;
-  const entries = ctx.agent?.transcript ? readEntries(ctx.agent.transcript) : sessionEntries({ path: ctx.target.cwd }, { handle: ctx.target.handle, agent: ctx.agent });
-  const entry = entries.findLast((e) => e.type === "assistant" && !e.isSidechain && e.message?.usage && e.message.model !== "<synthetic>");
+  const entries = entriesOf(ctx);
+  const entry = entries?.findLast((e) => e.type === "assistant" && !e.isSidechain && e.message?.usage && e.message.model !== "<synthetic>");
   const at = typeof entry?.timestamp === "number" ? entry.timestamp : Date.parse(entry?.timestamp);
   return Number.isFinite(at) ? at + HOUR_MS : null;
 }
@@ -176,7 +182,8 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
   }
   try {
     const stored = read(file);
-    const state = stored.sessionId === ctx.sessionId ? stored : { sessionId: ctx.sessionId };
+    // The limit relay's attempts outlive a session id change, so a resumed or re-synced commander does not open a second one.
+    const state = stored.sessionId === ctx.sessionId ? stored : { sessionId: ctx.sessionId, ...(stored.relay ? { relay: stored.relay } : {}) };
     const kept = readKeepalive(ctx.scope)[ctx.target.paneKey];
     if (state.lastAction?.ok === null) {
       state.lastAction = { ...state.lastAction, ok: false, state: "uncertain", reason: "結果不明", resolvedAt: now };
@@ -190,15 +197,26 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
     }
     let current = view(ctx, state, now, kept);
     if (state.pingStopAt !== undefined && state.pingStopAt === ctx.agent?.stateStartedAt) current.pingBlocked ||= "這次停下已送出 Ping，結果不明時不重送";
+    let relay = null;
     if (kind === "poll") {
-      if (!state.pin || current.pingBlocked || kept || watcherPrompt(ctx.agent?.prompt)
-        || typeof ctx.agent?.stateStartedAt !== "number" || now - ctx.agent.stateStartedAt < KEEPALIVE_AFTER_MS
-        || state.pingAttemptStopAt === ctx.agent.stateStartedAt) return { ok: true, ...current };
-      kind = "ping";
+      const stop = limitRelayDue(entriesOf(ctx), now);
+      relay = stop && !current.nextBlocked && relayAllowed(stop, { attempt: state.relay, manual: state.next }, now, nextOutcome) ? stop : null;
+      if (relay) {
+        const tries = state.relay?.resetAt === relay.resetAt ? state.relay.tries + 1 : 1;
+        state.relay = { resetAt: relay.resetAt, tries, at: now, log: null };
+        save(file, state);
+        kind = "next";
+      }
+      else {
+        if (!state.pin || current.pingBlocked || kept || watcherPrompt(ctx.agent?.prompt)
+          || typeof ctx.agent?.stateStartedAt !== "number" || now - ctx.agent.stateStartedAt < KEEPALIVE_AFTER_MS
+          || state.pingAttemptStopAt === ctx.agent.stateStartedAt) return { ok: true, ...current };
+        kind = "ping";
+      }
     }
     if (kind === "status") return { ok: true, ...current };
     const fail = (reason) => {
-      state.lastAction = { kind, at: now, ok: false, reason };
+      state.lastAction = { kind, at: now, ok: false, reason, ...(relay ? { auto: "limit" } : {}) };
       save(file, state);
       return { ok: false, ...view(ctx, state, now, kept), reason };
     };
@@ -262,8 +280,9 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       const log = scopeStatePath(consoleHome(), "commander-next.log", ctx.scope);
       try { (openNext ?? openNextViaCli)(task, { notes: folder !== task ? folder : undefined, handoff, log }); }
       catch (e) { return fail(e.message); }
-      state.next = { at: now, log, handoff };
-      state.lastAction = { kind, at: now, ok: true, reason: null };
+      state.next = { at: now, log, handoff, ...(relay ? { auto: "limit" } : {}) };
+      if (relay) state.relay.log = log;
+      state.lastAction = { kind, at: now, ok: true, reason: null, ...(relay ? { auto: "limit" } : {}) };
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };
     }

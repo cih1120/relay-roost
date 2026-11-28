@@ -64,7 +64,7 @@ type Commander = {
   recommend?: { id: string; answer: string } | null
   handoff: { state: 'sent' | 'writing' | 'confirmed' | 'failed' | 'uncertain'; path: string; sentAt: number; changedAt?: number } | null
   nextBlocked?: string | null
-  next?: { state: 'opening' | 'opened' | 'failed'; at: number; pane?: string; name?: string | null; reason?: string; handoff?: string | null } | null
+  next?: { state: 'opening' | 'opened' | 'failed'; at: number; pane?: string; name?: string | null; reason?: string; handoff?: string | null; auto?: 'limit' } | null
   lastAction: { kind: string; at: number; ok: boolean | null; reason: string | null } | null
 }
 
@@ -438,7 +438,7 @@ function commanderLine(c: Commander): string {
   }
   if (c.lastAction?.ok === false) return `! 失敗：${c.lastAction.reason}`
   if (c.lastAction?.kind === 'next' && c.next) {
-    if (c.next.state === 'opened') return `✓ 已開下一任 ${c.next.name ?? ''}（${c.next.pane}）`
+    if (c.next.state === 'opened') return `✓ ${c.next.auto === 'limit' ? '額度重置後自動' : '已'}開下一任 ${c.next.name ?? ''}（${c.next.pane}）`
     if (c.next.state === 'failed') return `! 開下一任失敗：${c.next.reason}`
     return `› 下一任開啟中（${c.next.handoff ? `讀 ${c.next.handoff.split('/').at(-1)}` : '沒有交接文件'}）`
   }
