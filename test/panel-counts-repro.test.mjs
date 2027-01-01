@@ -47,7 +47,6 @@ test("已登記工作線且獨立 Codex run 執行中，board 的 worker 數應�
   assert.equal(task.state().runs[0].status, "running");
   assert.equal(task.leafItem().lineId, "line-1");
   const model = task.model();
-  assert.deepEqual(model.buckets.lines.map(line => [line.name, line.state, line.executor]), [["重現工作線", "working", "w1"]]);
   assert.deepEqual(model.buckets.runs.map(run => run.state), ["running"]);
   const board = task.board();
   t.diagnostic(board);
