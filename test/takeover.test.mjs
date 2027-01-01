@@ -175,8 +175,15 @@ test("two takeovers reclaiming the same dead Markdown lock never both hold it", 
   fs.writeFileSync(path.join(md, "board.md"), "## 待辦\n"); fs.writeFileSync(path.join(md, "README.md"), "# md\n");
   fs.writeFileSync(path.join(md, ".console", "takeover.lock"), JSON.stringify({ pid: 999999, start: "gone", token: "dead" }));
   const runs = ["s-a", "s-b"].map((session) => spawn(process.execPath, [script, "takeover", "--dir", md, "--name", "md"], { env: { ...f.env, CLAUDE_CODE_SESSION_ID: session } }));
-  return Promise.all(runs.map((child) => new Promise((resolve) => child.on("exit", resolve)))).then(() => {
-    const gens = JSON.parse(fs.readFileSync(path.join(md, ".console", "takeovers.json"), "utf8")).map((r) => r.gen).sort();
+  return Promise.all(runs.map((child) => new Promise((resolve) => {
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; }); child.stderr.on("data", (chunk) => { out += chunk; });
+    child.on("close", () => resolve(out));
+  }))).then((outs) => {
+    const log = path.join(md, ".console", "takeovers.json");
+    const gens = fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, "utf8")).map((r) => r.gen).sort() : [];
+    // Each may meet the other's claim and step back, so nobody winning is allowed, but only for that reason.
+    if (!gens.length) for (const out of outs) assert.match(out, /另一個 takeover 正在分配代數/);
     assert.equal(new Set(gens).size, gens.length, `duplicate generations ${gens}`);
     assert.equal(fs.existsSync(path.join(md, ".console", "takeover.lock")), false);
   });
