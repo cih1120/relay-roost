@@ -118,6 +118,9 @@ test("a progress percentage is not a shell prompt, and a program in front keeps 
   const refused = busy.close("w1:p2");
   assert.equal(refused.status, 1);
   assert.match(refused.stdout, /前景還有程式在跑/);
+  // A tab started on a program has no shell: its group equals the first process, which is not one.
+  const execed = fixture(t, { workerAgent: null, screens: progress, processes: { "w1:p2": { shell_pid: 10, foreground_process_group_id: 10, foreground_processes: [{ name: "node" }] } } });
+  assert.match(execed.close("w1:p2").stdout, /前景還有程式在跑/);
   // The host says the shell is in front, so a zsh prompt on a host name ending in a digit still counts.
   const idle = fixture(t, { workerAgent: null, screens: { "w1:p2": "user@mac2% \n" }, processes: { "w1:p2": { shell_pid: 10, foreground_process_group_id: 10, foreground_processes: [{ name: "zsh" }] } } });
   assert.equal(idle.close("w1:p2").status, 0);

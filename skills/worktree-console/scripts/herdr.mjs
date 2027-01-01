@@ -524,9 +524,10 @@ export const herdrTerminals = {
   atShell(handle) {
     const res = runHerdr(["pane", "process-info", "--pane", handle]);
     const info = res.ok ? res.result?.process_info : null;
-    if (info?.foreground_process_group_id && info.shell_pid) return info.foreground_process_group_id === info.shell_pid;
     const names = (info?.foreground_processes ?? []).map((p) => p?.name).filter(Boolean);
-    return names.length ? names.every((name) => /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)$/.test(name)) : null;
+    if (names.length && !names.every((name) => /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)$/.test(name))) return false;
+    if (info?.foreground_process_group_id && info.shell_pid) return info.foreground_process_group_id === info.shell_pid;
+    return names.length ? true : null;
   },
   readScreen(handle) {
     const res = runHerdr(["pane", "read", handle, "--source", "visible"], { raw: true });

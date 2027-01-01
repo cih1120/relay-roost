@@ -331,6 +331,15 @@ test("unsent text is told from Claude's greyed suggestion, whatever colour it ha
   assert.equal(read("\x1b[2m\x1b[0m\n  第二行"), "typed");
 });
 
+test("the console can tell whether a Rex tab's shell is in front", (t) => {
+  const f = world(t); inProcess(t, f);
+  f.block({ session: null, state: null, foreground: "node" });
+  const ask = () => f.host("pane", "process-info", "--pane", SELF);
+  assert.equal(JSON.parse(ask().stdout).result.process_info.foreground_processes[0].name, "node");
+  f.block({ foreground: "zsh" });
+  assert.equal(JSON.parse(ask().stdout).result.process_info.foreground_processes[0].name, "zsh");
+});
+
 test("without a registered Rex tab, herdr's snapshot passes through untouched and Rex is never asked", (t) => {
   const f = world(t); inProcess(t, f);
   f.put("rex/state.json", { blocks: { [OTHER]: { window: "window:2", label: "別人的", state: "idle", session: "other-session", cwd: f.dir } } });

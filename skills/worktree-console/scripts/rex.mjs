@@ -287,7 +287,8 @@ function answer(args) {
 
 /** Every herdr command the console runs, with spawnSync's result: a Rex handle is answered from Rex, `api snapshot` also lists the known Rex tabs, the rest is herdr's own. */
 export function callHost(args, { timeout, env = process.env } = {}) {
-  if (isRexHandle(args[2]) || WINDOW.test(args[2] ?? "")) return answer(args);
+  const at = args[2] === "--pane" ? 3 : 2;
+  if (isRexHandle(args[at]) || WINDOW.test(args[at] ?? "")) return answer([...args.slice(0, 2), ...args.slice(at)]);
   const res = spawnSync(env.HERDR_BIN || "herdr", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout });
   return args[0] === "api" && args[1] === "snapshot" ? withBlocks(res, env) : res;
 }

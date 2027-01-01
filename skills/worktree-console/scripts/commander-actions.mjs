@@ -147,7 +147,7 @@ function taskViaCli(root, args) {
   if (run.status !== 0) throw new Error(`${run.stdout}${run.stderr}`.trim().split("\n").at(-1) || "寫入失敗");
 }
 function answerViaCli(root, id, answer) {
-  const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", "question", "answer", "--dir", root, "--id", id, "--answer", answer], { encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
+  const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", "question", "answer", "--dir", root, "--id", id, `--answer=${answer}`], { encoding: "utf8", timeout: 20000, killSignal: "SIGKILL" });
   if (run.status !== 0) throw new Error(`${run.stdout}${run.stderr}`.trim().split("\n").at(-1) || "回答失敗");
 }
 // A commander-open run takes longer than a panel command may (ready and delivery each wait up to a minute), so it runs
