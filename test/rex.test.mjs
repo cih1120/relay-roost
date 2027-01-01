@@ -59,6 +59,7 @@ test("a plain Rex shell is named as a pane of the default herdr server; herdr an
   assert.deepEqual(adoptRex({ ...herdr }), herdr);
   assert.deepEqual(launchEnv(herdr), herdr);
   assert.deepEqual(adoptRex({ REX_BLOCK: SELF, ORCA_TERMINAL_HANDLE: "term_1" }), { REX_BLOCK: SELF, ORCA_TERMINAL_HANDLE: "term_1" });
+  assert.deepEqual(adoptRex({ REX_BLOCK: SELF, TMUX: "/tmp/tmux-1/default,1,0" }), { REX_BLOCK: SELF, TMUX: "/tmp/tmux-1/default,1,0" }, "tmux inside Rex is not a Rex tab");
   assert.deepEqual(adoptRex({ REX_BLOCK: "not a block" }), { REX_BLOCK: "not a block" });
 });
 

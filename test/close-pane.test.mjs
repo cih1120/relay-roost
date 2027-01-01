@@ -11,7 +11,7 @@ const consoleScript = path.resolve("skills/worktree-console/scripts/console.mjs"
 const fakeHerdr = path.resolve("test/fixtures/worktree-console/fake-herdr.mjs");
 
 // The commander (w1:p1) is bound to task A; w1:p2 is task A's worker on line "code"; w2:p1 belongs to task B.
-function fixture(t, { workerStatus = "done", workerAgent = "claude", runs = null, takeovers = null, caller = null, extraPanes = [], screens = {}, transcript = null } = {}) {
+function fixture(t, { workerStatus = "done", workerAgent = "claude", runs = null, takeovers = null, caller = null, extraPanes = [], screens = {}, processes = {}, transcript = null } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-close-pane-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const [registry, receipts, taskA, taskB, workA, workB, herdr] = ["registry", "receipts", "任務 A", "任務 B", "workA", "workB", "herdr"].map((name) => path.join(root, name));
@@ -36,6 +36,7 @@ function fixture(t, { workerStatus = "done", workerAgent = "claude", runs = null
     agents: specs.filter(([, , , , agent]) => agent).map(([pane_id, cwd, value, agent_status, agent]) => ({ pane_id, cwd, agent, agent_status, agent_session: value ? { kind: "id", value } : { kind: "none" } })),
   }));
   for (const [pane, text] of Object.entries(screens)) fs.writeFileSync(path.join(herdr, `screen-${pane.replace(/:/g, "_")}.txt`), text);
+  for (const [pane, info] of Object.entries(processes)) fs.writeFileSync(path.join(herdr, `process-${pane.replace(/:/g, "_")}.json`), JSON.stringify(info));
   const closes = () => {
     const log = path.join(herdr, "calls.log");
     return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((call) => call.join?.(" ").includes("pane close") || JSON.stringify(call).includes('"close"')) : [];
@@ -106,6 +107,20 @@ test("a pane with no agent closes only when it shows a shell prompt", (t) => {
   const idle = fixture(t, { workerAgent: null, screens: { "w1:p2": "user@mac workA % \n" } });
   const closed = idle.close("w1:p2");
   assert.equal(closed.status, 0, closed.stdout);
+});
+
+test("a progress percentage is not a shell prompt, and a program in front keeps the pane open", (t) => {
+  const progress = { "w1:p2": "Downloading model 45%\n" };
+  const unknown = fixture(t, { workerAgent: null, screens: progress });
+  assert.equal(unknown.close("w1:p2").status, 1);
+  assert.equal(unknown.closes().length, 0);
+  const busy = fixture(t, { workerAgent: null, screens: { "w1:p2": "costs 5 $\n" }, processes: { "w1:p2": { shell_pid: 10, foreground_process_group_id: 20, foreground_processes: [{ name: "node" }] } } });
+  const refused = busy.close("w1:p2");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /前景還有程式在跑/);
+  // The host says the shell is in front, so a zsh prompt on a host name ending in a digit still counts.
+  const idle = fixture(t, { workerAgent: null, screens: { "w1:p2": "user@mac2% \n" }, processes: { "w1:p2": { shell_pid: 10, foreground_process_group_id: 10, foreground_processes: [{ name: "zsh" }] } } });
+  assert.equal(idle.close("w1:p2").status, 0);
 });
 
 test("only the task's current commander may close, and never the commander's pane", (t) => {

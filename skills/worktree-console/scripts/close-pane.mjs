@@ -6,12 +6,14 @@ import { readTask } from "./task-store.mjs";
 
 const STOPPED = new Set(["idle", "done"]);
 const SHELL_PROMPT = /[$%#]\s*$/;
+// Read off the screen alone, 「45%」 is progress, not a prompt.
+const PERCENT = /\d\s*%\s*$/;
 export const GONE = "分頁已經不在";
 
 /**
  * Why the commander may not close this pane on its own, or null when it may: a finished or superseded pane of its own task.
  * Only the task's current commander may call it, and never on its own pane. The pane's agent, whatever its kind, must be
- * idle or done; a pane with no agent must show a shell prompt. The bound task must own it, and no running run of the task may be on it.
+ * idle or done; a pane with no agent must show a shell prompt, with the shell in front where the host can tell. The bound task must own it, and no running run of the task may be on it.
  * A pane whose transcript shows a subagent still writing its record is refused; a background command (a preview server),
  * an unreadable or a missing transcript is not. A running run that cannot be placed on a live pane does not refuse; the success line names it. Never touches a worktree.
  */
@@ -37,9 +39,11 @@ function refusal(manager, handle, { env = process.env, readState = readTask }) {
   if (!terminal) return answer(GONE);
   if (raw && !STOPPED.has(raw.status)) return answer(`分頁還沒停下（${raw.agent ?? "agent"}：${raw.status}）`);
   if (!raw) {
+    const shell = manager.atShell?.(handle) ?? null;
+    if (shell === false) return answer(`分頁上沒有 agent，但前景還有程式在跑；交給 ${ownerName()}`);
     const screen = manager.readScreen(handle);
     const last = screen.ok ? screen.terminal.tail.filter((l) => l.trim()).at(-1) ?? "" : "";
-    if (!SHELL_PROMPT.test(last)) return answer(`分頁上沒有 agent，也看不出停在 shell 提示字元；交給 ${ownerName()}`);
+    if (!SHELL_PROMPT.test(last) || (shell === null && PERCENT.test(last))) return answer(`分頁上沒有 agent，也看不出停在 shell 提示字元；交給 ${ownerName()}`);
   }
   const agent = raw?.agent === "claude" || raw?.agent === "agy" ? manager.agentOf(handle) : null;
   if (agent && !STOPPED.has(agent.state)) return answer(`分頁還沒停下（${agent.state}${agent.toolName ? `：${agent.toolName}` : ""}）`);

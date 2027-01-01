@@ -1,5 +1,5 @@
 // Tests must never reach the real herdr or Orca: a run inside a herdr tab would open real tabs, and the console watching them records their repos.
-for (const key of Object.keys(process.env)) if (/^(HERDR_|ORCA_|REX_)/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(HERDR_|ORCA_|REX_)/.test(key) || key === "TMUX") delete process.env[key];
 // A commander's own session carries it (COMMANDER_SUCCESSOR_ARGS); inherited, no handoff under test would fire.
 delete process.env.AUTO_HANDOFF_OFF;
 import fs from "node:fs";

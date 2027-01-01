@@ -22,7 +22,7 @@ const defaultSocket = (env) => path.join(env.XDG_CONFIG_HOME || path.join(env.HO
 
 /** A plain Rex shell carries only REX_BLOCK; this names it as the herdr pane the rest of the console reads. A herdr or Orca tab keeps its own. */
 export function adoptRex(env = process.env) {
-  if (env.HERDR_ENV || env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE || !isRexHandle(env.REX_BLOCK)) return env;
+  if (env.HERDR_ENV || env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE || env.TMUX || !isRexHandle(env.REX_BLOCK)) return env;
   env.HERDR_ENV = "1";
   env.HERDR_PANE_ID = env.REX_BLOCK;
   env.HERDR_SOCKET_PATH ||= defaultSocket(env);
@@ -263,6 +263,10 @@ function answer(args) {
     case "agent prompt": return prompt(target, args[3]);
     case "agent wait": return until(target, options(args, "--until"), Number(option(args, "--timeout") ?? 60_000));
     case "pane report-agent-session": return sessionReported(target, option(args, "--agent-session-id"));
+    case "pane process-info": {
+      const res = rex(["block", "call", "-b", target, "process", "--autostart=false"]);
+      return res.status === 0 ? success({ process_info: { foreground_processes: [parse(res.stdout)?.foreground].filter(Boolean) } }) : failed(res);
+    }
     case "pane read": return visible(target);
     case "pane send-text": return plain(paste(target, args[3]));
     case "pane send-keys": return plain(rex(["send-key", "-b", target, ...args.slice(3).map((key) => KEYS[key] ?? key.toLowerCase())]));

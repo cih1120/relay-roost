@@ -520,6 +520,14 @@ export const herdrTerminals = {
     const last = (read?.entries ?? []).filter((e) => e.type === "user" && !e.isSidechain && isPrompt(e)).at(-1);
     return last ? promptText(last) : null;
   },
+  // Whether the pane's shell itself is in front; null when the host cannot say.
+  atShell(handle) {
+    const res = runHerdr(["pane", "process-info", "--pane", handle]);
+    const info = res.ok ? res.result?.process_info : null;
+    if (info?.foreground_process_group_id && info.shell_pid) return info.foreground_process_group_id === info.shell_pid;
+    const names = (info?.foreground_processes ?? []).map((p) => p?.name).filter(Boolean);
+    return names.length ? names.every((name) => /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|nu)$/.test(name)) : null;
+  },
   readScreen(handle) {
     const res = runHerdr(["pane", "read", handle, "--source", "visible"], { raw: true });
     if (!res.ok) return { ok: false, code: res.error?.code ?? "unknown" };

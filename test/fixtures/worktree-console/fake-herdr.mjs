@@ -63,6 +63,11 @@ function converse(agent, text) {
 // Like the real snapshot, tab labels live in tabs[]; panes carry only their tab_id.
 const tabsOf = () => [...new Map(state.panes.map((p) => [p.tab_id, { tab_id: p.tab_id, workspace_id: p.workspace_id, label: p.label }])).values()];
 if (cmd === "api snapshot") ok({ type: "session_snapshot", snapshot: { panes: state.panes, tabs: tabsOf(), agents: state.agents, workspaces: state.workspaces ?? [] } });
+if (cmd === "pane process-info") {
+  const file = path.join(dir, `process-${args[3].replace(/:/g, "_")}.json`);
+  if (!fs.existsSync(file)) error("unsupported");
+  ok({ type: "pane_process_info", process_info: JSON.parse(fs.readFileSync(file, "utf8")) });
+}
 if (cmd === "pane read") {
   const file = screenFile(args[2]);
   if (!state.panes.some((p) => p.pane_id === args[2])) error("pane_not_found");
