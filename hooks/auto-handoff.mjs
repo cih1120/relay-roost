@@ -1112,7 +1112,7 @@ function sessionStart() {
         hookEventName: "SessionStart",
         additionalContext: [
           "auto-handoff（自動交棒）還沒設定過。先照常處理使用者的要求，在你這個 session 第一則回覆的最後用一句話問使用者一次：",
-          "「要不要開啟自動交棒？開啟後 context 用到模型上限的 40%（最多 250k tokens）時，會先寫交棒說明，再自動開新 session 接手並關掉舊的（Orca 與 herdr 以外只寫說明並提示你）。」",
+          "「要不要開啟自動交棒？開啟後 context 用到模型上限的 40%（最多 250k tokens）時，會先寫交棒說明，再自動開新 session 接手並關掉舊的（Orca、herdr 與 Rex 都會開新分頁、關掉舊分頁；其他終端機只寫說明並提示你）。」",
           `使用者回答要就執行 \`${cmd} enable\`，不要就執行 \`${cmd} disable\`；答案會永久記住，之後的 session 不再問。比例可用 \`${cmd} ratio 0.3\` 調整。`,
         ].join("\n"),
       },

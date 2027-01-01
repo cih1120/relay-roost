@@ -7,6 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { claimCard } from "../skills/worktree-console/scripts/task-handoff.mjs";
 import { scopeName } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
@@ -610,4 +611,12 @@ test("額度擋下接班：負責外派的 worker 被告知沒有人接、run �
   assert.match(other.systemMessage, /不開接班對話/);
   assert.equal(fs.readdirSync(inbox).filter((name) => name.endsWith(".json")).length, 1);
   assert.equal(tabCreates(w.calls()), 0);
+});
+
+test("交棒題目卡的時間用這台機器的當地時間", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = "America/New_York";
+  const card = claimCard({ role: "commander", generation: 2, phase: "active", handoffRequest: { requestedAt: "2026-11-01T18:02:00Z" } });
+  assert.match(card.situation, /^11-01 13:02 請求交棒/);
 });

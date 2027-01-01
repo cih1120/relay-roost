@@ -135,6 +135,7 @@ test("首次詢問：沒設定過時 SessionStart 請模型問一次要不要開
   const s = scenario([]);
   const ask = s.run("session-start").json.hookSpecificOutput.additionalContext;
   assert.match(ask, /要不要開啟自動交棒/);
+  assert.match(ask, /Rex 都會開新分頁、關掉舊分頁/);
   assert.match(ask, /auto-handoff\.mjs' enable/);
   for (const answer of ["enable", "disable"]) {
     const t = scenario([]);

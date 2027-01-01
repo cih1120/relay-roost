@@ -12,6 +12,7 @@ import { protectOwnerRuns } from "./task-runs.mjs";
 import { executeTaskCommand } from "./task-commands.mjs";
 import { validateTaskState } from "./task-schema.mjs";
 import { ownerName } from "./owner-name.mjs";
+import { sinceLabel } from "./presence.mjs";
 
 export const handoffPayloadHash = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -208,20 +209,14 @@ export function settleCommanderClaims(root, actor, pane, snapshot, env = process
 
 export const claimQuestionId = (claim) => `claim-${claim.id.slice(0, 12)}`;
 const PHASE_WORDS = { active: "還沒啟動接手者", launching: "接手者啟動到一半", launched: "接手者已啟動、還沒確認接手", unknown: "不知道接手者有沒有啟動" };
-const taipei = (stamp) => {
-  const at = Date.parse(stamp);
-  if (!Number.isFinite(at)) return "未記錄的時間";
-  const local = new Date(at + 8 * 3600_000);
-  const two = (n) => String(n).padStart(2, "0");
-  return `${two(local.getUTCMonth() + 1)}-${two(local.getUTCDate())} ${two(local.getUTCHours())}:${two(local.getUTCMinutes())}`;
-};
+const claimTime = (stamp) => (Number.isFinite(Date.parse(stamp)) ? sinceLabel(stamp) : "未記錄的時間");
 /** The claim's question card in the owner's words; the claim id and the commands stay in the agent-only source. */
 export function claimCard(claim) {
   const chain = claim.role === "commander" ? "總指揮" : claim.role.startsWith("worker:") ? `工作線 ${claim.role.slice(7)} ` : `${claim.role} `;
   return {
     subject: `${chain}第 ${claim.generation} 代的交棒`,
     text: "這筆交棒一直沒有確認接手，要作廢還是先查接手紀錄？",
-    situation: `${taipei(claim.handoffRequest?.requestedAt)} 請求交棒，${PHASE_WORDS[claim.phase] ?? "狀態不明"}。這筆沒收掉之前，同一條交棒鏈的下一次交棒會被擋`,
+    situation: `${claimTime(claim.handoffRequest?.requestedAt)} 請求交棒，${PHASE_WORDS[claim.phase] ?? "狀態不明"}。這筆沒收掉之前，同一條交棒鏈的下一次交棒會被擋`,
     options: ["作廢", "先查接手紀錄"],
     consequences: ["記下你同意作廢，總指揮作廢這筆交棒，下一次交棒照常進行", "總指揮先查目的分頁有沒有收到交棒指令：收到就確認接手，沒收到再回來問你"],
     ifUnanswered: "總指揮不動它；目的分頁已關且請求滿 30 分鐘時，現任總指揮下次交棒會自動作廢，否則交棒一直被擋",
