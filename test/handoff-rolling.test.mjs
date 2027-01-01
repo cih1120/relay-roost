@@ -110,7 +110,8 @@ test("正式交接寫在最後一回合時優先於隨後才更新的滾動交�
 
 test("Stop hook 的真實順序：這回合寫了正式交接，接著滾動交接更新，開下一任仍讀正式那份；內容沒變不重寫", (t) => {
   const w = world(t);
-  const at = new Date().toISOString();
+  // A second ago: Linux stamps files from a coarser clock than Date, so a file written in the same millisecond can look older than the turn.
+  const at = new Date(Date.now() - 1000).toISOString();
   fs.appendFileSync(w.transcript, JSON.stringify({ type: "user", uuid: "u2", timestamp: at, message: { role: "user", content: "寫交接文件" } }) + "\n");
   fs.writeFileSync(path.join(w.notes, "handoff-v4.md"), "# v4\n");
   assert.equal(w.stop().status, 0);
