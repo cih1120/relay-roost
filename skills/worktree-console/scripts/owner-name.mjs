@@ -1,6 +1,5 @@
-import fs from "node:fs";
 import os from "node:os";
-import { dataHome } from "./state-dirs.mjs";
+import { configText, userConfig } from "./user-config.mjs";
 
 export const DEFAULT_OWNER_NAME = "使用者";
 export const PENDING_FILE = "pending-owner.md";
@@ -8,11 +7,7 @@ export const PENDING_FILE = "pending-owner.md";
 export const LEGACY_PENDING_FILE = "pending-hannah.md";
 
 export function ownerName(env = process.env, home = os.homedir()) {
-  try {
-    const name = JSON.parse(fs.readFileSync(`${dataHome(env, home)}/config.json`, "utf8"))?.ownerName;
-    if (typeof name === "string" && name.trim()) return name.trim().replace(/[\r\n]+/g, " ");
-  } catch { /* no config or unreadable: use the default */ }
-  return DEFAULT_OWNER_NAME;
+  return configText(userConfig(env, home).ownerName) ?? DEFAULT_OWNER_NAME;
 }
 
 export const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -22,4 +17,10 @@ export const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 export function waitsOnOwnerPattern(name) {
   const who = escapeRegExp(name);
   return new RegExp(`pending-(?:owner|hannah)|^\\s*${who}(?:\\s*[（(]|\\s+(?:試用|決定|確認|回覆|批准|選))|等\\s*${who}`, "i");
+}
+
+/** Whether any of a row's texts waits on the owner: the named forms above, or 等你／等本人. Build it once per pass; each build reads the config. */
+export function ownerWaits(name = ownerName()) {
+  const named = waitsOnOwnerPattern(name);
+  return (...texts) => texts.some((text) => typeof text === "string" && (named.test(text) || /等\s*(?:你|本人)/.test(text)));
 }

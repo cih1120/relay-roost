@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The only way to run a check against a real herdr: it refuses without a sandbox, keeps every state directory inside
 // it, and reaches herdr only through its own subcommands, which touch only the tabs this sandbox opened. `run` gets
-// no herdr, Orca or session identity, so a console command inside it cannot reach a real pane. The unit tests never
+// no herdr, Orca, Rex or session identity, so a console command inside it cannot reach a real pane. The unit tests never
 // need it (isolate-env.mjs).
 //
 //   export RELAY_ROOST_HOME="$(mktemp -d)"
@@ -32,13 +32,13 @@ export function sandbox(env = process.env, home = os.homedir()) {
   return { dir: at };
 }
 
-/** The environment `run` gives a check: every state directory inside the sandbox, no way to a real herdr, Orca or session. */
+/** The environment `run` gives a check: every state directory inside the sandbox, no way to a real herdr, Orca, Rex or session. */
 export function sandboxEnv(dir, env = process.env) {
   const out = { ...env, RELAY_ROOST_HOME: dir, AUTO_HANDOFF_HOME: path.join(dir, "handoff"),
     COMMANDER_REGISTRY_DIR: path.join(dir, "registry"), COMMANDER_RECEIPTS_DIR: path.join(dir, "receipts"),
     WORKTREE_CONSOLE_TRASH_DIR: path.join(dir, "trash"), TMPDIR: path.join(dir, "tmp") };
   for (const key of ["WORKTREE_CONSOLE_HOME", "RELAY_ROOST_LOG_DIR", "WORKTREE_CONSOLE_LOG_DIR", "WORKTREE_CONSOLE_TASKS_DIR", "CLAUDE_CODE_SESSION_ID"]) delete out[key];
-  for (const key of Object.keys(out)) if (/^(HERDR_|ORCA_)/.test(key)) delete out[key];
+  for (const key of Object.keys(out)) if (/^(HERDR_|ORCA_|REX_)/.test(key)) delete out[key];
   for (const sub of ["handoff", "registry", "receipts", "trash", "tmp"]) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   return out;
 }

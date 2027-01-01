@@ -44,11 +44,11 @@ test("實機檢查沒有沙盒就不跑：未設、不在暫存目錄、碰到�
 
 test("沙盒環境：一個變數帶出資料、活動紀錄、交棒、登記與暫存目錄，舊變數不會漏回真的位置，也碰不到真的 herdr", (t) => {
   const { dir } = box(t);
-  const env = sandboxEnv(dir, { PATH: "/bin", WORKTREE_CONSOLE_HOME: "/real", WORKTREE_CONSOLE_LOG_DIR: "/real-log", RELAY_ROOST_LOG_DIR: "/real-log2", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/s", ORCA_TERMINAL_HANDLE: "t", CLAUDE_CODE_SESSION_ID: "real" });
+  const env = sandboxEnv(dir, { PATH: "/bin", WORKTREE_CONSOLE_HOME: "/real", WORKTREE_CONSOLE_LOG_DIR: "/real-log", RELAY_ROOST_LOG_DIR: "/real-log2", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/s", ORCA_TERMINAL_HANDLE: "t", REX_BLOCK: "block:0a1b", CLAUDE_CODE_SESSION_ID: "real" });
   assert.equal(env.RELAY_ROOST_HOME, dir);
   for (const key of ["WORKTREE_CONSOLE_HOME", "WORKTREE_CONSOLE_LOG_DIR", "RELAY_ROOST_LOG_DIR"]) assert.equal(env[key], undefined, key);
   for (const key of ["AUTO_HANDOFF_HOME", "COMMANDER_REGISTRY_DIR", "COMMANDER_RECEIPTS_DIR", "WORKTREE_CONSOLE_TRASH_DIR", "TMPDIR"]) assert.ok(env[key].startsWith(dir + path.sep), key);
-  for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "ORCA_TERMINAL_HANDLE", "CLAUDE_CODE_SESSION_ID"]) assert.equal(env[key], undefined, key);
+  for (const key of ["HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "ORCA_TERMINAL_HANDLE", "REX_BLOCK", "CLAUDE_CODE_SESSION_ID"]) assert.equal(env[key], undefined, key);
 });
 
 test("只對本沙盒開的分頁送鍵；別的分頁拒絕且不呼叫 herdr；teardown 只關自己開的", (t) => {

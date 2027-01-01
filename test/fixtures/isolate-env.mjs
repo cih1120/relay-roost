@@ -1,5 +1,7 @@
 // Tests must never reach the real herdr or Orca: a run inside a herdr tab would open real tabs, and the console watching them records their repos.
-for (const key of Object.keys(process.env)) if (/^(HERDR_|ORCA_)/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) if (/^(HERDR_|ORCA_|REX_)/.test(key)) delete process.env[key];
+// A commander's own session carries it (COMMANDER_SUCCESSOR_ARGS); inherited, no handoff under test would fire.
+delete process.env.AUTO_HANDOFF_OFF;
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +15,8 @@ delete process.env.RELAY_ROOST_LOG_DIR;
 delete process.env.WORKTREE_CONSOLE_LOG_DIR;
 delete process.env.RELAY_ROOST_RATE_LIMITS;
 delete process.env.WORKTREE_CONSOLE_RATE_LIMITS;
+delete process.env.RELAY_ROOST_EVIDENCE_TOOL;
+delete process.env.WORKTREE_CONSOLE_EVIDENCE_TOOL;
 process.env.WORKTREE_CONSOLE_HOME = path.join(scopeFixtures, "console");
 // An empty home keeps the hooks from reading the real handoff config (or any other file under the real ~).
 process.env.HOME = path.join(scopeFixtures, "home");
