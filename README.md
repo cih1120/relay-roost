@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/cover/cover@2x.png" alt="relay-roost: One key answers every session." width="100%">
+  <img src="./assets/cover/cover@2x.png" alt="relay-roost: Run Claude Code workers with a task board and handoffs." width="100%">
 </p>
 
 <h1 align="center">relay-roost</h1>
@@ -15,9 +15,9 @@
   <a href="#credits-and-license">Credits</a>
 </p>
 
-> **Language note:** the skills, their prompts and everything the console prints are in Traditional Chinese (zh-TW). This README is in English; a short 繁體中文 summary is [at the end](#繁體中文簡介).
+> **Language note:** The plugin interface, skill prompts, and console output are in Traditional Chinese, with a [short Traditional Chinese summary](#繁體中文簡介) at the end of this README.
 
-relay-roost is a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) plugin. Open it in a tab of [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca) (a commander can also live in a Rex tab) and that session becomes the **commander** of a task: it opens worktrees and worker sessions, follows them, puts their questions in front of you one at a time, and shows the whole task as a board of work lines and todos.
+relay-roost is a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) plugin for running multiple workers on a task, each in its own git worktree inside [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). One commander session stores items, reports, decisions, and questions in a local folder, while a side panel lists what waits on you before active work. When a worker's context fills up, a new session takes over from a handoff note; the commander compacts in place.
 
 It is derived from [worktree-console](https://github.com/chriskang0917/worktree-console) by [Chris Kang](https://github.com/chriskang0917) and keeps its core design: a script-first console, a watcher that reports on its own, and a focus band you answer with one key. relay-roost adds the parts needed when **several tasks, each with its own commander, run on the same machine**.
 
@@ -59,7 +59,7 @@ worktree-console treats one console as the manager of every session on the machi
 
 Requirements:
 
-- [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). The console runs inside one of their tabs.
+- [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). The console runs inside one of their tabs; a commander can also live in a Rex tab.
 - macOS or Linux, with [Node.js](https://nodejs.org/) 22.18 or later.
 - Claude Code. The focus band and side panel need a build with mods (plugin function hooks).
 - Optional: Linear access through Orca (`orca linear …`) for ticket kickoff.
@@ -148,4 +148,4 @@ relay-roost is released under the [MIT License](./LICENSE). The original copyrig
 
 ## 繁體中文簡介
 
-relay-roost 是一個 Claude Code plugin，衍生自 Chris Kang 的 [worktree-console](https://github.com/chriskang0917/worktree-console)。在 herdr 或 Orca 的分頁裡開啟後，那個 session 就成為一個任務的「總指揮」：開 worktree 與 worker、跟進每個 session、把等你決定的問題連同現況與每個選項的後果一起列出來，並以「工作線」與「待辦」兩個分頁呈現整個任務。和原專案不同的是，每個總指揮只管自己的任務，同一台機器上可以同時有多個任務各自運作；worker 的 context 快滿時會自動寫交接說明、由新 session 接力。出門前打「離座」，工作照跑、題目先登記，回來打「回座」再一題一題看。
+relay-roost 是 Claude Code 外掛，用來在單一任務下同時帶多個 worker，各自跑在獨立的 git worktree 裡，分頁開在 herdr 或 Orca。一個總指揮對話會把項目、報告、決定與問題記在本機資料夾，側邊面板先列等你處理的事，再列進行中的工作。worker 的 context 快滿時會寫交接說明，由新對話接手；總指揮則留在原對話就地壓縮。本專案衍生自 Chris Kang 的 [worktree-console](https://github.com/chriskang0917/worktree-console)。
