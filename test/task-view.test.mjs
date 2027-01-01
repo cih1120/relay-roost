@@ -1,4 +1,5 @@
 import "./fixtures/isolate-env.mjs";
+import { overviewModel } from "../skills/worktree-console/scripts/overview.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { taskBoardModel, taskBoardText, rekeyBuckets } from "../skills/worktree-console/scripts/task-view.mjs";
-import { makeTask, cli } from "./fixtures/task-cli.mjs";
+import { herdrKey } from "../skills/worktree-console/scripts/commander-scope.mjs";
+import { workerSessionFinder } from "../skills/worktree-console/scripts/task-run-worker.mjs";
+import { foldPending, pendingForOwner, rowProblems, statusCounts } from "../skills/worktree-console/scripts/question-card.mjs";
+import { STATE as STATUS_STATE, NOW as STATUS_NOW } from "./fixtures/task-status/state.mjs";
 
 const now = new Date(2026, 9, 7, 14, 6).getTime();
 const session = (line, kind, minutes = 8) => ({ handle: line, cwd: `/work/${line}`, branch: line, status: { kind }, agent: { stateStartedAt: now - minutes * 60000 } });
@@ -15,7 +19,7 @@ function fixture(extra = {}) {
     { line: "wait", worktree: "/work/wait", 白話任務名: "結帳優惠提示", 卡在什麼: "等 使用者 選 tooltip 或 inline" },
     { line: "block", worktree: "/work/block", 白話任務名: "API contract", 卡在什麼: "等後端確認欄位" },
     { line: "busy", worktree: "/work/busy", 白話任務名: "補齊測試", 下一步: "補 empty state 測試" },
-    { line: "idle", worktree: "/work/idle", 白話任務名: "資源選單", 下一步: "核對結果" },
+    { line: "idle", worktree: "/work/idle", 白話任務名: "會員選單", 下一步: "核對結果" },
     { line: "offline", 白話任務名: "批次權限", 下一步: "確認權限需求" },
     { line: "done", 白話任務名: "匯出格式" },
   ] }, reports: [{ line: "busy", path: "lines/busy/report.md", done: false, hash: "busy" }, { line: "done", path: "lines/done/report.md", done: true, hash: "done" }], unackedPaths: ["lines/busy/report.md", "lines/done/report.md"], sessions: [session("wait", "idle"), session("block", "idle", 18), session("busy", "busy", 1), session("idle", "done", 72)], self: { handle: "console" }, now, ...extra };
@@ -325,6 +329,11 @@ test("項目樹整棵放在最需要處理的成員所在分區，子項不離�
   assert.doesNotMatch(text, /[◆◇○▶★]/);
 });
 
+test("正本任務的看板帶焦點列摘要，數字取自狀況同一個計數", () => {
+  const folder = { ...canonical([{ id: "g", status: "doing", children: [{ id: "a", status: "doing" }] }]), state: STATUS_STATE };
+  assert.deepEqual(taskBoardModel({ folder, now: STATUS_NOW }).summary, statusCounts(STATUS_STATE, { now: STATUS_NOW }));
+});
+
 test("更深的子項累積上層接線，不從 ├─ 重新開始", () => {
   const folder = canonical([{ id: "g", status: "doing", children: [{ id: "a", status: "doing", children: [{ id: "a1", status: "queued" }, { id: "a2", status: "waiting" }] }, { id: "b", status: "queued", children: [{ id: "b1", status: "queued" }] }] }]);
   const cards = taskBoardModel({ folder, now }).sections.flatMap((s) => s.cards);
@@ -356,7 +365,7 @@ test("Focus 待辦資料帶樹的最急狀態、未核對數、進度與跨群�
   assert.equal(m1.children[0].stars, 1);
   assert.deepEqual(m1.children[1].blockers, ["完成傳播"]);
   assert.equal(m2.tone, "queued");
-  assert.deepEqual(m2.children[0].blockers, ["M1/整合檢查"]);
+  assert.deepEqual(m2.children[0].blockers, ["整合檢查"]);
 });
 
 test("舊 Markdown 任務的待辦也進 Focus 資料，工作線未核對報告標在該項", () => {
@@ -368,7 +377,7 @@ test("舊 Markdown 任務的待辦也進 Focus 資料，工作線未核對報告
   assert.deepEqual(root.children.map((child) => child.stars), [1, 0]);
 });
 
-// ---- 工作線 buckets and timeline labels (the demo-aligned panel) ----
+// ---- 工作線 buckets (待決 rows and 外派 runs) and timeline labels (the demo-aligned panel) ----
 import { demoBoard } from "./fixtures/worktree-console/focus-terminal.mjs";
 import { forkTaskStateView } from "../skills/worktree-console/scripts/task-generated.mjs";
 import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
@@ -411,30 +420,11 @@ const commandTaskModel = (task) => {
   });
 };
 
-test("a child item without lineId appears under its parent's line card", () => {
-  const state = reduced([
-    group("parent", "doing", { lineId: "L1" }),
-    leaf("child", "parent", "doing"),
-  ], { lines: [{ id: "L1", label: "父項工作線" }], runs: [] });
-  const view = {
-    taskId: "t",
-    revision: 1,
-    title: state.title,
-    tree: [{ id: "parent", title: "父項", status: "doing", kind: "group", children: [{ id: "child", title: "子項", status: "doing", kind: "leaf", children: [] }] }],
-    timeline: [],
-    reports: [],
-    pending: [],
-  };
-  const { buckets } = bucketsOf(state, [], { view });
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.progress]), [["父項工作線", "working", { done: 0, total: 1 }]]);
-});
-
-test("an upgraded task with a started run shows the item as doing: line card state working, todo group tone doing, progress counts kept", (t) => {
+test("an upgraded task with a started run shows the todo group as doing, progress counts kept", (t) => {
   const task = commandTask(t);
   const started = task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent");
   assert.equal(started.status, 0, started.stdout + started.stderr);
   const model = commandTaskModel(task);
-  assert.deepEqual(model.buckets.lines.map((line) => [line.state, line.progress]), [["working", { done: 0, total: 1 }]]);
   assert.deepEqual([model.todos[0].tone, model.todos[0].progress], ["doing", { done: 0, total: 1 }]);
 });
 
@@ -451,103 +441,18 @@ const leaf = (id, parentId, status, extra = {}) => ({ id, parentId, title: id, s
 const group = (id, status, extra = {}) => ({ id, title: id, status, kind: "group", order: 0, nextAction: "依完成條件執行", blockedBy: [], attemptId: `a-${id}`, specRevision: 1, ...extra });
 const reduced = (items, extra = {}) => ({ taskId: "t", revision: 1, title: "任務", createdAt: "2026-10-07T01:00:00Z", items, reports: [], events: [], ...extra });
 
-test("待驗收工作線保留時間與驗收詳情，依受阻、待驗收、工作中、排隊穩定排序", (t) => {
-  const task = makeTask(t, { leaves: ["queued", "review-a", "done", "doing", "blocked", "review-b"] });
-  const ok = (args) => {
-    const result = cli(task, args);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-  };
-  for (const id of ["queued", "review-a", "doing", "blocked", "review-b"]) {
-    ok(["line", "add", "--id", id, "--label", id]);
-    ok(["item", "update", "--id", id, "--line", id]);
-  }
-  ok(["item", "update", "--id", "done", "--line", "review-a"]);
-  for (const id of ["review-a", "review-b", "done", "blocked"]) {
-    ok(["report", "submit", "--item", id, "--evidence", "結果", "--reviewer", "總指揮", "--next", "驗收整合"]);
-  }
-  const reportId = (id) => task.state().reports.find(report => report.itemId === id).id;
-  ok(["report", "accept", "--id", reportId("done"), "--by", "總指揮"]);
-  ok(["report", "reject", "--id", reportId("blocked"), "--by", "總指揮", "--reason", "需修正"]);
-  ok(["item", "start", "--id", "doing"]);
-  const state = task.state();
-  const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map(line => [line.name, line.state]), [
-    ["blocked", "blocked"], ["review-a", "review"], ["review-b", "review"], ["doing", "working"], ["queued", "queued"],
-  ]);
-  const review = buckets.lines[1];
-  assert.equal(review.at, Date.parse(state.events.findLast(event => event.command === "report accept").occurredAt));
-  assert.equal(review.detail, "待驗收：總指揮；驗收整合");
-  assert.deepEqual(review.progress, { done: 1, total: 2 });
-  assert.equal(buckets.lines.at(-1).at, null);
-});
-
-test("同線進行中優先於待驗收，詳情取進行中子項而非父項或較早的驗收子項", () => {
-  const state = reduced([
-    group("parent", "queued", { lineId: "mixed", nextAction: "父項摘要" }),
-    leaf("review", "parent", "review", { nextAction: "驗收摘要" }),
-    leaf("doing", "parent", "doing", { nextAction: "實作摘要" }),
-  ], { lines: [{ id: "mixed", label: "混合工作線" }], runs: [] });
-  const [line] = bucketsOf(state).buckets.lines;
-  assert.equal(line.state, "working");
-  assert.equal(line.detail, "實作摘要");
-});
-
-test("進行中工作線的子項只有預設下一步時，卡片沿用群組自己寫的下一步", () => {
-  const state = reduced([
-    group("parent", "doing", { lineId: "busy", nextAction: "完成傳播 · ETA 20 分" }),
-    leaf("doing", "parent", "doing", { nextAction: "依完成條件執行" }),
-  ], { lines: [{ id: "busy", label: "進行線" }], runs: [] });
-  const [line] = bucketsOf(state).buckets.lines;
-  assert.equal(line.state, "working");
-  assert.equal(line.detail, "完成傳播 · ETA 20 分");
-});
-
-for (const [title, next, expected] of [
-  ["run start 沒給 --next 的預設文字不蓋掉群組自己寫的下一步", [], "完成傳播 · ETA 20 分"],
-  ["run start 明確給的 --next 優先於群組的下一步", ["--next", "某句"], "某句"],
-]) {
-  test(`派出 run 的工作線：${title}`, (t) => {
-    const task = commandTask(t);
-    const stated = task.command("item", "update", "--id", "parent", "--next", "完成傳播 · ETA 20 分");
-    assert.equal(stated.status, 0, stated.stdout + stated.stderr);
-    const started = task.command("run", "start", "--item", "child", "--id", "run-1", "--executor", "codex:worker-1", "--mode", "independent", ...next);
-    assert.equal(started.status, 0, started.stdout + started.stderr);
-    const [line] = commandTaskModel(task).buckets.lines;
-    assert.equal(line.state, "working");
-    assert.equal(line.detail, expected);
-  });
-}
-
-test("受阻葉子優先於進行與待驗收，工作線時間保留最新變更", () => {
-  const at = "2026-10-07T08:30:00Z";
-  const state = reduced([
-    group("parent", "queued", { lineId: "mixed" }),
-    leaf("review", "parent", "review", { nextAction: "驗收摘要" }),
-    leaf("doing", "parent", "doing", { nextAction: "實作摘要" }),
-    leaf("blocked", "parent", "blocked", { nextAction: "等後端確認" }),
-  ], { lines: [{ id: "mixed", label: "混合工作線" }], runs: [], events: [{ command: "item update", result: { id: "blocked" }, occurredAt: at }] });
-  const [line] = bucketsOf(state).buckets.lines;
-  assert.equal(line.state, "blocked");
-  assert.equal(line.detail, "等後端確認");
-  assert.equal(line.at, Date.parse(at));
-});
-
-test("demo 的範例任務：三個桶與待決列照 demo 的內容", () => {
+test("demo 的範例任務：兩個桶（待決與外派）與待決列照 demo 的內容", () => {
   const { buckets, timelineRows } = demoBoard().taskBoard;
-  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["waiting", "fork panel v2"], ["permission", "Ghostty 安裝版更新"]]);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.executor, line.progress]), [
-    ["task-state M1", "working", "Codex", { done: 1, total: 3 }],
-    ["M2 在途與交接", "queued", null, { done: 0, total: 5 }],
-  ]);
-  assert.equal(buckets.lines[1].at, null);
-  assert.deepEqual(buckets.sessions.map((s) => [s.name, s.state, s.detail]), [["reviewer（S3）", "idle", "D3 未回"], ["observer（S5）", "unknown", "狀態讀不到"]]);
+  // fork panel v2 ended its turn without a menu: it is a session that stopped, not a question for the owner.
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["permission", "要看一眼｜Ghostty 安裝版更新｜分頁在等你授權"]]);
+  assert.deepEqual(Object.keys(buckets), ["attention", "runs"]);
   assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [
-    ["結果提交（D3）", "running", "完成傳播 · r-M1-03"], ["整合 smoke（D2）", "interrupted", "host 中斷 · 待續跑"], ["claim 核對（D4）", "queued", "待啟動"],
+    ["完成傳播", "running", "結果提交（D3）"], ["整合檢查", "interrupted", "host 中斷 · 待續跑"], ["單次交接 claim", "queued", "待啟動"],
   ]);
   assert.deepEqual(timelineRows.map((row) => `${row.time} ${row.text}`), ["13:10 Herdr tidy · 驗收通過", "13:25 store 交易 · 交付", "13:30 完成傳播 · 開始", "13:35 Ghostty 實機檢查 · 交付", "15:22 Herdr keymap · 驗收通過"]);
 });
 
-test("只有 items／reports／events 的精簡狀態：每個頂層群組當一條線，完成、停泊、等你的群組不列，外派與待決是空的", () => {
+test("只有 items／reports／events 的精簡狀態：外派與待決是空的（群組名不是題目）", () => {
   const state = reduced([
     group("working", "doing", { order: 0 }), leaf("w1", "working", "doing"), leaf("w2", "working", "done"),
     group("queued", "queued", { order: 1, nextAction: "M1 驗收後" }), leaf("q1", "queued", "queued"),
@@ -557,40 +462,108 @@ test("只有 items／reports／events 的精簡狀態：每個頂層群組當一
     group("finished", "done", { order: 5 }), leaf("f1", "finished", "done"),
   ]);
   const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state]), [["blocked", "blocked"], ["working", "working"], ["queued", "queued"]]);
-  assert.deepEqual(buckets.lines.map((line) => line.executor), [null, null, null]);
-  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["question", "waiting"]]);
-  assert.deepEqual([buckets.sessions, buckets.runs], [[], []]);
+  assert.deepEqual(buckets, { attention: [], runs: [] });
 });
 
-test("等你的葉子不藏住整條線：混合群組依其他葉子的狀態列在進行中，不重複進待決", () => {
-  const state = reduced([group("mix", "doing"), leaf("m1", "mix", "waiting"), leaf("m2", "mix", "doing"), leaf("m3", "mix", "done")]);
-  const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.state, line.detail, line.progress]), [["mix", "working", "m2", { done: 1, total: 3 }]]);
-  assert.deepEqual(buckets.attention, []);
-});
-
-test("整組都在等你的群組自成一列「待回答 群組名」，排在 session 之後、狀態題之前；已有題目或 session 在等的不重複", () => {
+test("群組名（「等我」「等別人」）與停著的 session 不算待決：待決只列題目", () => {
   const state = reduced([
-    group("only", "waiting", { order: 0 }), leaf("o1", "only", "waiting"), leaf("o2", "only", "waiting"),
-    group("asked", "waiting", { order: 1 }), leaf("k1", "asked", "waiting"),
+    group("等我", "waiting", { order: 0 }), leaf("o1", "等我", "waiting"), leaf("o2", "等我", "parked"),
+    group("等別人", "waiting", { order: 1 }), leaf("k1", "等別人", "waiting", { waitingOn: "等 Alex review" }),
     group("work", "doing", { order: 2 }), leaf("w1", "work", "doing"),
   ], { lines: [], questions: [{ id: "q1", text: "問題一", status: "open", affectedItemIds: ["k1"] }, { id: "q2", text: "問題二", status: "open", affectedItemIds: [] }] });
-  const session = { handle: "w", paneKey: "w", cwd: "/w/w", branch: "wait-session", status: { kind: "waiting", raw: "" }, agent: { sessionId: "s-w", stateStartedAt: 0 } };
+  const session = { handle: "w", paneKey: "w", cwd: "/w/w", branch: "docs-update", status: { kind: "waiting", raw: "" }, agent: { sessionId: "s-w", stateStartedAt: 0 } };
   const { buckets } = bucketsOf(state, [session]);
-  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["waiting", "wait-session"], ["question", "only"], ["question", "問題一"], ["question", "問題二"]]);
-  assert.equal(buckets.attention[1].sessionId, null);
-  assert.deepEqual(buckets.lines.map((line) => line.name), ["work"]);
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.group, row.name]), [["question", "answer", "要回答｜問題一"], ["question", "answer", "要回答｜問題二"]]);
 });
 
-test("子項全部取消的群組不是一條線，也不進待決", () => {
-  const state = reduced([group("dead", "queued"), leaf("d1", "dead", "cancelled"), leaf("d2", "dead", "cancelled"), group("work", "doing", { order: 1 }), leaf("w1", "work", "doing")]);
-  const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map((line) => line.name), ["work"]);
-  assert.deepEqual(buckets.attention, []);
+test("待決分三組：要回答、要驗收（使用者 驗收的）、要看一眼（開著選單或授權的分頁、寫著等 使用者 的項目），每列都守列格式", () => {
+  const review = (reportId, at, reviewer = "使用者") => ({ review: { reviewer, reportId, requestedAt: at, revisitAt: "2026-10-09T00:00:00Z", nextAction: "核對完成證據" } });
+  const state = reduced([
+    group("page", "review", { order: 0, title: "訂單明細頁" }), leaf("p1", "page", "review", { title: "第一版", ...review("r1", "2026-10-06T01:00:00Z") }), leaf("p2", "page", "review", { title: "第二版", ...review("r2", "2026-10-06T05:00:00Z") }),
+    group("scout", "review", { order: 1, title: "偵察" }), leaf("s1", "scout", "review", { title: "盤點票狀態", ...review("r3", "2026-10-06T02:00:00Z", "總指揮") }),
+    group("wait", "waiting", { order: 2, title: "帳戶" }), leaf("h1", "wait", "waiting", { title: "帳號權限", waitingOn: "等 使用者 登入看狀態" }),
+  ], {
+    lines: [],
+    reports: [{ id: "r1", itemId: "p1", attemptId: "a-p1", specRevision: 1, evidence: ["/n/lines/page/report-1.md"] }, { id: "r2", itemId: "p2", attemptId: "a-p2", specRevision: 1, evidence: ["/n/lines/page/report-2.md"], summary: "第二版做完" }, { id: "r3", itemId: "s1", attemptId: "a-s1", specRevision: 1, evidence: ["/n/scout.md"] }],
+    questions: [{ id: "q1", status: "open", subject: "修改結帳流程", text: "舊版按鈕要先保留還是直接拿掉？", situation: "新版已在測試站、還有人用舊版", options: ["先保留按鈕", "直接拿掉"], consequences: ["可以切回", "切不回去"], recommendation: "先保留按鈕", ifUnanswered: "照建議做" }],
+  });
+  const menu = { handle: "m", paneKey: "m", cwd: "/w/m", branch: "zoom-view", status: { kind: "waiting", raw: "", menu: [{ question: "要哪一版？" }] }, agent: { sessionId: "s-m", stateStartedAt: 0 } };
+  const idle = { handle: "i", paneKey: "i", cwd: "/w/i", branch: "panel-align-1124", status: { kind: "waiting", raw: "" }, agent: { sessionId: "s-i", stateStartedAt: 0 } };
+  const { buckets } = bucketsOf(state, [menu, idle]);
+  assert.deepEqual(buckets.attention.map((row) => [row.group, row.name]), [
+    ["answer", "要選｜修改結帳流程：舊版按鈕要先保留還是直接拿掉？｜建議 先保留按鈕"],
+    ["accept", "要驗收｜第二版｜第二版做完｜2 項一起驗｜等了 31 小時"],
+    ["glance", "要看一眼｜zoom-view｜分頁開著選單：要哪一版？"],
+    ["glance", "要看一眼｜帳號權限｜等 使用者 登入看狀態"],
+  ]);
+  for (const row of buckets.attention) assert.deepEqual(rowProblems(row.name), [], row.name);
+  assert.deepEqual([buckets.attention[1], buckets.attention[3]].map((row) => [row.under, row.card[1]]), [["訂單明細頁", "大項：訂單明細頁"], ["帳戶", "大項：帳戶"]]);
+  assert.deepEqual(buckets.attention[0].card, ["【要你決定】修改結帳流程：舊版按鈕要先保留還是直接拿掉？", "現況：新版已在測試站、還有人用舊版", "要選：", "  a. 先保留按鈕（建議） — 可以切回", "  b. 直接拿掉 — 切不回去", "不回答的話：照建議做"]);
 });
 
-test("完整狀態有 lines 時用線：項目靠 lineId 綁線，沒綁線的群組不列；run 的 executor 掛在線上", () => {
+test("標題就是問句時，待決列與四段清單只顯示標題，題目卡照舊印全文", () => {
+  const subject = "修改結帳流程，舊版按鈕要保留嗎？";
+  const state = reduced([group("g", "queued")], { lines: [], questions: [{ id: "q1", status: "open", subject, text: "新版結帳頁上線後，舊版按鈕要先保留還是直接拿掉？", situation: "新版已在測試站", options: ["先保留按鈕"], consequences: ["可以切回"], recommendation: "先保留按鈕", ifUnanswered: "照建議做" }] });
+  const [row] = bucketsOf(state, []).buckets.attention;
+  assert.equal(row.name, `要選｜${subject}｜建議 先保留按鈕`);
+  assert.equal(row.card[0], `【要你決定】${subject}：新版結帳頁上線後，舊版按鈕要先保留還是直接拿掉？`);
+  const model = overviewModel({ items: [], attention: [row], evidence: { at: 0, items: {} }, now: 0 });
+  assert.equal(model.sections[0].rows[0].name, subject);
+});
+
+test("選單的 header 就算是問句，待決列與四段清單仍接著顯示題目", () => {
+  const text = "新版的測試都過了，現在更新測試站嗎？";
+  const state = reduced([group("g", "queued")], { lines: [], questions: [{ id: "auq-t-0", status: "open", via: "menu", subject: "現在更新嗎？", text, options: ["裝"], consequences: ["立刻換新版"] }] });
+  const [row] = bucketsOf(state, []).buckets.attention;
+  assert.equal(row.name, `要選｜現在更新嗎？：${text}`);
+  const model = overviewModel({ items: [], attention: [row], evidence: { at: 0, items: {} }, now: 0 });
+  assert.equal(model.sections[0].rows[0].name, `現在更新嗎？：${text}`);
+});
+
+test("列格式規則擋下壞列：第一格不是動作、沒有對象、有內部編號、換行", () => {
+  assert.deepEqual(rowProblems("要選｜修改結帳流程：先保留？｜建議 保留"), []);
+  assert.match(rowProblems("待回答 等我").join(), /第一格/);
+  assert.match(rowProblems("要選｜").join(), /第二格/);
+  assert.match(rowProblems("要選｜舊按鈕怎麼辦（3f9a2c1e）").join(), /內部編號「3f9a2c1e」/);
+  assert.match(rowProblems("要驗收｜a\nb").join(), /換行/);
+});
+
+test("執行順序補上總指揮自己做的子項，外派中、未確認及中斷的工作不重複列", () => {
+  const state = reduced([
+    group("page", "doing", { title: "訂單頁" }),
+    leaf("own", "page", "doing", { title: "確認欄位", nextAction: "比對地址" }),
+    leaf("active", "page", "doing"), leaf("missing", "page", "doing"), leaf("paused", "page", "doing"),
+  ], {
+    lines: [], questions: [],
+    runs: ["running", "unknown", "interrupted"].map((status, i) => ({
+      id: `r${i}`, status, itemId: ["active", "missing", "paused"][i], executor: { host: "dispatch", id: "worker" },
+    })),
+  });
+  const model = bucketsOf(state);
+  assert.deepEqual(model.buckets.runs.map((run) => run.state), ["running", "lost", "interrupted"]);
+  assert.deepEqual(model.execution.doing.map((card) => [card.name, card.detail]), [["確認欄位", "比對地址"]]);
+  assert.equal(taskBoardModel(fixture()).execution, undefined);
+});
+
+test("工作線只預覽分組清單前三筆，保留總數、繼承線名，略過停泊、過期與等人的項目", () => {
+  const state = reduced([
+    group("second", "queued", { title: "驗證", order: 2 }),
+    leaf("late", "second", "queued", { dueAt: "2026-10-06T00:00:00Z" }),
+    leaf("第四項", "second", "queued", { order: 2 }),
+    leaf("第三項", "second", "queued", { order: 1 }),
+    group("first", "queued", { title: "頁面", order: 1, lineId: "L" }),
+    leaf("先放著", "first", "parked"), leaf("待確認", "first", "queued", { nextAction: "等 使用者 回覆" }),
+    leaf("第二項", "first", "queued", { order: 2, lineId: null }),
+    leaf("第一項", "first", "queued", { order: 1 }),
+  ], { lines: [{ id: "L", label: "訂單頁" }], runs: [], questions: [] });
+  const { buckets, execution } = bucketsOf(state);
+  assert.match(buckets.attention[0].name, /待確認/);
+  assert.deepEqual([execution.preview, execution.previewUnder], [["第一項", "第二項", "第三項"], ["訂單頁", "頁面", "驗證"]]);
+  assert.equal(execution.total, 4);
+  assert.match(execution.note, /跨組先後未確認/);
+});
+
+test("完整狀態有 lines 與 run 時：外派照列，待決只列題目；線不再是區段", () => {
   const state = reduced([
     group("g", "doing"), leaf("g1", "g", "doing", { lineId: "L1" }), leaf("g2", "g", "queued", { lineId: "L1" }),
     group("h", "doing"), leaf("h1", "h", "doing"),
@@ -600,9 +573,9 @@ test("完整狀態有 lines 時用線：項目靠 lineId 綁線，沒綁線的�
     questions: [{ id: "q1", text: "要不要先合併？", status: "open" }, { id: "q2", text: "已回答", status: "answered" }],
   });
   const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.lines.map((line) => [line.name, line.executor, line.progress]), [["線一", "Codex", { done: 0, total: 2 }]]);
-  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["第一次", "running", "g1 · r1"]]);
-  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["question", "要不要先合併？"]]);
+  assert.deepEqual(Object.keys(buckets), ["attention", "runs"]);
+  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["g1", "running", "第一次"]]);
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["question", "要回答｜要不要先合併？"]]);
 });
 
 test("外派只列進行中的 run：完成的不列，run 沒有標籤時用項目名，中斷／未確認顯示 nextAction", () => {
@@ -615,16 +588,8 @@ test("外派只列進行中的 run：完成的不列，run 沒有標籤時用項
     ],
   });
   const { buckets } = bucketsOf(state);
-  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["a", "lost", "核對原執行身分"], ["b", "queued", "b · wait"]]);
+  assert.deepEqual(buckets.runs.map((run) => [run.name, run.state, run.detail]), [["a", "lost", "核對原執行身分"], ["b", "queued", ""]]);
   assert.equal(buckets.runs[1].at, null);
-});
-
-test("會話列出所有非總指揮的 session（任何狀態），已在待決框或線上的不重複", () => {
-  const state = reduced([group("g", "doing"), leaf("a", "g", "doing")]);
-  const session = (handle, kind, raw = "") => ({ handle, paneKey: handle, cwd: `/w/${handle}`, branch: handle, status: { kind, raw }, agent: { sessionId: `s-${handle}`, stateStartedAt: 0 } });
-  const { buckets } = bucketsOf(state, [session("console", "busy"), session("idle1", "idle"), session("busy1", "busy"), session("wait1", "waiting"), session("perm1", "permission"), session("odd", "weird")]);
-  assert.deepEqual(buckets.sessions.map((s) => [s.name, s.state]), [["idle1", "idle"], ["busy1", "working"], ["odd", "unknown"]]);
-  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.name]), [["waiting", "wait1"], ["permission", "perm1"]]);
 });
 
 test("時間線只列交付、驗收通過、退回、開始、取消、重開，標成「項目名 · 動作」；加入、更新、搬移不列", () => {
@@ -643,36 +608,33 @@ test("時間線只列交付、驗收通過、退回、開始、取消、重開�
   assert.ok(rows.every((row) => /^\d\d:\d\d$/.test(row.time)));
 });
 
-test("buckets 的 session 列改用 focus 的 paneKey@… 鍵，題目與線的鍵不動", () => {
+test("buckets 的 session 列（開著選單、授權、異常）改用 focus 的 paneKey@… 鍵，題目與外派的鍵不動", () => {
   const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { questions: [{ id: "q1", text: "要不要？", status: "open" }] });
   const session = (handle, kind) => ({ handle, paneKey: handle, cwd: `/w/${handle}`, branch: handle, status: { kind, raw: "" }, agent: { sessionId: `s-${handle}`, stateStartedAt: 0 } });
-  const { buckets } = bucketsOf(state, [session("wait1", "waiting"), session("perm1", "permission"), session("idle1", "idle"), session("busy1", "busy")]);
-  const keyed = rekeyBuckets(buckets, new Map([["wait1", "wait1@9"], ["idle1", "idle1@kind:q"]]));
-  assert.deepEqual(keyed.attention.map((row) => row.key), ["wait1@9", "perm1", "question:q1"]);
-  assert.deepEqual(keyed.sessions.map((row) => row.key), ["idle1@kind:q", "busy1"]);
-  assert.deepEqual(keyed.lines, buckets.lines);
+  const asking = { ...session("ask1", "waiting"), status: { kind: "waiting", raw: "", menu: [{ question: "選哪個？" }] } };
+  const { buckets } = bucketsOf(state, [asking, session("perm1", "permission"), session("odd1", "anomaly"), session("idle1", "idle"), session("busy1", "busy")]);
+  const keyed = rekeyBuckets(buckets, new Map([["ask1", "ask1@9"], ["odd1", "odd1@kind:q"]]));
+  assert.deepEqual(keyed.attention.map((row) => row.key), ["question:q1", "ask1@9", "perm1", "odd1@kind:q"]);
+  assert.deepEqual(Object.keys(keyed), ["attention", "runs"]);
   assert.deepEqual(keyed.runs, buckets.runs);
 });
 
-test("只有 Markdown 的任務（沒有 canonical state）也帶 buckets：session 依狀態進待決框或會話，沒有 session 的線進進行中", () => {
+test("只有 Markdown 的任務（沒有 canonical state）也帶 buckets：開著選單、授權的 session 進待決框，其餘 session 與沒有 session 的線不列", () => {
   const withKey = (line, kind, minutes) => ({ ...session(line, kind, minutes), paneKey: `pane-${line}`, agent: { sessionId: `s-${line}`, stateStartedAt: now - minutes * 60000 } });
-  const input = fixture({ sessions: [withKey("wait", "idle", 18), withKey("busy", "busy", 1), withKey("ask", "waiting", 3), withKey("perm", "permission", 4)] });
+  const asking = { ...withKey("ask", "waiting", 3), status: { kind: "waiting", menu: [{ question: "選哪個？" }] } };
+  const input = fixture({ sessions: [withKey("wait", "idle", 18), withKey("busy", "busy", 1), asking, withKey("perm", "permission", 4)] });
   const { buckets } = taskBoardModel(input);
-  assert.deepEqual(buckets.attention.map((row) => [row.key, row.kind, row.name, row.sessionId]), [["pane-ask", "waiting", "ask", "s-ask"], ["pane-perm", "permission", "perm", "s-perm"]]);
-  assert.deepEqual(buckets.sessions.map((row) => [row.key, row.name, row.state]), [["pane-wait", "結帳優惠提示", "idle"], ["pane-busy", "補齊測試", "working"]]);
-  // A line without a live session is listed while unfinished (blocked, or not connected); the finished 匯出格式 is not.
-  assert.deepEqual(buckets.lines.map((row) => [row.key, row.name, row.state, row.detail]), [
-    ["line:block", "API contract", "blocked", "等後端確認欄位"], ["line:idle", "資源選單", "queued", "核對結果"], ["line:offline", "批次權限", "queued", "確認權限需求"],
-  ]);
+  assert.deepEqual(buckets.attention.map((row) => [row.key, row.kind, row.name, row.sessionId]), [["pane-ask", "waiting", "要看一眼｜ask｜分頁開著選單：選哪個？", "s-ask"], ["pane-perm", "permission", "要看一眼｜perm｜分頁在等你授權", "s-perm"]]);
+  assert.deepEqual(Object.keys(buckets), ["attention", "runs"]);
   assert.deepEqual(buckets.runs, []);
 });
 
-test("一筆讀不懂的記錄只讓工作線 buckets 變空，文字看板與其他欄位照常", () => {
+test("一筆讀不懂的記錄只讓 buckets 變空，文字看板與其他欄位照常", () => {
   const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { lines: [], questions: [], runs: [] });
   const view = forkTaskStateView(state);
-  state.lines = [null];
+  state.questions = [null];
   const model = taskBoardModel({ folder: { dir: "/demo", name: "任務", lines: [], view, state, problems: [] }, sessions: [], self: { handle: "console" }, now });
-  assert.deepEqual(model.buckets, { attention: [], lines: [], sessions: [], runs: [] });
+  assert.deepEqual(model.buckets, { attention: [], runs: [] });
   assert.equal(model.todos.length, 1);
   assert.ok(taskBoardText(model, 46).length > 0);
 });
@@ -684,7 +646,7 @@ test("時間線讀不懂一筆記錄（狀態裡的 reports 有 null）時，時
   state.reports = [null];
   const model = taskBoardModel({ folder: { dir: "/demo", name: "任務", lines: [], view, state, problems: [] }, sessions: [], self: { handle: "console" }, now });
   assert.deepEqual(model.timelineRows, []);
-  assert.equal(model.buckets.lines.length, 1);
+  assert.equal(model.todos.length, 1);
   assert.ok(taskBoardText(model, 46).length > 0);
 });
 
@@ -737,4 +699,278 @@ test("看板資料不帶原始時間線，只帶畫面用的時間線列", () =>
   const model = taskBoardModel({ folder, now });
   assert.equal("timeline" in model, false);
   assert.ok(Array.isArray(model.timelineRows));
+});
+
+// ---- anomaly rows: a pane the console cannot read is something to glance at, not a card ----
+const paneSession = (handle, kind, extra = {}) => ({ handle, paneKey: handle, cwd: `/w/${handle}`, branch: handle, status: { kind, raw: "", ...extra.status }, agent: { sessionId: `s-${handle}`, stateStartedAt: now - 5 * 60000, ...extra.agent } });
+const compactState = () => reduced([group("g", "doing"), leaf("a", "g", "doing")], { lines: [], questions: [], runs: [] });
+const calm = ["idle", "done", "busy", "weird", "offline"].map((kind) => paneSession(`calm-${kind}`, kind));
+
+test("異常的分頁進待決的「要看一眼」，排在開著選單與授權的列後面；停住與讀不到各有白話原因，且守列格式", () => {
+  const asking = paneSession("ask1", "waiting", { status: { menu: [{ question: "選哪個？" }] } });
+  const { buckets } = bucketsOf(compactState(), [paneSession("stuck", "anomaly", { status: { raw: "blocked" } }), paneSession("odd", "anomaly", { status: { raw: "模型呼叫失敗" } }), asking, paneSession("perm1", "permission")]);
+  assert.deepEqual(buckets.attention.map((row) => [row.kind, row.group, row.name]), [
+    ["waiting", "glance", "要看一眼｜ask1｜分頁開著選單：選哪個？"],
+    ["permission", "glance", "要看一眼｜perm1｜分頁在等你授權"],
+    ["anomaly", "glance", "要看一眼｜stuck｜分頁停住了，讀不出在等什麼"],
+    ["anomaly", "glance", "要看一眼｜odd｜讀不到分頁在做什麼"],
+  ]);
+  assert.deepEqual(buckets.attention.at(-1), { key: "odd", kind: "anomaly", group: "glance", name: "要看一眼｜odd｜讀不到分頁在做什麼", sessionId: "s-odd" });
+  for (const row of buckets.attention) assert.deepEqual(rowProblems(row.name), [], row.name);
+});
+
+test("只有 Markdown 的任務：異常的分頁同樣進要看一眼，名稱用看板的白話任務名，排在授權後面", () => {
+  const withKey = (line, kind, status = {}) => ({ ...session(line, kind), paneKey: `pane-${line}`, status: { kind, ...status }, agent: { sessionId: `s-${line}`, stateStartedAt: now - 60000 } });
+  const { buckets } = taskBoardModel(fixture({ sessions: [withKey("busy", "anomaly", { raw: "blocked" }), withKey("wait", "permission"), withKey("idle", "anomaly")] }));
+  assert.deepEqual(buckets.attention.map((row) => [row.key, row.kind, row.name]), [
+    ["pane-wait", "permission", "要看一眼｜結帳優惠提示｜分頁在等你授權"],
+    ["pane-busy", "anomaly", "要看一眼｜補齊測試｜分頁停住了，讀不出在等什麼"],
+    ["pane-idle", "anomaly", "要看一眼｜會員選單｜讀不到分頁在做什麼"],
+  ]);
+  for (const row of buckets.attention) assert.deepEqual(rowProblems(row.name), [], row.name);
+});
+
+test("總指揮自己的分頁異常不列，閒置、完成、工作中、不明、未連的 session 在任何路徑都不產生列", () => {
+  const mine = paneSession("console", "anomaly");
+  assert.deepEqual(bucketsOf(compactState(), [mine, ...calm]).buckets, { attention: [], runs: [] });
+  const markdown = fixture({ sessions: [{ ...session("console", "anomaly"), paneKey: "pane-console" }, ...["idle", "done", "busy", "weird"].map((kind) => ({ ...session(kind, kind), paneKey: `pane-${kind}` }))] });
+  assert.deepEqual(taskBoardModel(markdown).buckets, { attention: [], runs: [] });
+});
+
+test("已封存的 session 狀態異常也不進待決的「要看一眼」（狀態資料路徑）", () => {
+  const archived = { ...paneSession("gone", "anomaly", { status: { raw: "blocked" } }), archived: true };
+  const { buckets } = bucketsOf(compactState(), [archived, paneSession("odd", "anomaly")]);
+  assert.deepEqual(buckets.attention.map((row) => row.key), ["odd"]);
+});
+
+test("已封存的 session 狀態異常也不進待決的「要看一眼」（只有 Markdown 的路徑）", () => {
+  const withKey = (line, kind, extra = {}) => ({ ...session(line, kind), paneKey: `pane-${line}`, status: { kind }, agent: { sessionId: `s-${line}`, stateStartedAt: now - 60000 }, ...extra });
+  const { buckets } = taskBoardModel(fixture({ sessions: [withKey("busy", "anomaly", { archived: true }), withKey("idle", "anomaly")] }));
+  assert.deepEqual(buckets.attention.map((row) => row.key), ["pane-idle"]);
+});
+
+// ---- 外派的分頁停了多久：只有證明得出來的才帶 stoppedAt ----
+const SOCKET = "/fixture/herdr.sock";
+function stoppedFixture(t, { session: sessionExtra, run: runExtra, receipt: receiptExtra, claims = [], sessions, identity = {}, receipts, relays, noScope = false, extraSessions = [] } = {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-stopped-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const notes = path.join(root, "notes"), stateDir = path.join(root, "state"), work = path.join(root, "work", "docs");
+  for (const dir of [notes, stateDir, work]) fs.mkdirSync(dir, { recursive: true });
+  // The commander is bound to the state folder while the receipts name the notes folder; the notes README ties them.
+  fs.writeFileSync(path.join(notes, "README.md"), `# 任務\nstate: ${stateDir}\n`);
+  fs.writeFileSync(path.join(stateDir, "task-state.json"), "{}");
+  const receipt = { host: "herdr", handle: "w1:p2", session: "worker", worktree: work, task: notes, line: "docs", gen: 1, at: now - 2 * 3600000, scope: herdrKey([SOCKET, "fixture", ""]), doc: path.join(notes, "lines", "docs", "handoff.md"), ...receiptExtra };
+  const run = { id: "r1", itemId: "a", status: "running", executor: { host: "herdr", id: "docs" }, mode: "independent", startedAt: new Date(now - 3600000).toISOString(), launchLabel: "改文件", hostIds: { pane: "w1:p1" }, ...runExtra };
+  const state = reduced([group("g", "doing"), leaf("a", "g", "doing")], { lines: [], questions: [], runs: [run], claims });
+  const worker = { handle: "w1:p2", paneKey: "w1:p2", cwd: work, branch: "docs", status: { kind: "idle", raw: "" }, agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000 }, ...sessionExtra };
+  const commander = { ...paneSession("w1:p1", "idle"), cwd: "/elsewhere/commander" };
+  // Every session keeps a real transcript so the background check has something to read; one harmless record counts as no work.
+  // A test that wants an unknown transcript passes `transcript: undefined` or a path that does not exist.
+  const transcriptOf = (name) => {
+    const file = path.join(root, `transcript-${name}.jsonl`);
+    fs.writeFileSync(file, `${JSON.stringify({ type: "summary", summary: "沒有背景工作" })}\n`);
+    return file;
+  };
+  const withTranscript = (session, index) => !session?.agent || "transcript" in session.agent ? session : { ...session, agent: { ...session.agent, transcript: transcriptOf(index) } };
+  const model = taskBoardModel({
+    folder: { dir: stateDir, name: "任務", lines: [], view: forkTaskStateView(state), state, problems: [], receipts: receipts ?? [receipt], relays: relays?.(root) ?? [] },
+    sessions: (sessions ?? [commander, worker, ...extraSessions]).map(withTranscript), self: { handle: "w1:p1" }, now,
+    ...(noScope ? {} : { scope: { identity: { selfHandle: "w1:p1", sessionId: "self", socketPath: SOCKET, socketSession: "fixture", ...identity } } }),
+  });
+  return { model, run: model.buckets.runs[0], receipt, work, root };
+}
+
+test("外派中的 run 對得上分身的分頁（收據寫筆記資料夾、任務綁狀態資料夾），分頁停下就帶 stoppedAt；外派中的字樣不變", (t) => {
+  for (const [kind, extra] of [["idle", {}], ["done", {}], ["waiting", {}], ["waiting", { agent: { toolName: "AskUserQuestion", state: "done" } }]]) {
+    const { run } = stoppedFixture(t, { session: { status: { kind, raw: "" }, ...extra, agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000, ...extra.agent } } });
+    assert.equal(run.state, "running", kind);
+    assert.equal(run.stoppedAt, now - 30 * 60000, kind);
+  }
+});
+
+test("stoppedAt 取分頁停下與這個 run 開始的較晚者：重用的分身分頁不會顯示得比 run 還久", (t) => {
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "worker", stateStartedAt: now - 3 * 3600000 } } });
+  assert.equal(run.stoppedAt, now - 3600000);
+});
+
+test("分頁在 run 開始前就停下：run 未滿 5 分鐘不帶 stoppedAt（收據可能還沒寫）", (t) => {
+  const { run } = stoppedFixture(t, { run: { startedAt: new Date(now - 4 * 60000).toISOString() }, session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000 } } });
+  assert.equal("stoppedAt" in run, false);
+});
+
+test("分頁在 run 開始前就停下：run 滿 5 分鐘才標 stoppedAt，取 run 開始", (t) => {
+  const { run } = stoppedFixture(t, { run: { startedAt: new Date(now - 6 * 60000).toISOString() }, session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000 } } });
+  assert.equal(run.stoppedAt, now - 6 * 60000);
+});
+
+test("分頁在 run 開始後才停下：run 沒滿 5 分鐘也直接標分頁停下時間", (t) => {
+  const { run } = stoppedFixture(t, { run: { startedAt: new Date(now - 60000).toISOString() }, session: { agent: { sessionId: "worker", stateStartedAt: now - 30000 } } });
+  assert.equal(run.stoppedAt, now - 30000);
+});
+
+for (const [title, options] of [
+  ["外派身分是 dispatch（剛好與工作線同名）", { run: { executor: { host: "dispatch", id: "docs" } } }],
+  ["收據屬於別的 herdr scope（分頁號只在同一個 socket 內唯一）", { receipt: { scope: herdrKey([SOCKET, "other", ""]) } }],
+  ["收據屬於別的 socket", { receipt: { scope: herdrKey(["/other/herdr.sock", "fixture", ""]) } }],
+  ["執行者沒有收據", { run: { executor: { host: "herdr", id: "someone-else" } } }],
+  ["收據屬於別的任務", { receipt: { task: "/not/this/task" } }],
+  ["分頁號被別的 session 在別的資料夾沿用", { session: { cwd: "/w/intruder", agent: { sessionId: "intruder", stateStartedAt: now - 30 * 60000 } } }],
+  ["分頁還在工作", { session: { status: { kind: "busy", raw: "" } } }],
+  ["分頁開著選單", { session: { status: { kind: "waiting", raw: "", menu: [{ question: "選哪個？" }] } } }],
+  ["分頁在等授權", { session: { status: { kind: "permission", raw: "" } } }],
+  ["分頁異常", { session: { status: { kind: "anomaly", raw: "" } } }],
+  ["分頁狀態不明", { session: { status: { kind: "weird", raw: "" } } }],
+  ["沒有停下的時間", { session: { agent: { sessionId: "worker" } } }],
+  ["分頁上沒有 agent", { session: { agent: undefined } }],
+  ["這個 run 已不是外派中", { run: { status: "unknown", nextAction: "看外派分頁還在不在" } }],
+  ["沒有總指揮身分", { noScope: true }],
+  ["總指揮身分在別的 socket", { identity: { socketPath: "/other/herdr.sock" } }],
+  ["分頁不在這個 herdr（沒有核實的分頁清單）", { sessions: [] }],
+  ["收據的分頁正是總指揮自己", { receipt: { handle: "w1:p1", session: "self" }, sessions: [{ ...paneSession("w1:p1", "idle"), cwd: "/w/docs" }] }],
+]) {
+  test(`沒有證明就不帶 stoppedAt：${title}`, (t) => {
+    const { model, run } = stoppedFixture(t, options);
+    assert.equal(model.buckets.runs.length, 1, "run 仍然列出");
+    assert.equal(run.stoppedAt ?? null, null);
+  });
+}
+
+test("run 記的 hostIds.pane 是開派者（總指揮）的分頁，就算那個分頁停下了也不拿來當分身停下的證據", (t) => {
+  const { run } = stoppedFixture(t, { session: { status: { kind: "busy", raw: "" } }, run: { hostIds: { pane: "w1:p1", ownerPane: "w1:p1" } } });
+  assert.equal(run.stoppedAt ?? null, null);
+  const orphan = stoppedFixture(t, { run: { executor: { host: "herdr", id: "orphan" }, hostIds: { pane: "w1:p1" } } });
+  assert.equal(orphan.run.stoppedAt ?? null, null);
+});
+
+const handedOff = (extra = {}) => ({ id: "c2", role: "worker:docs", generation: 2, phase: "confirmed", owner: { host: "herdr", id: "worker" }, successor: { host: "herdr", id: "succ" }, hostIds: { socket: SOCKET, scope: "fixture", successorPane: "w1:p9" }, handoffRequest: { id: "h2", requestedAt: new Date(now - 3600000).toISOString(), sourceGeneration: 2 }, ...extra });
+const successor = (extra = {}) => ({ handle: "w1:p9", paneKey: "w1:p9", cwd: "/somewhere/else", branch: "docs-2", status: { kind: "idle", raw: "" }, agent: { sessionId: "succ", stateStartedAt: now - 10 * 60000 }, ...extra });
+
+test("分身交棒後以接手者的分頁為準：舊分頁停著也不算，接手者停下才算", (t) => {
+  const stopped = stoppedFixture(t, { claims: [handedOff()], extraSessions: [successor()] });
+  assert.equal(stopped.run.stoppedAt, now - 10 * 60000);
+  const working = stoppedFixture(t, { claims: [handedOff()], extraSessions: [successor({ status: { kind: "busy", raw: "" } })] });
+  assert.equal(working.run.stoppedAt ?? null, null);
+  const missing = stoppedFixture(t, { claims: [handedOff()] });
+  assert.equal(missing.run.stoppedAt ?? null, null);
+});
+
+test("交棒只在確認、同一個 herdr、最新一代且發生在收據之後才改看接手者", (t) => {
+  const old = stoppedFixture(t, { claims: [handedOff({ handoffRequest: { id: "h2", requestedAt: new Date(now - 3 * 3600000).toISOString(), sourceGeneration: 2 } })], extraSessions: [successor()] });
+  assert.equal(old.run.stoppedAt, now - 30 * 60000, "收據比交棒新，工作線已重開");
+  const elsewhere = stoppedFixture(t, { claims: [handedOff({ hostIds: { socket: "/other/herdr.sock", scope: "fixture", successorPane: "w1:p9" } })], extraSessions: [successor()] });
+  assert.equal(elsewhere.run.stoppedAt, now - 30 * 60000);
+  const newer = stoppedFixture(t, { claims: [handedOff(), handedOff({ id: "c3", generation: 3, hostIds: { socket: SOCKET, scope: "fixture", successorPane: "w1:p8" }, successor: { host: "herdr", id: "third" } })], extraSessions: [successor(), successor({ handle: "w1:p8", paneKey: "w1:p8", agent: { sessionId: "third", stateStartedAt: now - 5 * 60000 } })] });
+  assert.equal(newer.run.stoppedAt, now - 5 * 60000);
+  const pending = stoppedFixture(t, { claims: [handedOff({ phase: "launching" })], extraSessions: [successor()] });
+  assert.equal(pending.run.stoppedAt ?? null, null, "交棒還沒確認，不知道誰是分身");
+  const other = stoppedFixture(t, { claims: [handedOff({ role: "worker:someone" })], extraSessions: [successor()] });
+  assert.equal(other.run.stoppedAt, now - 30 * 60000);
+});
+
+// ---- 分頁自己的背景工作還沒結束：不是真的停下，不能標 stoppedAt ----
+const backgroundLaunch = { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "dispatch.sh code", run_in_background: true } }] } };
+const backgroundDone = { type: "user", message: { content: "<task-notification><tool-use-id>t1</tool-use-id><status>completed</status></task-notification>" } };
+function transcriptFixture(t, records) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-bg-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "transcript.jsonl");
+  fs.writeFileSync(file, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  return file;
+}
+
+test("分頁結束這一輪，但它自己的背景 Bash 還沒回報：不標 stoppedAt", (t) => {
+  const transcript = transcriptFixture(t, [backgroundLaunch]);
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000, transcript } } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+test("分頁的背景 Bash 已經有完成通知：照樣標 stoppedAt", (t) => {
+  const transcript = transcriptFixture(t, [backgroundLaunch, backgroundDone]);
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000, transcript } } });
+  assert.equal(run.stoppedAt, now - 30 * 60000);
+});
+
+test("分頁沒有 transcript 路徑：背景工作不明，不標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000, transcript: undefined } } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+test("分頁的 transcript 路徑不存在：背景工作不明，不標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "worker", stateStartedAt: now - 30 * 60000, transcript: path.join(os.tmpdir(), "wtc-missing", "never.jsonl") } } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+// ---- 收據與分頁的 session id：任一邊有 id 就得兩邊相符 ----
+test("收據有 session，分頁是同一個 worktree 但 session id 不同：不標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { session: { agent: { sessionId: "someone-else", stateStartedAt: now - 30 * 60000 } } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+test("收據沒有 session，分頁有 session id（同一個 worktree）：不標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { receipt: { session: undefined } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+test("收據有 session，分頁沒有 session id（同一個 worktree）：不標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { session: { agent: { stateStartedAt: now - 30 * 60000 } } });
+  assert.equal(run.stoppedAt ?? null, null);
+});
+
+test("兩邊都沒有 session id，只靠同一個 worktree 證明：標 stoppedAt", (t) => {
+  const { run } = stoppedFixture(t, { receipt: { session: undefined }, session: { agent: { stateStartedAt: now - 30 * 60000 } } });
+  assert.equal(run.stoppedAt, now - 30 * 60000);
+});
+
+test("讀不懂的 claim 記錄不讓 buckets 變空：run 照列、只是不帶 stoppedAt", (t) => {
+  const { model, run } = stoppedFixture(t, { claims: [null] });
+  assert.equal(model.buckets.runs.length, 1);
+  assert.equal(run.stoppedAt ?? null, null);
+  assert.equal(run.state, "running");
+});
+
+// 分身寫了交接文件，啟動回條被只有文件的回條（worktree=-）蓋掉，額度又擋下接班對話。
+test("分身的回條被交接文件回條蓋掉：同一個 session 還在那個分頁，停下照樣標 stoppedAt", (t) => {
+  const relay = { host: "herdr", handle: "w1:p2", session: "worker", worktree: null, line: "docs", gen: 0, at: now - 3600000, scope: herdrKey([SOCKET, "fixture", ""]) };
+  const at = (extra, options = {}) => stoppedFixture(t, { ...options, receipts: [], relays: (root) => [{ ...relay, task: path.join(root, "notes"), ...extra }] }).run.stoppedAt ?? null;
+  assert.equal(at({}), now - 30 * 60000);
+  assert.equal(at({ session: "someone-else" }), null, "分頁換了 session");
+  assert.equal(at({ session: undefined }, { session: { agent: { stateStartedAt: now - 30 * 60000 } } }), null, "沒有 session 不能靠路徑猜");
+  assert.equal(at({ handle: "w1:p1" }), null, "總指揮替這條線寫的文件不是分身");
+  const launch = { ...relay, worktree: "/w/docs", gen: 2, at: now - 60000 };
+  const newer = stoppedFixture(t, { receipts: [], relays: (root) => [{ ...relay, handle: "w1:gone", task: path.join(root, "notes") }] });
+  assert.equal(newer.run.stoppedAt, undefined);
+  const root = newer.root;
+  const find = (relayAt) => workerSessionFinder({ state: {}, folder: { dir: path.join(root, "state"), receipts: [{ ...launch, task: path.join(root, "notes") }], relays: [{ ...relay, handle: "w1:p3", session: "old", at: relayAt, task: path.join(root, "notes") }] },
+    identity: { selfHandle: "w1:p1", socketPath: SOCKET, socketSession: "fixture" }, sessions: [{ handle: "w1:p2", cwd: "/w/docs", agent: { sessionId: "worker" } }, { handle: "w1:p3", cwd: "/w/docs", agent: { sessionId: "old" } }], liveHandles: new Set(["w1:p2", "w1:p3"]) })({ status: "running", executor: { host: "herdr", id: "docs" } })?.handle;
+  assert.equal(find(now - 3600000), "w1:p2", "啟動回條較新");
+  assert.equal(find(now), "w1:p3", "文件回條較新");
+});
+
+test("外派資料異常時工作線回報缺口，不能把空清單當成沒有工作", () => {
+  const state = compactState();
+  const view = forkTaskStateView(state);
+  state.runs.push(null);
+  const model = taskBoardModel({ folder: { dir: "/demo", lines: [], state, view, problems: [] }, now });
+  assert.ok(model.problems.some(problem => problem.includes("外派")));
+});
+
+test("收合待決：題目收著等它的項目，在跑的不收；等同一句話的看一眼合成一列，成員寫各自標題", () => {
+  const leaf = (id, status, extra = {}) => ({ id, kind: "leaf", title: `${id}的標題`, status, order: 0, attemptId: "a", specRevision: 1, nextAction: "開工", ...extra });
+  const state = {
+    items: [{ id: "g", kind: "group", title: "大項名稱", status: "doing", order: 0 }, leaf("a", "queued", { parentId: "g" }), leaf("b", "waiting", { parentId: "g", waitingOn: "等 使用者 說繼續" }), leaf("run", "doing"),
+      leaf("c", "waiting", { waitingOn: "等 使用者 看文案" }), leaf("d", "waiting", { waitingOn: "等 使用者 看文案" }), leaf("e", "waiting", { waitingOn: "等 使用者 看配色" })],
+    reports: [], runs: [], lines: [],
+    questions: [{ id: "q", status: "open", text: "可以繼續開工嗎？", subject: "可以繼續開工嗎？", options: [], affectedItemIds: ["b", "a", "run"] }],
+  };
+  const before = structuredClone(state);
+  const all = pendingForOwner(state);
+  assert.deepEqual(all.glance.map((row) => row.id), ["b", "c", "d", "e"]);
+  const folded = foldPending(state, all);
+  assert.deepEqual([...folded.covered], ["b", "a"]);
+  assert.deepEqual(folded.answer[0].members, ["b的標題", "a的標題"]);
+  assert.deepEqual(folded.answer[0].card.slice(-3), ["等這題的 2 項：", "  b的標題", "  a的標題"]);
+  assert.deepEqual(folded.glance.map((row) => [row.id, row.members]), [["c", ["c的標題", "d的標題"]], ["e", undefined]]);
+  for (const row of [...folded.answer, ...folded.glance]) assert.deepEqual(rowProblems(row.row), []);
+  assert.doesNotMatch(JSON.stringify(folded.answer[0].card), /大項名稱/);
+  assert.deepEqual(state, before);
 });

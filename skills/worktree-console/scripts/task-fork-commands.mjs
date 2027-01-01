@@ -9,12 +9,24 @@ import { datetime } from "./task-core-schema.mjs";
 import { DISPLAY_LIMITS } from "./task-schema.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
 import { ownerName } from "./owner-name.mjs";
+import { parseCoreTaskArgs } from "./task-core-cli.mjs";
 import { activeRun } from "./task-runs.mjs";
+import { cardRefusal } from "./question-card.mjs";
 
 // Fork-only typed commands for the owner-facing records; the core command set stays untouched.
-export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "authorization record", "authorization use", "authorization revoke", "line add", "line close", "line reopen", "item wait", "item park", "item resume", "item supersede"]);
+export const FORK_COMMANDS = Object.freeze(["run abort", "rename", "question ask", "question withdraw", "report withdraw", "authorization record", "authorization use", "authorization revoke", "line add", "line close", "line reopen", "item wait", "item park", "item resume", "item supersede"]);
+// A question or a decision can concern several items; every other command takes one --item.
+const MANY_ITEMS = new Set(["question ask", "decision record"]);
+const ITEMS_FLAG_OPTIONS = Object.freeze({ item: { type: "string", multiple: true } });
+export const flagOptionsOf = (operation) => (MANY_ITEMS.has(operation) ? { ...FORK_FLAG_OPTIONS, ...ITEMS_FLAG_OPTIONS } : FORK_FLAG_OPTIONS);
+export function parseTaskArgs(args) {
+  const parsed = parseCoreTaskArgs(args, FORK_FLAG_OPTIONS);
+  const operation = parsed.positionals.join(" ");
+  return MANY_ITEMS.has(operation) ? parseCoreTaskArgs(args, flagOptionsOf(operation)) : parsed;
+}
 export const FORK_FLAG_OPTIONS = Object.freeze({
-  "over-quota": { type: "boolean" },
+  handoff: { type: "string" }, sequence: { type: "string", multiple: true },
+  "over-quota": { type: "boolean" }, "source-ref": { type: "string" },
   notes: { type: "string" }, header: { type: "boolean" },
   label: { type: "string" }, executor: { type: "string" }, mode: { type: "string" }, recommend: { type: "string" }, text: { type: "string" },
   answer: { type: "string" }, at: { type: "string" }, expires: { type: "string" }, worktree: { type: "string" }, line: { type: "string" }, scope: { type: "string" },
@@ -23,13 +35,15 @@ export const FORK_FLAG_OPTIONS = Object.freeze({
   round: { type: "string" }, via: { type: "string" }, expect: { type: "string" },
   from: { type: "string", multiple: true }, into: { type: "string" }, merge: { type: "string", multiple: true }, move: { type: "string", multiple: true }, continues: { type: "string", multiple: true },
   on: { type: "string" }, until: { type: "string" }, "wait-on": { type: "string" }, decision: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean" }, preview: { type: "boolean" }, "blocked-by": { type: "string", multiple: true }, "clear-blocked": { type: "boolean" },
-  report: { type: "string" }, none: { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" }, class: { type: "string" },
+  subject: { type: "string" }, situation: { type: "string" }, consequence: { type: "string", multiple: true }, "if-unanswered": { type: "string" }, menu: { type: "boolean" }, ids: { type: "boolean" }, since: { type: "string" },
+  report: { type: "string" }, none: { type: "string" }, "no-work": { type: "string" }, group: { type: "boolean" }, "group-title": { type: "string" }, class: { type: "string" },
 });
-const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile", "item regroup", "item close"]);
+const FORK_ONLY = new Set([...FORK_COMMANDS.filter((name) => name !== "rename"), "run start", "run submit", "question answer", "decision record", "claim reconcile", "item regroup", "item close",
+  "run launch", "status", "brief", "handoff-doc", "archive", "batch", "snapshot", "reconcile", "notes-sync", "outward list", "outward settle"]);
 /** Commands that need the full fork state; a reduced state must be upgraded first. */
 export const needsUpgrade = (operation, values = {}) => FORK_ONLY.has(operation) || (operation === "item add" && values["group-title"] !== undefined) || (operation === "item update" && (values.line !== undefined || values["no-line"] || values["blocked-by"] !== undefined || values["clear-blocked"]))
-  || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined)
-  || (["report accept", "report reject"].includes(operation) && (values.round !== undefined || values.via !== undefined));
+  || (operation === "item cancel" && values.into !== undefined) || (operation === "report ack" && values.settled !== undefined) || (operation === "report submit" && values.summary !== undefined)
+  || (["report accept", "report reject"].includes(operation) && (values.round !== undefined || values.via !== undefined || values.authorization !== undefined));
 export const upgradeMessage = (operation) => `「task ${operation}」需要完整 fork 狀態；此任務是 reduced 狀態，請先執行 console.mjs task-upgrade --dir <資料夾>（--check 只檢查）。`;
 
 const text = (value, name) => { if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`); return value; };
@@ -94,7 +108,18 @@ const needNext = (v, command) => {
   if (v.next === undefined) fail("NEXT_REQUIRED", `小項須附下一步：task ${command} --title ${v.title ?? "<名稱>"} --criterion <完成條件> --next <動詞＋對象，≤26 格>`);
 };
 // A group is asked for by name (--group); an add that forgot --criterion used to leave an empty group nobody closes.
+// A group is named for the thing (a ticket, a page, a line), never for when or to which commander it was handed out
+// (「3/14 v12 交辦」 and the like say nothing about the work).
+// Product versions such as v0.7.0 or v2 are names and pass; a commander generation (v12), a date, or 交辦／新要求 do not.
+// A commander generation has two or more digits (v12); v2／v3 are product majors. A date is month-day with a two-digit day.
+const DATED_GROUP = /(?<![\w.])v\d{2,}(?![\w.])|(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)|(?<![\w.])(?:1[0-2]|0?[1-9])[-/](?:[0-2]\d|3[01])(?![\w.])|交辦|新要求|出門前/i;
+export function checkGroupTitle(title, command) {
+  const found = typeof title === "string" ? DATED_GROUP.exec(title)?.[0] : null;
+  if (found) fail("GROUP_TITLE_DATED", `大項名稱「${title}」有「${found}」：大項用事情命名（票名、畫面、工作線），哪天交辦、第幾任總指揮寫在小項的 --source。改名後重送：task ${command} --group-title <事情名稱> …`);
+}
 export function checkItemShape(v, command) {
+  if (v.group) checkGroupTitle(v.title, command);
+  if (v["group-title"] !== undefined) checkGroupTitle(v["group-title"], command);
   if (v.group && v.criterion) fail("INVALID_COMMAND", "--group 建的是大項，不帶 --criterion；要大項加第一個小項用 --group-title <大項名稱>");
   if (v.group && v["group-title"] !== undefined) fail("INVALID_COMMAND", "--group 與 --group-title 擇一");
   if (!v.criterion && !v.group) fail("CRITERION_REQUIRED", `小項要 --criterion <完成條件>；開大項用 --group-title <大項名稱> 與第一個小項一起建立：task ${command} --group-title <大項> --title <小項> --criterion <完成條件> --next <下一步>（只建空大項才用 --group）`);
@@ -179,6 +204,26 @@ export function supersedePlan(state, { from, into, merge = [], move = [] }) {
   for (const id of overrides.keys()) if (!rows.some((row) => row.id === id)) fail("INVALID_COMMAND", `--merge／--move ${id} 必須是 --from 大項底下的未完成小項`);
   return { destination, sources, rows };
 }
+// Merges are written by hand far more often than through `item supersede`, and their conditions then live only in a next step
+// that the next run or the acceptance overwrites. These two find such a text; they only remind, they decide nothing.
+const MERGE_WORDS = /併[入進]/;
+export const saysMerged = (value) => typeof value === "string" && MERGE_WORDS.test(value);
+/**
+ * Copies the completion criteria of a merged leaf into the leaf that takes its work over, each naming where it came from.
+ * specRevision stays: raising it would turn the target's run in flight into history when it hands in.
+ */
+export function moveCriteria(source, target) {
+  if (target?.kind !== "leaf") fail("MERGE_TARGET", "--into 必須是接手這件事的小項（大項沒有完成條件）");
+  if (target.id === source.id) fail("MERGE_TARGET", "--into 不可是自己");
+  const name = target.titleFull ?? target.title;
+  if (["done", "cancelled"].includes(target.status)) fail("MERGE_TARGET", `「${name}」已${target.status === "done" ? "完成" : "取消"}，不能接手；先 task item reopen --id ${target.id} --reason <理由>，或換一個未結的小項`);
+  if (target.status === "review") fail("MERGE_TARGET", `「${name}」已交件等驗收，那份報告沒有涵蓋併進來的條件，一驗收就會漏掉；換一個還沒交件的小項，或先 task item reopen --id ${target.id} --reason <併入新的條件>`);
+  const key = (entry) => JSON.stringify([entry.criterion, entry.target, entry.verifier]);
+  const held = new Set(target.completionPolicy.map(key));
+  const added = (source.completionPolicy ?? []).filter((entry) => !held.has(key(entry)));
+  target.completionPolicy.push(...added.map((entry) => ({ ...entry, mergedFrom: entry.mergedFrom ?? { id: source.id, title: source.titleFull ?? source.title } })));
+  return added.length;
+}
 const itemData = (v, state) => ({
   kind: v.criterion ? "leaf" : "group", title: v.title, nextAction: v.next ?? "依完成條件執行", sourceRef: v.source ?? "README.md",
   order: v.order === undefined ? Math.max(-1, ...state.items.filter((item) => item.parentId === v.parent).map((item) => item.order)) + 1 : Number(v.order),
@@ -197,7 +242,8 @@ function answerOperations(v) {
   if (itemOps.includes("resume")) operations.push({ command: "item resume", data: { id: v.item, ...(v.next !== undefined ? { next: v.next } : {}) } });
   if (itemOps.includes("wait")) operations.push({ command: "item wait", data: { id: v.item, on: v["wait-on"], ...(v.next !== undefined ? { next: v.next } : {}) } });
   if (itemOps.includes("next")) operations.push({ command: "item update", data: { id: v.item, changes: { nextAction: v.next } } });
-  if (v.decision !== undefined) operations.push({ command: "decision record", data: { text: v.decision, sourceRef: `question:${v.id}`, ...(v.item ? { affectedItemIds: [v.item] } : {}) } });
+  if (v.decision !== undefined) operations.push({ command: "decision record", data: { text: v.decision, sourceRef: `question:${v.id}`, ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v["no-work"] !== undefined ? { noWork: v["no-work"] } : {}) } });
+  else if (v["no-work"] !== undefined) fail("INVALID_COMMAND", "--no-work 是決定的附註，要搭配 --decision <決定>");
   return operations.length ? { operations } : {};
 }
 
@@ -240,10 +286,11 @@ export function forkFlagEnvelope(operation, v, state) {
     case "report ack": return v.settled ? { data: { settled: true, ...(v.id ? { id: v.id } : {}) } } : null;
     case "report accept":
     case "report reject":
-      if (v.round === undefined && v.via === undefined) return null;
+      if (v.round === undefined && v.via === undefined && v.authorization === undefined) return null;
       if (v.round !== undefined && (operation === "report reject" || v.id !== undefined)) fail("INVALID_COMMAND", "--round 只搭配 report accept，且不與 --id 同用");
       if (v.expect !== undefined && v.round === undefined) fail("INVALID_COMMAND", "--expect 只搭配 --round");
-      return { data: { ...(v.id !== undefined ? { id: v.id } : {}), ...(v.round !== undefined ? { round: v.round } : {}), ...(v.expect !== undefined ? { expect: v.expect.split(",").filter(Boolean) } : {}), by: v.by, ...(v.reason !== undefined ? { reason: v.reason } : {}), ...(v.via !== undefined ? { via: v.via } : {}) } };
+      return { data: { ...(v.id !== undefined ? { id: v.id } : {}), ...(v.round !== undefined ? { round: v.round } : {}), ...(v.expect !== undefined ? { expect: v.expect.split(",").filter(Boolean) } : {}), by: v.by, ...(v.reason !== undefined ? { reason: v.reason } : {}), ...(v.via !== undefined ? { via: v.via } : {}), ...(v.authorization !== undefined ? { authorization: v.authorization } : {}) } };
+    case "item cancel": return v.into === undefined ? null : { data: { id: v.id, into: v.into, ...one("reason") } };
     case "item close": return { data: { id: v.id, evidence: v.evidence, ...(v.summary !== undefined ? { summary: v.summary } : {}) } };
     case "claim reconcile":
       if (!v.confirm === !v.void) fail("INVALID_COMMAND", "用法：task claim reconcile --id <claim> (--confirm --evidence <接手 transcript> | --void --authorization <授權 id> --reason <理由> | --void 結清無人接手的工作線交棒)");
@@ -253,9 +300,13 @@ export function forkFlagEnvelope(operation, v, state) {
     case "item regroup": return { data: {} };
     case "item supersede": return { data: { from: v.from ?? [], into: v.into, merge: v.merge ?? [], move: v.move ?? [] } };
     case "rename": return { data: { title: v.title } };
-    case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "question ask": return { data: { text: v.text, options: v.option ?? [], ...(v.recommend !== undefined ? { recommendation: v.recommend } : {}), ...(v.source !== undefined ? { sourceRef: v.source } : {}), ...(v.item ? { affectedItemIds: [...new Set([v.item].flat())] } : {}), ...(v.id ? { id: v.id } : {}),
+      ...(v.subject !== undefined ? { subject: v.subject } : {}), ...(v.situation !== undefined ? { situation: v.situation } : {}), ...(v.consequence !== undefined ? { consequences: v.consequence } : {}),
+      ...(v["if-unanswered"] !== undefined ? { ifUnanswered: v["if-unanswered"] } : {}), ...(v.menu ? { via: "menu" } : {}) } };
     case "question answer": return { data: { id: v.id, answer: v.answer, ...answerOperations(v) } };
-    case "decision record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [v.item] } : {}), ...(v.id ? { id: v.id } : {}) } };
+    case "question withdraw": return { data: { id: v.id, reason: v.reason } };
+    case "report withdraw": return { data: { id: v.id, reason: v.reason } };
+    case "decision record": return { data: { ...(v.sequence ? { sequence: v.sequence } : {}), ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...(v.supersedes ? { supersedes: v.supersedes } : {}), ...(v.item ? { affectedItemIds: [...new Set([v.item].flat())] } : {}), ...(v["no-work"] !== undefined ? { noWork: v["no-work"] } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "authorization record": return { data: { ...(v.at !== undefined ? { at: v.at } : {}), text: v.text, sourceRef: v.source, ...one("scope"), ...(v.expires !== undefined ? { expiresAt: v.expires } : {}), ...(v.id ? { id: v.id } : {}) } };
     case "authorization use": return { data: { id: v.id } };
     case "authorization revoke": return { data: { id: v.id, ...(v.reason !== undefined ? { reason: v.reason } : {}) } };
@@ -396,6 +447,31 @@ export function forkOperation(root, state, command, data, now) {
       return { title: state.title };
     }
     case "question ask": return askQuestion(state, data);
+    // A question nobody needs answered any more leaves 待決 with its reason; it is never counted as the owner's answer.
+    case "question withdraw": {
+      keys(data, ["id", "reason"]);
+      const question = find(state, "questions", text(data.id, "id"));
+      if (question.status !== "open") fail("QUESTION_CLOSED", `問題 ${question.id} 已${question.status === "answered" ? "回答" : "撤回"}`);
+      question.status = "withdrawn"; question.withdrawnReason = text(data.reason, "reason"); question.withdrawnAt = now;
+      return { id: question.id, status: question.status };
+    }
+    // The owner is being asked to verify a version that newer work is already replacing; it leaves their queue until the new one arrives.
+    case "report withdraw": {
+      keys(data, ["id", "reason"]);
+      const report = find(state, "reports", text(data.id, "id"));
+      const item = find(state, "items", report.itemId);
+      const reason = text(data.reason, "reason");
+      if (report.history || report.acceptance?.status !== "pending" || item.status !== "review" || item.review?.reportId !== report.id) fail("NOT_REVIEW", "報告不是目前待驗收交付");
+      const copied = item.review?.revisitAt;
+      report.acceptance = { status: "withdrawn", by: "總指揮", at: now, reason };
+      report.history = true;
+      report.ack = true;
+      item.status = "doing";
+      item.nextAction = "新版完成後再交驗收";
+      delete item.review;
+      if (copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
+      return { id: report.id };
+    }
     case "authorization record": {
       keys(data, ["id", "text", "sourceRef", "scope", "expiresAt", "supersedes", "affectedItemIds", "at"]);
       return add(state, "authorizations", { id: data.id ?? randomUUID(), text: text(data.text, "text"), sourceRef: text(data.sourceRef, "sourceRef"), scope: data.scope ?? "task", status: "active",
@@ -425,7 +501,7 @@ export function fitDisplay(value, max) {
   if (typeof value !== "string" || (displayWidth(value) <= max && !hasControl(value))) return { shown: value };
   return { shown: clipWidth(value, max), full: value };
 }
-const FULL_FIELDS = { items: [["title", DISPLAY_LIMITS.title], ["nextAction", DISPLAY_LIMITS.nextAction], ["waitingOn", DISPLAY_LIMITS.waitingOn]], lines: [["label", DISPLAY_LIMITS.label]], runs: [["label", DISPLAY_LIMITS.label]], reports: [["summary", DISPLAY_LIMITS.summary]], questions: [["text", DISPLAY_LIMITS.questionText]] };
+const FULL_FIELDS = { items: [["title", DISPLAY_LIMITS.title], ["nextAction", DISPLAY_LIMITS.nextAction], ["waitingOn", DISPLAY_LIMITS.waitingOn]], lines: [["label", DISPLAY_LIMITS.label]], runs: [["label", DISPLAY_LIMITS.label]], reports: [["summary", DISPLAY_LIMITS.summary]] };
 /** Sets `row[field]` to the panel copy of `value` and keeps the full wording only when it was cut. */
 export function putDisplay(row, field, value, max) {
   const { shown, full } = fitDisplay(value, max);
@@ -450,20 +526,55 @@ function putOptions(question, options) {
   if (fitted.some((entry) => entry.full !== undefined)) question.optionsFull = [...options];
   else delete question.optionsFull;
 }
+const CARD_KEYS = ["subject", "situation", "ifUnanswered"];
+const oneLineText = (value, name) => text(value, name).replace(/[\p{Cc}\p{Zl}\p{Zp}\u200b-\u200c\u200e-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/gu, " ").replace(/ {2,}/g, " ").trim();
+function questionDigest(state, question) {
+  if (!Array.isArray(question.affectedItemIds) || !question.affectedItemIds.length) return;
+  const scope = [...question.affectedItemIds].sort().map((id) => {
+    const item = find(state, "items", id);
+    const report = state.reports.findLast((entry) => entry.itemId === id && !entry.history && entry.attemptId === item.attemptId && entry.specRevision === item.specRevision);
+    return [id, item.attemptId, item.specRevision, item.titleFull ?? item.title, effectiveLineId(state, item), report?.id];
+  });
+  const options = question.optionsFull ?? question.options;
+  const { subject, situation, consequences, ifUnanswered, recommendation, via } = question;
+  const text = question.text.normalize("NFC").trim().replace(/[？?]$/, "");
+  return createHash("sha256").update(JSON.stringify({ scope, text, options, subject, situation, consequences, ifUnanswered, recommendation, via })).digest("hex");
+}
 function askQuestion(state, data) {
-  keys(data, ["id", "text", "options", "recommendation", "sourceRef", "affectedItemIds"]);
+  keys(data, ["id", "text", "options", "recommendation", "sourceRef", "affectedItemIds", "subject", "situation", "consequences", "ifUnanswered", "via"]);
   if (data.options !== undefined && !Array.isArray(data.options)) fail("INVALID_COMMAND", "options 必須是陣列");
+  if (data.consequences !== undefined && (!Array.isArray(data.consequences) || data.consequences.some((entry) => typeof entry !== "string"))) fail("INVALID_COMMAND", "consequences 必須是字串陣列");
+  if (data.via !== undefined && data.via !== "menu") fail("INVALID_COMMAND", "via 只接受 menu");
+  // Only the menu hook files a menu question, under its auq- id; --menu is not a way around the card rule.
+  if (data.via === "menu" && !String(data.id ?? "").startsWith("auq-")) fail("INVALID_COMMAND", "--menu 只給選單 hook 用（id 以 auq- 開頭）；一般題目照題目卡寫齊");
   // Asking again under the same id is a rewrite of that question, never a second copy.
   const existing = data.id === undefined ? null : state.questions.find((entry) => entry.id === data.id);
   if (existing && existing.status !== "open") fail("QUESTION_CLOSED", `問題 ${existing.id} 已${existing.status === "answered" ? "回答" : "撤回"}，不可重問；要問新的請換 id`);
-  const question = existing ?? { id: data.id ?? randomUUID(), status: "open" };
-  putDisplay(question, "text", text(data.text, "text"), DISPLAY_LIMITS.questionText);
+  const question = existing ? structuredClone(existing) : { id: data.id ?? randomUUID(), status: "open" };
+  // The whole wording is the text: nothing is clipped, so no later commander has only a fragment to rewrite from.
+  question.text = oneLineText(data.text, "text");
+  delete question.textFull;
   if (!existing || data.options !== undefined) putOptions(question, data.options ?? []);
   if (!existing || data.affectedItemIds !== undefined) question.affectedItemIds = data.affectedItemIds ?? [];
   for (const key of ["recommendation", "sourceRef"]) if (data[key] !== undefined) question[key] = data[key];
+  for (const key of CARD_KEYS) if (data[key] !== undefined) question[key] = oneLineText(data[key], key);
+  if (data.via !== undefined) question.via = data.via;
+  // New options without new consequences would pair the old consequences with options they were not written for.
+  if (data.consequences !== undefined) question.consequences = data.consequences.map((entry) => oneLineText(entry, "consequence"));
+  else if (existing && data.options !== undefined) delete question.consequences;
+  if (question.consequences !== undefined && question.consequences.length !== question.options.length) fail("INVALID_COMMAND", `--consequence 要和 --option 一樣多（現在 ${question.consequences.length} 個後果、${question.options.length} 個選項），照選項順序各寫一個`);
+  if (!question.options.length) delete question.consequences;
   // New options without a recommendation would leave the old one pointing at an option that is gone.
   if (existing && data.options !== undefined && data.recommendation === undefined) delete question.recommendation;
-  if (existing) return { id: question.id, reasked: true };
+  const refusal = cardRefusal(question);
+  if (refusal) fail("QUESTION_INCOMPLETE", refusal);
+  const digest = questionDigest(state, question);
+  if (digest) {
+    const answered = state.questions.findLast((entry) => entry.status === "answered" && entry.questionDigest === digest);
+    if (answered) fail("QUESTION_ANSWERED", `同一工作與版本已有答覆（${answered.id}），請核對原答覆；適用範圍有變請寫明差異`);
+    question.questionDigest = digest;
+  } else delete question.questionDigest;
+  if (existing) { Object.assign(existing, question); for (const key of Object.keys(existing)) if (!(key in question)) delete existing[key]; return { id: question.id, reasked: true }; }
   return add(state, "questions", question);
 }
 

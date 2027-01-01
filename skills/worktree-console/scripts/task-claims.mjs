@@ -140,10 +140,14 @@ export async function handoffTask(root, request, host) {
 
 const TAKEOVER_HEAD = "接手交棒：";
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
-function promptText(entry) {
+// A long instruction can arrive as a paste: the transcript then stores it inside <pasted_content id="…">…</pasted_content id="…">
+// (a handoff was once refused for this). The check reads what was delivered, without the wrapper.
+const PASTED = /^\s*<pasted_content\b[^>]*>\n?([\s\S]*?)\n?<\/pasted_content\b[^>]*>([\s\S]*)$/;
+export function promptText(entry) {
   const content = entry.message?.content;
-  if (typeof content === "string") return content;
-  return Array.isArray(content) ? content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") : "";
+  const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") : "";
+  const pasted = PASTED.exec(text);
+  return pasted ? `${pasted[1]}${pasted[2].trim() ? `\n\n${pasted[2].trim()}` : ""}` : text;
 }
 // The host may deliver text typed meanwhile in the same message, after a blank line; the recorded hash then covers a prefix.
 function promptHashMatch(text, hash) {
@@ -153,6 +157,12 @@ function promptHashMatch(text, hash) {
     if ([text.slice(0, at), text.slice(0, at).trim()].some((value) => sha256(value) === hash)) return "prefix";
   }
   return "mismatch";
+}
+const DELIVERED = new Set(["exact", "prefix"]);
+/** A real user turn carries the instruction: verbatim, inside a paste wrapper, or followed by text typed meanwhile. */
+export function deliveredInstruction(entries, instruction) {
+  const hash = sha256(instruction.trim());
+  return entries.some((entry) => entry.type === "user" && !entry.isMeta && DELIVERED.has(promptHashMatch(promptText(entry), hash)));
 }
 function goalSent(text, hash) {
   const sent = text.match(/^\s*\/goal\s+([\s\S]*)$/) ?? text.match(/<command-name>\/goal<\/command-name>[\s\S]*?<command-args>([\s\S]*?)<\/command-args>/);
@@ -169,9 +179,11 @@ function confirmFromTranscript(claim, chain, evidence, now, actor) {
   const requestedAt = claim.handoffRequest?.requestedAt;
   const prompt = prompts.find((entry) => {
     const text = promptText(entry).trim();
-    return text.startsWith(TAKEOVER_HEAD) && text.includes(claim.owner.id) && entry.sessionId !== claim.owner.id && Date.parse(entry.timestamp) >= Date.parse(requestedAt);
+    // An afterNote hook may rename the note, so the prompt need not name the source session; the recorded hash then proves it.
+    const ours = text.includes(claim.owner.id) || DELIVERED.has(promptHashMatch(promptText(entry), claim.hostIds?.promptHash));
+    return text.startsWith(TAKEOVER_HEAD) && ours && entry.sessionId !== claim.owner.id && Date.parse(entry.timestamp) >= Date.parse(requestedAt);
   });
-  if (!prompt) fail("CLAIM_EVIDENCE", `transcript 裡沒有 ${requestedAt ?? "交棒請求"} 之後、由別的 session 收到並提到來源 session ${claim.owner.id} 的接手交棒指令`);
+  if (!prompt) fail("CLAIM_EVIDENCE", `transcript 裡沒有 ${requestedAt ?? "交棒請求"} 之後、由別的 session 收到並提到來源 session ${claim.owner.id}（或與原指令相同）的接手交棒指令`);
   const successor = { host: claim.owner.host, id: prompt.sessionId };
   if (chain.some((entry) => sameIdentity(entry.owner, successor) || sameIdentity(entry.successor, successor))) fail("CLAIM_EVIDENCE", `transcript 的 session ${successor.id} 已在此交棒鏈上，不是這一代的接手者`);
   if (claim.successor && !sameIdentity(claim.successor, successor)) fail("SUCCESSOR_CONFLICT", `claim 已記錄接手 session ${claim.successor.id}，transcript 是 ${successor.id}`);

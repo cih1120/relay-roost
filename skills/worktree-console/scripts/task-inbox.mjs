@@ -121,6 +121,17 @@ export function inboxHold(manager, handle) {
   return state && !FREE_STATES.has(state) ? state : null;
 }
 
+/**
+ * While the owner is away one wake should carry a batch: routine reports wait until the oldest has waited `interval`
+ * (`WATCH_AWAY_DIGEST_MS`, 10 minutes). An urgent one (`notify --urgent`, a run anomaly) releases the whole batch at once,
+ * and so does a time that cannot be read, so nothing waits forever.
+ */
+export function awayHold(pending, { away, now = Date.now(), interval = Number(process.env.WATCH_AWAY_DIGEST_MS || 10 * 60_000) }) {
+  if (!away || pending.length === 0 || pending.some((message) => message.urgent)) return false;
+  const oldest = Math.min(...pending.map((message) => Date.parse(message.createdAt)));
+  return Number.isFinite(oldest) && now - oldest < interval;
+}
+
 // Only a live watcher hands reports over; one whose pid now belongs to another process does not count.
 function watcherRunning(keys) {
   return keys.some((key) => {
@@ -137,17 +148,17 @@ export function storeNotice(task, { id, line, text }) {
   if (!release) return;
   try {
     const file = path.join(inboxDir(task), `${id}.json`);
-    if (!readMessage(file)) writeAtomic(file, { id, line, text, report: null, from: { pane: null, session: null }, createdAt: new Date().toISOString(), delivered: null });
+    if (!readMessage(file)) writeAtomic(file, { id, line, text, report: null, urgent: true, from: { pane: null, session: null }, createdAt: new Date().toISOString(), delivered: null });
   } finally { release(); }
 }
 
 /** `console.mjs notify`: only stores the report; the commander's watcher hands it over once that pane is idle. Only an explicit `--id` makes a resend the same message. */
-export function notify({ dir, line, text, report, id }, env = process.env) {
+export function notify({ dir, line, text, report, id, urgent }, env = process.env) {
   // A notes folder whose README points at the state folder stands for that state folder.
   const task = dir ? real(taskIdentity(real(dir) ?? dir, env)) : null;
   const reason = task ? taskFolderReason(task) : "找不到任務資料夾";
   if (reason) { console.log(`notify 失敗：${reason}`); return 1; }
-  if (!line?.trim() || !text?.trim()) { console.log("用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>]"); return 1; }
+  if (!line?.trim() || !text?.trim()) { console.log("用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>] [--urgent]"); return 1; }
   if (id !== undefined && !/^[\w-]+$/.test(id)) { console.log("notify 失敗：--id 只能用英數字、底線與連字號"); return 1; }
   const messageId = id ?? `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
   const file = path.join(inboxDir(task), `${messageId}.json`);
@@ -160,7 +171,7 @@ export function notify({ dir, line, text, report, id }, env = process.env) {
     let message = readMessage(file);
     if (message?.delivered) { console.log(`已送達過（${message.delivered.at}，${message.delivered.pane ?? message.delivered.via}）`); return 0; }
     try {
-      message ??= { id: messageId, line, text, report: report ?? null, from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null };
+      message ??= { id: messageId, line, text, report: report ?? null, ...(urgent ? { urgent: true } : {}), from: { pane: env.HERDR_PANE_ID ?? null, session: env.CLAUDE_CODE_SESSION_ID ?? null }, createdAt: new Date().toISOString(), delivered: null };
       writeAtomic(file, message);
     } catch (error) { console.log(`notify 失敗：寫不進任務收件匣（${error.message}）`); return 1; }
     // Typed in by a version that still prompted the commander: a rerun only confirms, and the watcher hands over the rest.

@@ -2,34 +2,33 @@ import "./fixtures/isolate-env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, read, cardFlags } from "./fixtures/task-cli.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
 import { renderDigest } from "../skills/worktree-console/scripts/task-digest.mjs";
 import { pruneFullText } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
 
-const LONG_QUESTION = "展示頁要先改作品集的文字，還是先修總指揮面板上看不懂的代號說明";
-const LONG_OPTION = "先改作品集 zoom-out-ux 展示頁的全部文字";
+const LONG_QUESTION = "展示頁要先改商品頁的文字，還是先修總指揮面板上看不懂的代號說明";
+const LONG_OPTION = "先改商品頁 landing-demo 展示頁的全部文字";
 const LONG_NEXT = "等 Morgan 選 A 或 B，再派 Codex 改 skill、sync 並 commit";
 
-test("question ask keeps the full wording and clips only the panel row", (t) => {
+test("question ask stores the question text whole and clips only the options", (t) => {
   const task = makeTask(t);
-  const asked = cli(task, ["question", "ask", "--id", "q1", "--text", LONG_QUESTION, "--option", LONG_OPTION, "--option", "總指揮面板", "--recommend", LONG_OPTION]);
+  const asked = cli(task, ["question", "ask", "--id", "q1", "--text", LONG_QUESTION, "--option", LONG_OPTION, "--option", "總指揮面板", "--recommend", LONG_OPTION, ...cardFlags(2)]);
   assert.equal(asked.status, 0, asked.stdout + asked.stderr);
   const question = task.state().questions[0];
-  assert.ok(displayWidth(question.text) <= DISPLAY_LIMITS.questionText);
-  assert.ok(question.text.endsWith("…"));
-  assert.equal(question.textFull, LONG_QUESTION);
+  assert.equal(question.text, LONG_QUESTION);
+  assert.equal(question.textFull, undefined);
   assert.ok(displayWidth(question.options[0]) <= DISPLAY_LIMITS.option);
   assert.deepEqual(question.optionsFull, [LONG_OPTION, "總指揮面板"]);
   const pending = read(path.join(task.root, "pending-owner.md"));
-  assert.match(pending, new RegExp(`${LONG_QUESTION}（q1）`));
+  assert.match(pending, new RegExp(`【要你決定】測試事項：${LONG_QUESTION}`));
   assert.match(pending, new RegExp(LONG_OPTION));
 });
 
 test("a short question stores no full-text copy", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段", "--option", "登入"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段", "--option", "登入", ...cardFlags(1)]).status, 0);
   const question = task.state().questions[0];
   assert.equal(question.textFull, undefined);
   assert.equal(question.optionsFull, undefined);
@@ -92,7 +91,7 @@ test("長大項、工作線標籤與 run 標籤保留 Full", (t) => {
   const group = task.state().items.find((entry) => entry.id === added.json.result.groupId);
   assert.ok(displayWidth(group.title) <= DISPLAY_LIMITS.title);
   assert.equal(group.titleFull, groupTitle);
-  const lineLabel = "作品集重新設計工作線".repeat(2);
+  const lineLabel = "商品頁重新設計工作線".repeat(2);
   assert.equal(cli(task, ["line", "add", "--id", "line-long", "--label", lineLabel]).status, 0);
   assert.equal(task.state().lines[0].labelFull, lineLabel);
   assert.equal(cli(task, ["item", "update", "--id", "leaf-b", "--line", "line-long"]).status, 0);
@@ -112,8 +111,8 @@ test("長大項、工作線標籤與 run 標籤保留 Full", (t) => {
 
 test("question ask with an open question's id rewrites that question instead of adding one", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "G10 要怎麼處理", "--option", "A"]).status, 0);
-  const again = cli(task, ["question", "ask", "--id", "q1", "--text", "作品頁的連結色要沿用舊色嗎", "--option", "沿用", "--option", "改新色"]);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "G10 要怎麼處理", "--option", "A", ...cardFlags(1)]).status, 0);
+  const again = cli(task, ["question", "ask", "--id", "q1", "--text", "作品頁的連結色要沿用舊色嗎", "--option", "沿用", "--option", "改新色", ...cardFlags(2)]);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.equal(again.json.result.reasked, true);
   const questions = task.state().questions;
@@ -123,10 +122,10 @@ test("question ask with an open question's id rewrites that question instead of 
 
 test("question ask with an answered question's id is refused", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段", ...cardFlags(0)]).status, 0);
   assert.equal(cli(task, ["question", "answer", "--id", "q1", "--answer", "登入"]).status, 0);
   const before = task.state();
-  const again = cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段"]);
+  const again = cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段", ...cardFlags(0)]);
   assert.equal(again.status, 1);
   assert.equal(again.json.code, "QUESTION_CLOSED");
   assert.deepEqual(task.state(), before);
@@ -134,7 +133,7 @@ test("question ask with an answered question's id is refused", (t) => {
 
 test("task read through a pipe prints the whole state, past 64 KiB", (t) => {
   const task = makeTask(t);
-  for (let i = 0; i < 40; i++) assert.equal(cli(task, ["question", "ask", "--id", `q${i}`, "--text", `第 ${i} 題`, "--source", "長來源".repeat(400)]).status, 0);
+  for (let i = 0; i < 40; i++) assert.equal(cli(task, ["question", "ask", "--id", `q${i}`, "--text", `第 ${i} 題`, "--source", "長來源".repeat(400), ...cardFlags(0)]).status, 0);
   const result = cli(task, ["read"]);
   assert.ok(result.stdout.length > 65536, `stdout only ${result.stdout.length} bytes`);
   assert.equal(result.status, 0);
@@ -143,15 +142,15 @@ test("task read through a pipe prints the whole state, past 64 KiB", (t) => {
 
 test("re-asking with new options drops a recommendation that named the old ones", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "A", "--option", "B", "--recommend", "A"]).status, 0);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "C", "--option", "D"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "A", "--option", "B", "--recommend", "A", ...cardFlags(2)]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "先做哪個", "--option", "C", "--option", "D", ...cardFlags(2)]).status, 0);
   assert.equal(task.state().questions[0].recommendation, undefined);
 });
 
-test("a short text with a zero-width mark is stored cleaned with the original kept", (t) => {
+test("a text with a zero-width mark is stored cleaned, with no second copy", (t) => {
   const task = makeTask(t);
-  const result = cli(task, ["question", "ask", "--id", "q1", "--text", "先做\u200b哪個"]);
+  const result = cli(task, ["question", "ask", "--id", "q1", "--text", "先做\u200b哪個", ...cardFlags(0)]);
   assert.equal(result.status, 0, result.stdout);
   const question = task.state().questions[0];
-  assert.deepEqual([question.text, question.textFull], ["先做 哪個", "先做\u200b哪個"]);
+  assert.deepEqual([question.text, question.textFull], ["先做 哪個", undefined]);
 });

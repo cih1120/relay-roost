@@ -18,7 +18,6 @@ const fields = [
   ["$.items[0].waitingOn", 26, s => s.items[0], "waitingOn"],
   ["$.reports[0].outcome", 22, s => s.reports[0], "outcome"],
   ["$.decisions[0].text", 60, s => s.decisions[0], "text"],
-  ["$.questions[0].text", 28, s => s.questions[0], "text"],
   ["$.questions[0].options[0]", 24, s => s.questions[0].options, 0],
   ["$.claims[0].handoffRequest.reason", 28, s => (s.claims[0].handoffRequest = { id: "交接", requestedAt: s.updatedAt, sourceGeneration: 1 }), "reason"],
 ];
@@ -41,6 +40,16 @@ for (const [field, max, row, key] of fields) {
     }
   });
 }
+test("欄位 $.questions[0].text 與名片欄位沒有寬度上限，仍拒絕控制字元", () => {
+  for (const key of ["text", "subject", "situation", "ifUnanswered"]) {
+    const s = fixture(); s.questions[0][key] = "中".repeat(80);
+    assert.deepEqual(validateTaskState(s), { ok: true, errors: [] }, key);
+    s.questions[0][key] = "甲\n乙";
+    assert.ok(validateTaskState(s).errors.some(e => e.path === `$.questions[0].${key}` && e.code === "invalid_display_text"), key);
+  }
+  const s = fixture(); s.questions[0].consequences = ["選甲會怎樣"];
+  assert.ok(validateTaskState(s).errors.some(e => e.path === "$.questions[0].consequences" && e.code === "length_mismatch"));
+});
 test("字寬以完整 emoji 與結合字素計算，模糊寬度符號維持一格", () => {
   for (const [text, width] of [["👩‍💻", 2], ["👨‍👩‍👧‍👦", 2], ["🇹🇼", 2], ["👍🏽", 2], ["1️⃣", 2], ["e\u0301", 1], ["\u0301", 0], ["𠀀", 2], ["Ａ", 2], ["★◆✳…", 4]]) assert.equal(displayWidth(text), width, text);
   const s = fixture(); s.title = "👩‍💻".repeat(15);

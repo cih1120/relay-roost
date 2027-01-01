@@ -6,9 +6,12 @@ export const RUN_MODES = Object.freeze(["independent", "session-bound"]);
 export const RUN_STATUSES = Object.freeze(["running", "unknown", "interrupted", "completed", "aborted"]);
 export const TERMINAL_RUN_STATUSES = Object.freeze(["completed", "aborted"]);
 export const AUTHORIZATION_STATUSES = Object.freeze(["active", "used", "revoked"]);
-/** Panel cell limits; the ask-panel hook and the CLI clip against the same numbers. */
-export const DISPLAY_LIMITS = Object.freeze({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, summary: 22, questionText: 28, reason: 28, launchLabel: 12, option: 24, decisionText: 60 });
-const FIELD_LIMITS = { ...DISPLAY_LIMITS, text: DISPLAY_LIMITS.questionText };
+/**
+ * Panel cell limits; the ask-panel hook and the CLI clip against the same numbers. A question's text has none: it is read as a
+ * whole card (question-card.mjs), and the panel row cuts it where the row ends.
+ */
+export const DISPLAY_LIMITS = Object.freeze({ title: 30, label: 12, nextAction: 26, waitingOn: 26, outcome: 22, summary: 22, reason: 28, launchLabel: 12, option: 24, decisionText: 60 });
+const FIELD_LIMITS = DISPLAY_LIMITS;
 
 export function validateTaskState(state) {
   return validateCore(state, {
@@ -19,8 +22,14 @@ export function validateTaskState(state) {
       const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   each("questions", (question, path) => {
     for (const key of ["recommendation", "sourceRef"]) if (question[key] !== undefined) string(question[key], `${path}.${key}`);
-    displayText(question.text, `${path}.text`, 28);
-    array(question.options, `${path}.options`).forEach((option, i) => displayText(option, `${path}.options[${i}]`, 24));
+    displayText(question.text, `${path}.text`);
+    array(question.options, `${path}.options`).forEach((option, i) => displayText(option, `${path}.options[${i}]`));
+    for (const key of ["subject", "situation", "ifUnanswered"]) if (question[key] !== undefined) displayText(question[key], `${path}.${key}`);
+    if (question.via !== undefined) enumValue(question.via, `${path}.via`, ["menu"]);
+    if (question.consequences !== undefined) {
+      array(question.consequences, `${path}.consequences`).forEach((entry, i) => displayText(entry, `${path}.consequences[${i}]`));
+      if (Array.isArray(question.consequences) && Array.isArray(question.options) && question.consequences.length !== question.options.length) error(`${path}.consequences`, "length_mismatch", "後果數必須與選項數相同");
+    }
     if (question.textFull !== undefined) string(question.textFull, `${path}.textFull`);
     if (question.optionsFull !== undefined) {
       strings(question.optionsFull, `${path}.optionsFull`);
@@ -29,14 +38,24 @@ export function validateTaskState(state) {
     enumValue(question.status, `${path}.status`, QUESTION_STATUSES);
     references(question.affectedItemIds, `${path}.affectedItemIds`, "items");
     if (question.status === "answered" || question.answer !== undefined) string(question.answer, `${path}.answer`);
+    if (question.status === "withdrawn" && question.withdrawnReason !== undefined) string(question.withdrawnReason, `${path}.withdrawnReason`);
+    if (question.withdrawnAt !== undefined) time(question.withdrawnAt, `${path}.withdrawnAt`);
   });
   for (const name of ["decisions", "authorizations"]) each(name, (entry, path) => {
     for (const key of ["text", "sourceRef"]) string(entry[key], `${path}.${key}`);
     if (name === "decisions") displayText(entry.text, `${path}.text`, 60);
+    if (entry.noWork !== undefined) string(entry.noWork, `${path}.noWork`);
     time(entry.decidedAt, `${path}.decidedAt`);
     references(entry.supersedes, `${path}.supersedes`, name);
     if (Array.isArray(entry.supersedes) && entry.supersedes.includes(entry.id)) error(`${path}.supersedes`, "self_reference", "不可取代自己");
     references(entry.affectedItemIds, `${path}.affectedItemIds`, "items");
+    if (name === "decisions" && entry.sequence !== undefined) {
+      const steps = entry.sequence;
+      if (!Array.isArray(steps) || !steps.length || steps.length !== entry.affectedItemIds?.length ||
+          steps.some((step, i) => !step || step.id !== entry.affectedItemIds[i] || !step.attemptId || !Number.isInteger(step.specRevision)) ||
+          new Set(steps.map(step => step.id)).size !== steps.length)
+        error(`${path}.sequence`, "invalid_sequence", "排程須對應不重複的工作及版本");
+    }
     if (name === "authorizations") {
       string(entry.scope, `${path}.scope`);
       if (entry.status !== undefined) enumValue(entry.status, `${path}.status`, AUTHORIZATION_STATUSES);

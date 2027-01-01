@@ -322,3 +322,13 @@ test('Herdr 建立或綁定任務不改全域選取：非 Herdr 選 A 後，pane
   assert.equal(read.status, 0, read.stdout + read.stderr);
   assert.equal(JSON.parse(read.stdout).state.taskId, readTask(s.root).taskId);
 });
+
+test('已綁任務目錄暫時讀不到，不回報成解除綁定，恢復後可重新讀取', t => {
+  const s = scenario(0); t.after(s.cleanup);
+  const offline = path.join(s.home, 'offline');
+  fs.renameSync(s.root, offline);
+  const payload = JSON.parse(s.cli('focus'));
+  assert.equal(payload.taskReadFailed, s.after.taskBoard.key);
+  fs.renameSync(offline, s.root);
+  assert.equal(s.focus().taskId, s.after.taskBoard.taskId);
+});

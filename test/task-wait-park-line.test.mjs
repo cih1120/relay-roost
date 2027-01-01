@@ -24,10 +24,10 @@ test("item wait records who it waits on and resume restores the earlier status a
 test("waiting twice keeps the status from before the first wait", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["item", "wait", "--id", "leaf-a", "--on", "總指揮"]).status, 0);
-  assert.equal(cli(task, ["item", "wait", "--id", "leaf-a", "--on", "Morgan", "--next", "等她回覆版面"]).status, 0);
-  assert.equal(item(task, "leaf-a").nextAction, "等她回覆版面");
-  assert.equal(cli(task, ["item", "resume", "--id", "leaf-a", "--next", "照她選的做"]).status, 0);
-  assert.deepEqual([item(task, "leaf-a").status, item(task, "leaf-a").nextAction], ["queued", "照她選的做"]);
+  assert.equal(cli(task, ["item", "wait", "--id", "leaf-a", "--on", "Morgan", "--next", "等本人回覆版面"]).status, 0);
+  assert.equal(item(task, "leaf-a").nextAction, "等本人回覆版面");
+  assert.equal(cli(task, ["item", "resume", "--id", "leaf-a", "--next", "照選定的做"]).status, 0);
+  assert.deepEqual([item(task, "leaf-a").status, item(task, "leaf-a").nextAction], ["queued", "照選定的做"]);
 });
 
 test("item park keeps the full reason and resume brings the item back", (t) => {

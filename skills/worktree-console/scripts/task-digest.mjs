@@ -62,8 +62,8 @@ function alertRows(state, now, presence) {
   const items = list(state.items);
   const titleOf = (id) => items.find((item) => item.id === id)?.title ?? id;
   const rows = [];
-  if (presence?.offline) {
-    rows.push(row("presence", `[離線] ${ownerName()} 離線（自 ${presence.since ?? "不明"}${presence.reason ? `，${presence.reason}` : ""}）${presence.noHandoff ? "，不交接" : ""}；不問本人、不開選單，對外動作仍等本人`));
+  if (presence?.away) {
+    rows.push(row("presence", `[離座] ${ownerName()} 離座（自 ${presence.since ?? "不明"}${presence.reason ? `，${presence.reason}` : ""}）${presence.noHandoff ? "，不交接" : ""}；工作照跑，不問本人、不報狀況，對外動作仍等本人`));
   } else if (presence?.noHandoff) {
     rows.push(row("presence", "[不交接] 自動交棒暫停：只寫交棒說明、不開接班對話"));
   }

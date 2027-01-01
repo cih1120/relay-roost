@@ -6,6 +6,7 @@ import { lineRows } from "./task-fork-lines.mjs";
 import { runAlerts } from "./task-runs.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 import { ownerName, PENDING_FILE, LEGACY_PENDING_FILE } from "./owner-name.mjs";
+import { questionCard } from "./question-card.mjs";
 const line = (value) => String(value).replace(/[\r\n]/g, " ");
 export function forkTaskStateView(state) {
   return { ...taskStateView(state), runAlerts: runAlerts(state) };
@@ -69,8 +70,11 @@ export function generateTaskViews(root, state, fault = () => {}) {
   const alerts = runAlerts(state);
   const boardPrefix = linesSection(state) + (alerts.length ? "## 執行異常\n\n" + alerts.map((run) => `- ! ${line(run.title)}：${run.status === "interrupted" ? "執行中斷" : "外派查不到"}；下一步：${line(run.nextAction)}`).join("\n") + "\n\n" : "");
   const settings = viewSettings(root, state, errors);
-  const pending = `# ${settings.pendingTitle}\n\n` + state.questions.filter((question) => question.status === "open").map((question) => `- ${line(question.textFull ?? question.text)}（${line(question.id)}）`
-    + (question.options.length ? `\n  選項：${(question.optionsFull ?? question.options).map(line).join(" / ")}` : "") + (question.recommendation ? `\n  建議：${line(question.recommendation)}` : "")).join("\n") + "\n";
+  // The same card 「狀況」 and the panel print; ids stay in task-state.json for the commander.
+  const pending = `# ${settings.pendingTitle}\n\n` + state.questions.filter((question) => question.status === "open").map((question) => {
+    const [head, ...rest] = questionCard(question).map(line);
+    return [`- ${head}`, ...rest.map((row) => `  ${row}`)].join("\n");
+  }).join("\n") + "\n";
   const { current, supersededCount } = decisionsInForce(state);
   const decisions = `# ${settings.decisionsTitle}\n\n` + current.map((decision) => `- ${line(decision.text)} — ${dayIn(state, decision.decidedAt)}；來源 ${line(decision.sourceRef)}`).join("\n") + "\n"
     + (supersededCount ? `\n另有 ${supersededCount} 項已被取代（正本保留）。\n` : "") + authorizationsSection(state);

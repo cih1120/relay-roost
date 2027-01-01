@@ -3,11 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { makeTask, cli } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, cardFlags } from "./fixtures/task-cli.mjs";
 
 function asked(t) {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "版面先做哪個", "--item", "leaf-a"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "版面先做哪個", "--item", "leaf-a", ...cardFlags(0)]).status, 0);
   return task;
 }
 const item = (task, id) => task.state().items.find((entry) => entry.id === id);

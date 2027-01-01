@@ -13,7 +13,7 @@ import { PENDING_FILE } from "./owner-name.mjs";
 export const taskHome = (env = process.env) => tasksDirectory(env);
 const inside = (root, file) => file.startsWith(root + path.sep);
 function identity(env) {
-  if (!env.HERDR_PANE_ID) throw new Error("任務模式需要 herdr，請在 herdr 分頁執行。");
+  if (!env.HERDR_PANE_ID) throw new Error("任務模式需要 herdr 或 Rex，請在 herdr 或 Rex 分頁執行。");
   if (!path.isAbsolute(env.HERDR_SOCKET_PATH || "")) throw new Error("無法確認 herdr socket 路徑。");
   return [env.HERDR_SOCKET_PATH, env.HERDR_SESSION ?? "", env.HERDR_PANE_ID];
 }
@@ -43,14 +43,19 @@ export function taskBoardIntro(scope, env = process.env) {
 }
 export function bindTask(folder, env = process.env) {
   identity(env);
+  return bindPane(env.HERDR_PANE_ID, folder, { env, workspaceId: env.HERDR_WORKSPACE_ID ?? "", sessionId: env.CLAUDE_CODE_SESSION_ID || null });
+}
+export function bindPane(handle, folder, { env = process.env, workspaceId = "", sessionId = null } = {}) {
+  if (!handle || !/^\S+:\S+$/.test(handle)) throw new Error("無法確認要綁定的分頁代號。");
+  if (!path.isAbsolute(env.HERDR_SOCKET_PATH || "")) throw new Error("無法確認 herdr socket 路徑。");
   const task = fs.realpathSync(folder);
   const reason = taskFolderReason(task);
   if (reason) throw new Error(reason);
-  const file = ownFile(env);
+  const file = path.join(scopePaths(env).registry, herdrKey([env.HERDR_SOCKET_PATH, env.HERDR_SESSION ?? "", handle]) + ".json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(temp, JSON.stringify({ host: "herdr", handle: env.HERDR_PANE_ID, scope: { socket_path: env.HERDR_SOCKET_PATH, session: env.HERDR_SESSION ?? "" }, task, workspace_id: env.HERDR_WORKSPACE_ID ?? "", session_id: env.CLAUDE_CODE_SESSION_ID || null, at: Date.now() / 1000 }) + "\n", { flag: "wx" });
+    fs.writeFileSync(temp, JSON.stringify({ host: "herdr", handle, scope: { socket_path: env.HERDR_SOCKET_PATH, session: env.HERDR_SESSION ?? "" }, task, workspace_id: workspaceId, session_id: sessionId, at: Date.now() / 1000 }) + "\n", { flag: "wx" });
     fs.renameSync(temp, file);
   } finally { fs.rmSync(temp, { force: true }); }
   return task;

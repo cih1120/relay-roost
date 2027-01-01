@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { makeTask, consoleScript } from "./fixtures/task-cli.mjs";
-import { ackInbox, claimInbox, claimMessage, inboxHold, pendingInbox } from "../skills/worktree-console/scripts/task-inbox.mjs";
+import { ackInbox, awayHold, claimInbox, claimMessage, inboxHold, pendingInbox, storeNotice } from "../skills/worktree-console/scripts/task-inbox.mjs";
 import { processStamp, scopeStatePath } from "../skills/worktree-console/scripts/commander-scope.mjs";
 
 const inboxModule = fileURLToPath(new URL("../skills/worktree-console/scripts/task-inbox.mjs", import.meta.url));
@@ -300,4 +300,25 @@ test("the watcher holds a report for a working, blocked or unreadable commander 
   for (const state of ["working", "blocked", "anomaly"]) assert.equal(inboxHold(manager(state), "w1:p9"), state);
   for (const state of ["done", "idle", null]) assert.equal(inboxHold(manager(state), "w1:p9"), null, String(state));
   assert.equal(inboxHold(manager("working"), null), null, "no pane of its own");
+});
+
+test("away batching: routine reports wait the interval from the oldest, an urgent one or an unreadable time releases them, and a present owner never waits", () => {
+  const now = Date.parse("2026-12-08T05:20:00Z");
+  const at = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  const interval = 10 * 60_000;
+  assert.equal(awayHold([{ createdAt: at(9) }, { createdAt: at(1) }], { away: true, now, interval }), true);
+  assert.equal(awayHold([{ createdAt: at(10) }, { createdAt: at(1) }], { away: true, now, interval }), false);
+  assert.equal(awayHold([{ createdAt: at(1) }, { createdAt: at(0), urgent: true }], { away: true, now, interval }), false);
+  assert.equal(awayHold([{ createdAt: "not a time" }], { away: true, now, interval }), false);
+  assert.equal(awayHold([{ createdAt: at(1) }], { away: false, now, interval }), false);
+  assert.equal(awayHold([], { away: true, now, interval }), false);
+});
+
+test("notify --urgent marks the stored report urgent; a run anomaly notice is always urgent", (t) => {
+  const w = world(t);
+  assert.equal(w.notify(...REPORT, "--urgent").status, 0);
+  assert.equal(w.messages()[0].urgent, true);
+  const other = world(t);
+  storeNotice(other.task.root, { id: "run-x", line: "run 異常", text: "工作 x｜執行中斷" });
+  assert.equal(other.messages()[0].urgent, true);
 });

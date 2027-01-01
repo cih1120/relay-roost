@@ -4,7 +4,7 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, read, cardFlags } from "./fixtures/task-cli.mjs";
 
 function setup(t) {
   const task = makeTask(t);
@@ -17,7 +17,7 @@ test("notes-sync writes panel-status.md with the revision header and full questi
   const { task, file, sync } = setup(t);
   const text = "這是一個必須保留完整內容而不能只顯示面板截短文字的問題，請選擇下一步。";
   const option = "完整保留這個很長很長而且不能截斷的選項內容";
-  const asked = cli(task, ["question", "ask", "--id", "question-full", "--text", text, "--option", option, "--recommend", option]);
+  const asked = cli(task, ["question", "ask", "--id", "question-full", "--text", text, "--option", option, "--recommend", option, ...cardFlags(1)]);
   assert.equal(asked.status, 0, asked.stdout);
   const result = sync();
   assert.equal(result.status, 0, result.stdout);

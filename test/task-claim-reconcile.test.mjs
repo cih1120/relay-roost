@@ -66,6 +66,19 @@ test("--confirm reports an exact hash match, and a text match without the hash",
   }
 });
 
+test("--confirm reads an instruction delivered as a paste, wrapped in <pasted_content>", (t) => {
+  // Shape of a pasted prompt: two newlines, the wrapper with an id on both tags, the source session only inside the notes path.
+  const task = pendingClaim(t);
+  const evidence = transcript(task, [[`\n\n<pasted_content id="38f9">\n${instruction(task)}\n</pasted_content id="38f9">\n`]]);
+  const result = reconcile(task, ["--confirm", "--evidence", evidence]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual([claim(task).phase, claim(task).successor], ["confirmed", { host: "herdr", id: SUCCESSOR }]);
+  assert.equal(claim(task).reconciled.match.hash, "exact");
+  const other = pendingClaim(t);
+  const wrongSource = transcript(other, [[`<pasted_content id="1">\n接手交棒：先完整讀 /notes/someone-else.md\n</pasted_content id="1">`]]);
+  assert.equal(reconcile(other, ["--confirm", "--evidence", wrongSource]).json.code, "CLAIM_EVIDENCE", "a pasted instruction for another source still does not count");
+});
+
 test("--confirm refuses evidence that does not show this handoff, leaving the state unchanged", (t) => {
   const task = pendingClaim(t);
   const file = path.join(task.root, "task-state.json");

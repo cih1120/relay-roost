@@ -1,11 +1,14 @@
 import fs from "node:fs";
+import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
-import { coreTaskMain } from "./task-core-cli.mjs";
+import { coreTaskMain, flagCommand, CORE_FLAG_OPTIONS } from "./task-core-cli.mjs";
+import { wordingWarnings } from "./question-wording.mjs";
+import { withSourceRef, SOURCE_REF_COMMANDS } from "./owner-source.mjs";
 import { DIGEST_COMMANDS } from "./task-digest.mjs";
 import { OUTWARD_COMMANDS } from "./task-outward.mjs";
 import { RECONCILE_COMMANDS } from "./task-reconcile.mjs";
 import { ARCHIVE_COMMANDS, refuseArchivedAnswer } from "./task-archive.mjs";
-import { atomicWrite, writeIfChanged, taskPath, commitTask, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
+import { atomicWrite, writeIfChanged, readSmallFile, taskPath, commitTask, commitTaskBatch, withTaskLock, readTask, checked, fail } from "./task-store.mjs";
 import { evaluateCompletion, propagateCompletion, currentReport, settleReports, superseded, isMechanicalVerifier } from "./task-completion.mjs";
 import { generateTaskViews } from "./task-generated.mjs";
 import { checkQueueOwner, sameIdentity, prepareHandoff, acceptHandoff, reconcileClaim, lapsedWorkerClaim } from "./task-claims.mjs";
@@ -15,11 +18,11 @@ import { applyTaskOperation, checkSubmissionEvidence } from "./task-core-command
 import { quotaRefusal, tightQuota } from "./quota.mjs";
 import { STATUS_COMMANDS } from "./task-status.mjs";
 import { validateTaskState, DISPLAY_LIMITS } from "./task-schema.mjs";
-import { nameTableFor, unknownCodes } from "./task-names.mjs";
+import { nameTableFor, notesFoldersFor, unknownCodes } from "./task-names.mjs";
 import { acceptableUnder, commanderVerified } from "./task-accept.mjs";
 import { ownerName } from "./owner-name.mjs";
 import { effectiveLineId } from "./task-fork-lines.mjs";
-import { FORK_FLAG_OPTIONS, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, putDisplay, pruneFullText } from "./task-fork-commands.mjs";
+import { FORK_FLAG_OPTIONS, flagOptionsOf, parseTaskArgs, FORK_COMMANDS, answerGroup, groupRequired, regroupPlan, supersedePlan, validateSupersedeSources, lineBlockers, forkOperation, bindItemLine, forkFlagEnvelope, recordedAt, checkOutcome, reviewerRole, reviewOf, checkDuplicateTitle, fitDisplay, putDisplay, pruneFullText, moveCriteria, saysMerged } from "./task-fork-commands.mjs";
 
 const text = (value, name) => {
   if (typeof value !== "string" || !value.trim()) fail("INVALID_COMMAND", `${name} 必須是非空字串`);
@@ -141,16 +144,61 @@ function fitInput(command, data) {
 export const settledReports = (state) => state.reports.filter((report) => !report.ack && (report.history || superseded(state, report) || report.acceptance?.status !== "pending"
   || !currentReport(find(state, "items", report.itemId), report)));
 const operationsDigest = (operations = []) => createHash("sha256").update(JSON.stringify(canonical(operations))).digest("hex");
-function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false) {
+// Most real reports cite an absolute path in the notes folder, so those are digested too; anything else absolute is not.
+function evidenceFile(root, ref) {
+  if (typeof ref !== "string" || !path.isAbsolute(ref)) return taskPath(root, ref);
+  const file = fs.realpathSync(ref);
+  return notesFoldersFor(root).some((folder) => file.startsWith(folder + path.sep)) ? file : undefined;
+}
+function evidenceDigest(root, evidence) {
+  if (!Array.isArray(evidence) || evidence.length !== 1) return;
+  try {
+    const file = evidenceFile(root, evidence[0]);
+    const bytes = file && readSmallFile(file);
+    if (bytes?.length) return createHash("sha256").update(bytes).digest("hex");
+  } catch { return undefined; }
+}
+// The commander may accept text-only reports for the owner under a standing authorization (scope proxy-accept), and the record
+// says so — accepted by 總指揮 via proxy, never by the owner — so `task status` can still tell them what was accepted.
+export const PROXY_SCOPE = "proxy-accept";
+function proxyAccept(root, state, data, authorization, now) {
+  keys(data, ["id", "by"]);
+  if (reviewerRole(data.by) !== "總指揮") fail("INVALID_COMMAND", "--via proxy 只給總指揮代驗：--by commander");
+  if (authorization === undefined) fail("AUTH_REQUIRED", `--via proxy 須帶 --authorization <授權 id>（scope ${PROXY_SCOPE}）`);
+  const auth = (state.authorizations ?? []).find((entry) => entry.id === authorization);
+  if (!auth) fail("AUTH_NOT_FOUND", `找不到授權：${authorization}`);
+  if ((auth.status ?? "active") !== "active") fail("AUTH_CLOSED", "授權已不是 active，不可代驗");
+  if (auth.expiresAt && Date.parse(auth.expiresAt) <= Date.parse(now)) fail("AUTH_EXPIRED", "授權已過期");
+  if (auth.scope !== PROXY_SCOPE) fail("AUTH_SCOPE", `授權範圍是「${auth.scope}」，代驗要 scope ${PROXY_SCOPE} 的授權`);
+  const report = find(state, "reports", data.id);
+  const item = state.items.find((entry) => entry.id === report.itemId);
+  const owner = ownerName();
+  if (reviewerRole(item?.review?.reviewer) !== owner) fail("NOT_PROXY", `代驗只用在等 ${owner} 驗收的報告；總指揮自己驗收的用 --by commander`);
+  const copied = item.review.revisitAt;
+  item.review.reviewer = owner;
+  const result = applyTaskOperation(root, state, "report accept", { id: report.id, by: owner }, now);
+  if (copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
+  report.acceptance = { ...report.acceptance, by: "總指揮", via: "proxy", authorizationId: authorization, note: "代驗" };
+  return result;
+}
+function typedOperation(root, state, command, data, now, actor, fault, submission, recovering = false, write = atomicWrite) {
   const input = fitInput(command, data);
-  const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering);
+  const result = applyTyped(root, state, command, input.data, now, actor, fault, submission, recovering, write);
   input.place(state, result);
   return result;
 }
-function applySupersede(root, state, plan, now) {
+const isOpen = (item) => !["done", "cancelled"].includes(item.status);
+/** The one leaf a merged round's criteria can go to without guessing: the new round's first leaf, else its only open leaf. */
+function criteriaTarget(state, groupId, leafId) {
+  if (leafId) return find(state, "items", leafId);
+  const open = state.items.filter((item) => item.kind === "leaf" && item.parentId === groupId && isOpen(item));
+  return open.length === 1 && open[0].status !== "review" ? open[0] : null;
+}
+function applySupersede(root, state, plan, now, leafId) {
   const destination = find(state, "items", plan.destination.id);
+  const target = criteriaTarget(state, destination.id, leafId);
   const sourceInfo = plan.sources.map((id) => find(state, "items", id));
-  const moved = [], merged = [];
+  const moved = [], merged = [], criteriaLeft = [];
   for (const row of plan.rows) {
     const order = Math.max(-1, ...state.items.filter((item) => item.parentId === destination.id).map((item) => item.order)) + 1;
     // A leaf that inherited its line from the old group keeps it explicitly, so the move never drops it off the line.
@@ -162,6 +210,8 @@ function applySupersede(root, state, plan, now) {
       const item = find(state, "items", row.id);
       item.merged = { into: destination.id, from: row.groupId, fromTitle: row.groupTitle, at: now };
       merged.push(row.id);
+      if (target) moveCriteria(item, target);
+      else criteriaLeft.push(row.id);
     } else moved.push(row.id);
   }
   propagateCompletion(state);
@@ -173,9 +223,18 @@ function applySupersede(root, state, plan, now) {
       cancelledGroups.push(group.id);
     }
   }
-  return { merged, moved, cancelledGroups };
+  return { merged, moved, cancelledGroups, ...(merged.length && target ? { criteriaInto: target.id } : {}), ...(criteriaLeft.length ? { criteriaLeft } : {}) };
 }
-function applyTyped(root, state, command, data, now, actor, fault, submission, recovering) {
+// A request recorded as a decision with nobody's item is one nothing ever carries out.
+const fromOwner = (sourceRef) => typeof sourceRef === "string" && (sourceRef.startsWith("question:") || sourceRef.includes(ownerName()) || /\bowner\b/i.test(sourceRef));
+function unlinkedDecision(decision, asked) {
+  const op = asked ? { op: "question answer", id: asked, answer: "<答案>", decision: decision.text } : { op: "decision record", text: decision.text, "source-ref": "last" };
+  fail("DECISION_UNLINKED", [`這筆決定出自 ${ownerName()}，要寫清楚由哪個項目去做，這次沒有寫入。加上其中一種再重送：`,
+    `  已經有項目：--item <項目 id>${asked ? "" : "（可重複）"}`,
+    `  還沒有項目：同一批先開再指到它：task batch --file -，內容 [{"op":"item add","parent":"<大項 id>","title":"…","criterion":"…","next":"…"},${JSON.stringify({ ...op, item: "$0" })}]`,
+    "  不用做任何事：--no-work \"<為什麼不用做>\"（批次寫 \"no-work\"）"].join("\n"));
+}
+function applyTyped(root, state, command, data, now, actor, fault, submission, recovering, write) {
   switch (command) {
     case "question answer": {
       keys(data, ["id", "answer", "operations"]);
@@ -198,9 +257,29 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       return { id: question.id, operations: results };
     }
     case "decision record": {
-      const { at, ...decision } = data;
-      keys(decision, ["id", "text", "sourceRef", "supersedes", "affectedItemIds"]);
-      return add(state, "decisions", { ...decision, id: data.id ?? randomUUID(), decidedAt: recordedAt(at, now), supersedes: data.supersedes ?? [], affectedItemIds: data.affectedItemIds ?? [] });
+      const { at, sequence, ...decision } = data;
+      keys(decision, ["id", "text", "sourceRef", "supersedes", "affectedItemIds", "noWork"]);
+      if (decision.noWork !== undefined) {
+        text(decision.noWork, "--no-work 的理由");
+        if (sequence !== undefined || decision.affectedItemIds?.length) fail("INVALID_COMMAND", "--no-work 與 --item／--sequence 只能擇一");
+      }
+      // An answer's decision is about the items its question was about, unless it names others.
+      const asked = /^question:(.+)$/.exec(decision.sourceRef ?? "")?.[1];
+      const items = decision.affectedItemIds ?? (decision.noWork === undefined && asked ? state.questions.find((entry) => entry.id === asked)?.affectedItemIds : undefined) ?? [];
+      if (sequence === undefined && !items.length && decision.noWork === undefined && fromOwner(decision.sourceRef)) unlinkedDecision(decision, asked);
+      if (sequence !== undefined) {
+        if (data.affectedItemIds || !Array.isArray(sequence) || !sequence.length || new Set(sequence).size !== sequence.length)
+          fail("INVALID_COMMAND", "請按已確認的先後列出不重複的排隊子項，不可混用 --item");
+        const replaced = new Set([...state.decisions.flatMap(d => d.supersedes), ...(data.supersedes ?? [])]);
+        const previous = state.decisions.find(d => d.sequence && !replaced.has(d.id));
+        if (previous) fail("INVALID_COMMAND", `仍有現行順序，改序請明列 --supersedes ${previous.id}`);
+        decision.sequence = sequence.map(id => {
+          const item = find(state, "items", id);
+          if (item.kind !== "leaf" || item.status !== "queued") fail("INVALID_COMMAND", "只能排入排隊中的子項");
+          return { id, attemptId: item.attemptId, specRevision: item.specRevision };
+        });
+      }
+      return add(state, "decisions", { ...decision, id: data.id ?? randomUUID(), decidedAt: recordedAt(at, now), supersedes: data.supersedes ?? [], affectedItemIds: sequence ?? items });
     }
     case "item add": {
       const { allowDuplicate, group, continues = [], ...row } = data ?? {};
@@ -218,7 +297,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
         if (!allowDuplicate) checkDuplicateTitle(state, row);
         const created = applyTaskOperation(root, state, command, row, now);
         if (!continues.length) return { ...created, groupId };
-        const result = applySupersede(root, state, supersedePlan(state, { from: continues, into: groupId }), now);
+        const result = applySupersede(root, state, supersedePlan(state, { from: continues, into: groupId }), now, created.id);
         return { ...created, groupId, superseded: result };
       }
       if (row.kind === "leaf" && row.parentId === undefined) groupRequired(state, command);
@@ -264,6 +343,18 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       delete item.revisitAt;
       return { id: item.id, reportId: report.id, status: item.status };
     }
+    case "item cancel": {
+      if (data?.into === undefined) return applyTaskOperation(root, state, command, data, now);
+      keys(data, ["id", "into", "reason"]);
+      const source = find(state, "items", data.id), target = find(state, "items", text(data.into, "into"));
+      if (source.kind !== "leaf") fail("MERGE_TARGET", "大項併入另一個大項用 task item supersede --from <舊大項> --into <新大項>");
+      if (source.status === "done") fail("MERGE_TARGET", "已完成的小項不用併入");
+      if (state.runs.some((run) => run.itemId === source.id && activeRun(run))) fail("RUN_ACTIVE", `小項 ${source.id} 有在跑的外派，不能併入；外派交件或中止後再併`);
+      const criteria = moveCriteria(source, target);
+      const name = `併入「${target.titleFull ?? target.title}」`;
+      applyTaskOperation(root, state, command, { id: source.id, reason: data.reason === undefined ? name : `${name}：${text(data.reason, "reason")}` }, now);
+      return { id: source.id, into: target.id, criteria };
+    }
     case "item supersede": {
       keys(data, ["from", "into", "merge", "move"]);
       const plan = supersedePlan(state, data);
@@ -300,8 +391,8 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       item.status = "doing"; item.nextAction = startNext ?? RUN_START_NEXT;
       delete item.selfStarted;
       checked(state, validateTaskState);
-      atomicWrite(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
-      const supersededResult = continues.length ? applySupersede(root, state, supersedePlan(state, { from: continues, into: item.parentId }), now) : undefined;
+      write(taskPath(root, `runs/${run.id}/request.json`, true), JSON.stringify(run, null, 2) + "\n", fault);
+      const supersededResult = continues.length ? applySupersede(root, state, supersedePlan(state, { from: continues, into: item.parentId }), now, item.id) : undefined;
       return { id: run.id, attemptId: run.attemptId, specRevision: run.specRevision, ...(newItemId ? { itemId: newItemId } : {}), ...(supersededResult ? { superseded: supersededResult } : {}) };
     }
     case "run submit": {
@@ -320,6 +411,10 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       const submittedAt = durable?.submittedAt ?? now;
       if (!durable) checkSubmissionEvidence(root, data.evidence);
       const report = { id: data.reportId ?? durable?.report.id ?? randomUUID(), itemId: item.id, runId: run.id, attemptId: run.attemptId, specRevision: run.specRevision, outcome, ...(data.summary !== undefined ? { summary: data.summary } : {}), evidence: data.evidence, ack: false, acceptance: { status: "pending" }, history: !currentReport(item, run) };
+      if (outcome === "success" && review) {
+        const digest = legacy ? durable?.report.evidenceDigest : evidenceDigest(root, data.evidence);
+        if (typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)) report.evidenceDigest = digest;
+      }
       add(state, "reports", report);
       run.endedAt = submittedAt; run.status = "completed";
       delete run.nextAction;
@@ -327,32 +422,53 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       run.resultRef = `runs/${run.id}/result.json`;
       evaluateCompletion(root, item, report, submittedAt, review);
       checked(state, validateTaskState);
-      if (!durable) atomicWrite(taskPath(root, run.resultRef, true), JSON.stringify({ run, report, submittedAt, submission, requestHash: requestHash(command, submission) }, null, 2) + "\n", fault);
+      if (!durable) write(taskPath(root, run.resultRef, true), JSON.stringify({ run, report, submittedAt, submission, requestHash: requestHash(command, submission) }, null, 2) + "\n", fault);
       return { id: report.id, history: report.history, status: item.status };
     }
     case "report submit": {
       const { summary, ...core } = data;
       checkOutcome(core.outcome);
       if (core.review !== undefined) core.review = reviewOf(core.review);
+      const item = find(state, "items", core.itemId);
+      const digest = core.outcome === "success" && core.review && evidenceDigest(root, core.evidence);
+      if (digest) {
+        const previous = state.reports.find((report) => report.itemId === item.id && !report.history
+          && report.attemptId === (core.attemptId ?? item.attemptId) && report.specRevision === (core.specRevision ?? item.specRevision)
+          && report.evidenceDigest === digest && report.evidence[0] === core.evidence[0]
+          && (report.acceptance.status === "accepted" ? report.acceptance.by === core.review.reviewer || (report.acceptance.via === "proxy" && core.review.reviewer === ownerName())
+            : item.review?.reportId === report.id && item.review.reviewer === core.review.reviewer));
+        if (previous) fail("DUPLICATE_REPORT", `同版報告已送驗（${previous.id}），保留原驗收紀錄`);
+      }
       const result = applyTaskOperation(root, state, command, core, now);
-      if (summary !== undefined) state.reports.find((report) => report.id === result.id).summary = summary;
+      const report = find(state, "reports", result.id);
+      if (digest) report.evidenceDigest = digest;
+      if (summary !== undefined) report.summary = summary;
       return result;
     }
     case "claim reconcile": return reconcileClaim(state, data, now, actor);
     case "report accept":
     case "report reject": {
-      const { via, round, expect, ...rest } = data ?? {};
-      if (via !== undefined && via !== "panel") fail("INVALID_COMMAND", `--via 只接受 panel（${ownerName()} 在面板上按的）`);
+      const { via, round, expect, authorization, ...rest } = data ?? {};
+      if (via !== undefined && !["panel", "merge", "proxy"].includes(via)) fail("INVALID_COMMAND", "--via 只接受 panel（面板按的）、merge（擁有者核准的合併，帶 --authorization）或 proxy（總指揮代驗純文字報告，帶 --authorization）");
+      if (["merge", "proxy"].includes(via) && command !== "report accept") fail("INVALID_COMMAND", `--via ${via} 只搭配 report accept`);
+      if (via === "merge") {
+        if (authorization === undefined) fail("AUTH_REQUIRED", "--via merge 須帶 --authorization <授權 id>");
+        const auth = (state.authorizations ?? []).find((entry) => entry.id === authorization);
+        if (!auth || auth.status === "revoked") fail("AUTH_NOT_FOUND", `找不到授權：${authorization}`);
+      }
+      if (authorization !== undefined && !["merge", "proxy"].includes(via)) fail("INVALID_COMMAND", "--authorization 只搭配 --via merge 或 --via proxy");
+      if (via === "proxy" && (round !== undefined || expect !== undefined)) fail("INVALID_COMMAND", "代驗一次一份：用 --id，不接 --round");
+      if (via === "proxy") return proxyAccept(root, state, rest, authorization, now);
       // A whole round in one transaction: every report under the group the reviewer can accept now, all or nothing.
       if (round !== undefined) {
-        keys(data, ["round", "by", "via", "expect"]);
+        keys(data, ["round", "by", "via", "expect", "authorization"]);
         const by = reviewerRole(rest.by) ?? text(rest.by, "by");
         const group = find(state, "items", text(round, "round"));
         const reports = acceptableUnder(state, group.id, by);
         if (!reports.length) fail("NOTHING_TO_ACCEPT", `「${group.titleFull ?? group.title}」底下沒有等 ${by} 驗收的報告`);
-        // What was on screen when she pressed: a report that arrived since is never accepted in her name.
+        // What was on screen when the owner pressed: a report that arrived since is never accepted in their name.
         if (data.expect !== undefined && [...reports.map((entry) => entry.reportId)].sort().join() !== [...data.expect].sort().join()) fail("ROUND_CHANGED", "這一輪的待驗收報告已經變了，沒有寫入；看過新的再按");
-        const accepted = reports.map(({ reportId }) => applyTyped(root, state, command, { id: reportId, by, ...(via !== undefined ? { via } : {}) }, now, actor, fault, submission, recovering).id);
+        const accepted = reports.map(({ reportId }) => applyTyped(root, state, command, { id: reportId, by, ...(via !== undefined ? { via } : {}), ...(authorization !== undefined ? { authorization } : {}) }, now, actor, fault, submission, recovering).id);
         return { id: group.id, accepted };
       }
       const report = find(state, "reports", rest.id);
@@ -364,6 +480,7 @@ function applyTyped(root, state, command, data, now, actor, fault, submission, r
       // The review's revisit time was copied onto the item; once the review is over it is not the item's own any more.
       if (item && copied !== undefined && item.revisitAt === copied) delete item.revisitAt;
       if (via !== undefined) report.acceptance.via = via;
+      if (authorization !== undefined) report.acceptance.authorizationId = authorization;
       report.ack = true;
       return result;
     }
@@ -404,7 +521,7 @@ function transaction(root, command, envelope, options) {
   };
   return { ...envelope, command, validate: validateTaskState, requestHash: requestHash(command, envelope), fault: options.fault, generate, apply(state, now) {
     if (command !== "run submit") checkQueueOwner(state, envelope.actor);
-    const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope, options.recovering);
+    const result = typedOperation(root, state, command, envelope.data, now, envelope.actor, options.fault, envelope, options.recovering, options.write);
     propagateCompletion(state);
     settleReports(state);
     pruneFullText(state);
@@ -454,6 +571,106 @@ export function executeTaskCommand(root, command, envelope = {}, options = {}) {
   }, validateTaskState);
   return commitTask(root, transaction(root, command, envelope, options));
 }
+// Commands a batch may carry: plain record writes. Previews, launches, handoffs and reads stay single calls.
+export const BATCH_COMMANDS = Object.freeze(["item add", "item update", "item move", "item start", "item cancel", "item reopen", "item wait", "item park", "item resume", "item close",
+  "decision record", "question ask", "question answer", "question withdraw", "run start", "run submit", "run abort",
+  "report submit", "report accept", "report reject", "report ack", "report withdraw", "authorization record", "authorization use", "authorization revoke", "line add", "rename"]);
+const NOT_IN_BATCH = new Set(["handoff", "dir", "file", "json", "tasks-dir", "columns", "section", "todo-graph", "expand", "timeline", "over-quota", "yes", "preview", "ids", "header", "notes", "since", "class", "menu"]);
+const BATCH_REF = /^\$(\d+)$/;
+/** One batch entry `{ op, ...flags }` as parsed flag values; `"$N"` stands for the id entry N returned. Throws INVALID_COMMAND naming the field. */
+export function batchValues(entry, index, results = []) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("INVALID_COMMAND", "每一筆必須是物件 { op, ...旗標 }");
+  const { op, ...flags } = entry;
+  if (!BATCH_COMMANDS.includes(op)) fail("INVALID_COMMAND", `op 必須是 ${BATCH_COMMANDS.join("、")} 之一（收到 ${JSON.stringify(op)}）`);
+  const values = {};
+  const options = { ...CORE_FLAG_OPTIONS, ...flagOptionsOf(op) };
+  for (const [key, raw] of Object.entries(flags)) {
+    const option = options[key];
+    if (!option || NOT_IN_BATCH.has(key)) fail("INVALID_COMMAND", `不支援欄位：${key}`);
+    const ref = (value) => {
+      const match = BATCH_REF.exec(value);
+      if (!match) return value;
+      const target = Number(match[1]);
+      if (target >= index) fail("INVALID_COMMAND", `${key}：${value} 只能指向前面的指令`);
+      // A run started with a new item answers with both ids; "item" means the item.
+      const id = (key === "item" && results[target]?.itemId) || results[target]?.id;
+      if (typeof id !== "string") fail("INVALID_COMMAND", `${key}：第 ${target} 筆沒有回傳 id`);
+      return id;
+    };
+    if (option.type === "boolean") {
+      if (typeof raw !== "boolean") fail("INVALID_COMMAND", `${key} 必須是 true／false`);
+      values[key] = raw;
+    } else if (option.multiple) {
+      const list = Array.isArray(raw) ? raw : [raw];
+      if (!list.every((value) => typeof value === "string")) fail("INVALID_COMMAND", `${key} 必須是字串或字串陣列`);
+      values[key] = list.map(ref);
+    } else {
+      if (typeof raw !== "string" && typeof raw !== "number") fail("INVALID_COMMAND", `${key} 必須是字串`);
+      values[key] = ref(String(raw));
+    }
+  }
+  // The panel's acceptance button is the owner's; a batch file must not carry what the panel-only hook keeps off the command line.
+  if (values.via === "panel") fail("INVALID_COMMAND", "面板驗收只由面板按鈕寫入");
+  return { op, values };
+}
+/** All entries in one write, or none. Returns per-entry results; a failure carries `batchIndex`. */
+export function executeTaskBatch(root, entries, { batchId = randomUUID(), options = {}, env = process.env } = {}) {
+  if (!Array.isArray(entries) || !entries.length) fail("INVALID_COMMAND", "批次內容必須是非空陣列");
+  const echoes = [];
+  const resolved = entries.map((entry, index) => {
+    if (entry?.["source-ref"] === undefined) return entry;
+    try {
+      const { values, echo } = withSourceRef(entry.op, entry, env);
+      echoes.push({ index, source: echo });
+      return values;
+    } catch (error) { error.batchIndex = index; throw error; }
+  });
+  const state = readTask(root, validateTaskState);
+  // Run request and result files wait for the snapshot: a later entry's failure must not leave a result the next read collects.
+  const files = [];
+  const deferred = { ...options, write: (file, content) => files.push([file, content]) };
+  // A group-title an earlier entry already opened in this batch names that group: its twin exists only inside the batch.
+  const opened = new Map();
+  const steps = resolved.map((entry, index) => (current, now, results) => {
+    const { op, values } = batchValues(entry, index, results);
+    const title = values["group-title"]?.normalize("NFC").trim();
+    if (title && opened.has(title) && !values.continues) { delete values["group-title"]; values.parent = opened.get(title); }
+    if (op === "question answer" && !current.questions.some((question) => question.id === values.id)) refuseArchivedAnswer(root, values.id);
+    const built = flagCommand(op, values, current, forkFlagEnvelope);
+    const tx = transaction(root, built.operation, { commandId: `${batchId}:${index}`, expectedRevision: current.revision, actor: built.actor, data: built.data }, deferred);
+    const result = tx.apply(current, now);
+    if (title && result?.groupId && !opened.has(title)) opened.set(title, result.groupId);
+    return { command: built.operation, actor: built.actor, requestHash: tx.requestHash, result };
+  });
+  const batchHash = createHash("sha256").update(JSON.stringify(canonical(entries))).digest("hex");
+  const generate = (current) => transaction(root, "read", {}, options).generate(current);
+  const outcome = commitTaskBatch(root, { batchId, batchHash, expectedRevision: state.revision, steps, generate, validate: validateTaskState, fault: options.fault });
+  if (!outcome.replay) for (const [file, content] of files) atomicWrite(file, content, options.fault);
+  return { ...outcome, echoes };
+}
+const BATCH_COMMAND = Object.freeze({
+  batch({ root, values }) {
+    if (!values.file) fail("INVALID_COMMAND", "用法：task batch --file <ops.json|->（內容是 [{\"op\":\"item add\", ...旗標}, ...]）");
+    let entries;
+    try { entries = JSON.parse(fs.readFileSync(values.file === "-" ? 0 : values.file, "utf8")); }
+    catch (error) { fail("INVALID_COMMAND", `批次內容不是 JSON：${error.message}`); }
+    if (!Array.isArray(entries)) fail("INVALID_COMMAND", "批次內容必須是陣列");
+    for (const entry of entries) if (entry?.op === "question ask") for (const warning of wordingWarnings({ text: entry.text, options: [entry.option ?? []].flat() })) console.error(`提醒（照樣登記）：${warning}`);
+    const reminders = mergeReminders(root, entries.map((entry) => ({ command: entry?.op, data: { ...entry, into: entry?.into } })));
+    let outcome;
+    try { outcome = executeTaskBatch(root, entries, values.id ? { batchId: values.id } : {}); }
+    catch (error) {
+      if (error.batchIndex === undefined) throw error;
+      console.log(JSON.stringify({ ok: false, written: 0, failed: { index: error.batchIndex, op: entries[error.batchIndex]?.op, code: error.code ?? "ERROR", message: error.message, ...(error.errors ? { errors: error.errors } : {}) },
+        notRun: entries.length - error.batchIndex - 1, note: "整批沒有寫入；修正這一筆後重送整批" }));
+      return 1;
+    }
+    for (const line of outcome.replay ? [] : reminders) console.error(line);
+    for (const entry of entries) if (["item add", "item update", "run start"].includes(entry.op)) codeReminder(root, { title: entry.title, nextAction: entry.next, label: entry.label, group: entry["group-title"] });
+    console.log(JSON.stringify({ ok: true, written: entries.length, revision: outcome.revision, ids: outcome.results.map((result) => result?.id ?? null), ...(outcome.echoes.length ? { sources: outcome.echoes } : {}), ...(outcome.replay ? { replay: true } : {}), ...(outcome.viewErrors.length ? { viewErrors: outcome.viewErrors } : {}) }));
+    return outcome.viewErrors.length ? 2 : 0;
+  },
+});
 // The same path coreTaskMain takes for a flag command, for the commands below that first decide whether to write at all.
 async function runFlagCommand(root, operation, values, execute) {
   const state = readTask(root);
@@ -470,8 +687,11 @@ const PREVIEW_COMMANDS = Object.freeze({
     const state = readTask(root, validateTaskState);
     const plan = supersedePlan(state, { from: values.from ?? [], into: values.into, merge: values.merge ?? [], move: values.move ?? [] });
     if (!plan.rows.length) { console.log("預覽（沒有寫入）：舊大項沒有未完成小項；確認後加 --yes 封存空大項。"); return 0; }
+    const target = criteriaTarget(state, plan.destination.id);
     console.log([`預覽（沒有寫入）：${plan.rows.length} 個未完成小項移至「${plan.destination.titleFull ?? plan.destination.title}」；確認後加 --yes。`,
-      ...plan.rows.map((row) => `  ${row.id}  ${row.verdict === "merge" ? "併入" : "搬過去"} · ${row.why} · ${row.title}`)].join("\n"));
+      ...plan.rows.map((row) => `  ${row.id}  ${row.verdict === "merge" ? "併入" : "搬過去"} · ${row.why} · ${row.title}`),
+      ...(plan.rows.some((row) => row.verdict === "merge") ? [target ? `併入的完成條件會寫進「${target.titleFull ?? target.title}」（${target.id}）。`
+        : "併入的完成條件不會搬：新大項沒有唯一一個還沒交件的小項可以接。先開好接手的小項，或之後逐項 task item cancel --id <舊> --into <接手的小項 id>。"] : [])].join("\n"));
     return 0;
   },
   async "item regroup"({ root, values, execute }) {
@@ -523,23 +743,65 @@ const PREVIEW_COMMANDS = Object.freeze({
     return 0;
   },
 });
+/**
+ * What a write is about to hide, read before it happens: an accepted (or closed) item whose next step still says other work was
+ * merged into it, and a hand-written merge that leaves the merged item's completion criteria behind. Reminders only.
+ */
+export function mergeReminders(root, writes) {
+  try {
+    const watched = writes.filter(({ command }) => ["report accept", "item close", "item cancel"].includes(command));
+    if (!watched.length) return [];
+    const state = readTask(root);
+    const items = new Map(state.items.map((item) => [item.id, item])), reports = new Map((state.reports ?? []).map((report) => [report.id, report]));
+    const name = (item) => item.titleFull ?? item.title;
+    return watched.flatMap(({ command, data }) => {
+      if (command === "item cancel") {
+        const item = items.get(data?.id);
+        if (item?.kind !== "leaf" || data.into || !saysMerged(data.reason)) return [];
+        return [`提醒（照樣取消）：「${name(item)}」的理由寫著併入，但完成條件沒有跟過去；補一次 task item cancel --id ${item.id} --into <接手的小項 id>，條件會寫進那一項的完成條件。`];
+      }
+      const closing = command === "item close" ? [items.get(data?.id)]
+        : data?.round ? acceptableUnder(state, data.round, reviewerRole(data.by) ?? ownerName()).map((entry) => items.get(entry.itemId)) : [items.get(reports.get(data?.id)?.itemId)];
+      return closing.filter((item) => item && saysMerged(item.nextActionFull ?? item.nextAction))
+        .map((item) => `提醒（照樣驗收）：「${name(item)}」的下一步還寫著併入別的工作，驗收後就看不到了：「${item.nextActionFull ?? item.nextAction}」。沒做完的現在另開項目：task item add --parent ${item.parentId ?? "<大項 id>"} --title <名稱> --criterion <完成條件> --next <下一步>`);
+    });
+  } catch { return []; }
+}
 // Written text is never parsed to decide anything; an id with no row in the name table only earns a reminder.
 function codeReminder(root, data) {
   try {
     const parts = [data, data?.changes, data?.newItem].filter((part) => part && typeof part === "object");
     const texts = parts.flatMap((part) => [part.title, part.nextAction, part.next, part.waitingOn, part.group, part.label]);
     const missing = unknownCodes(texts, nameTableFor(root));
-    if (missing.length) console.error(`提醒（照樣寫入）：${missing.join("、")} 不在名稱對照表；在筆記 README 的「## 名稱對照」補一列「代號 | 名稱」，面板就會顯示成「名稱（代號）」。`);
+    if (missing.length) console.error(`提醒（照樣寫入）：${missing.join("、")} 不在名稱對照表；在筆記資料夾的 names.md 補一列「代號 | 名稱」，面板就會顯示成「名稱（代號）」。`);
   } catch {}
 }
 export async function taskMain(args, options = {}) {
-  return coreTaskMain("task", args, { ...options, flagEnvelope: forkFlagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS, ...ARCHIVE_COMMANDS, ...STATUS_COMMANDS }, execute: async (root, command, envelope = {}) => {
+  let parsed = options.parsed;
+  try { parsed ??= parseTaskArgs(args); } catch { return coreTaskMain("task", args, options); }
+  const operation = parsed.positionals.join(" ");
+  if (parsed.values["source-ref"] !== undefined && (parsed.values.file !== undefined || !SOURCE_REF_COMMANDS.includes(operation))) {
+    console.log(JSON.stringify({ ok: false, code: "INVALID_COMMAND", message: `--source-ref 只用在 ${SOURCE_REF_COMMANDS.join("、")} 的旗標寫法（不搭配 --file；批次請寫在每一筆裡）` }));
+    return 1;
+  }
+  let echo;
+  const flagEnvelope = (operation, values, state) => {
+    const resolved = withSourceRef(operation, values);
+    echo = resolved.echo;
+    return forkFlagEnvelope(operation, resolved.values, state);
+  };
+  return coreTaskMain("task", args, { ...options, parsed, flagEnvelope, flagOptions: FORK_FLAG_OPTIONS, extraCommands: { ...DIGEST_COMMANDS, ...BATCH_COMMAND, ...PREVIEW_COMMANDS, ...RECONCILE_COMMANDS, ...OUTWARD_COMMANDS, ...ARCHIVE_COMMANDS, ...STATUS_COMMANDS }, execute: async (root, command, envelope = {}) => {
     const quota = (command === "run launch" || (command === "run start" && envelope.data?.launch)) && !args.includes("--over-quota") ? tightQuota() : null;
     if (quota) fail("QUOTA_TIGHT", quotaRefusal(quota, "--over-quota"));
+    const reminders = mergeReminders(root, [{ command, data: envelope.data }]);
     const result = command === "run launch"
       ? { result: await launchTaskRun(root, envelope.data.id, taskRunHost(root)), revision: readTask(root, validateTaskState).revision, viewErrors: [] }
       : executeTaskCommand(root, command, envelope);
+    for (const line of reminders) console.error(line);
+    const left = (result.result?.superseded ?? result.result)?.criteriaLeft;
+    if (left) console.error(`提醒（已併入）：${left.length} 項的完成條件沒有搬過去，因為新大項沒有唯一一個還沒交件的小項可以接。逐項指定：${left.map((id) => `task item cancel --id ${id} --into <接手的小項 id>`).join("；")}`);
     if (["item add", "item update", "run start"].includes(command)) codeReminder(root, envelope.data);
+    if (echo !== undefined) result.source = echo;
     if (command === "run start" && envelope.data?.launch) {
       result.launch = await launchTaskRun(root, result.result.id, taskRunHost(root));
       result.revision = readTask(root, validateTaskState).revision;

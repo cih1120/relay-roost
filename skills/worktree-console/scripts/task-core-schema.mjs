@@ -202,10 +202,11 @@ export function validateTaskState(state, { validateFields = () => {}, displayLim
       if (report.specRevision !== item.specRevision) error(`${path}.specRevision`, "spec_mismatch", "舊規格報告必須標記 history");
     }
     if (record(report.acceptance, `${path}.acceptance`)) {
-      enumValue(report.acceptance.status, `${path}.acceptance.status`, ["pending", "accepted", "rejected"]);
-      if (["accepted", "rejected"].includes(report.acceptance.status) || report.acceptance.by !== undefined) string(report.acceptance.by, `${path}.acceptance.by`);
-      if (["accepted", "rejected"].includes(report.acceptance.status) || report.acceptance.at !== undefined) time(report.acceptance.at, `${path}.acceptance.at`);
-      if (report.acceptance.status === "rejected" || report.acceptance.reason !== undefined) string(report.acceptance.reason, `${path}.acceptance.reason`);
+      enumValue(report.acceptance.status, `${path}.acceptance.status`, ["pending", "accepted", "rejected", "withdrawn"]);
+      const decided = ["accepted", "rejected", "withdrawn"].includes(report.acceptance.status);
+      if (decided || report.acceptance.by !== undefined) string(report.acceptance.by, `${path}.acceptance.by`);
+      if (decided || report.acceptance.at !== undefined) time(report.acceptance.at, `${path}.acceptance.at`);
+      if (["rejected", "withdrawn"].includes(report.acceptance.status) || report.acceptance.reason !== undefined) string(report.acceptance.reason, `${path}.acceptance.reason`);
     }
   });
   each("events", (event, path) => {

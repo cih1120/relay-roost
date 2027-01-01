@@ -2,14 +2,18 @@ import path from "node:path";
 import os from "node:os";
 import { normalize } from "./commander-scope.mjs";
 import { displayWidth as cells, graphemes } from "./display-width.mjs";
-import { activeRun, runLiveness, RUN_START_NEXT } from "./task-runs.mjs";
+import { activeRun, runLiveness } from "./task-runs.mjs";
+import { groupNameOf, queuePreview } from "./task-fork-lines.mjs";
+import { workerSessionFinder } from "./task-run-worker.mjs";
 import { RUN_STATUSES, TERMINAL_RUN_STATUSES } from "./task-schema.mjs";
-import { effectiveLineId } from "./task-fork-lines.mjs";
 import { TODO_GLYPHS, STAR } from "./fork-glyphs.mjs";
 import { ownerName, waitsOnOwnerPattern } from "./owner-name.mjs";
 import { itemTouchedAt } from "./task-staleness.mjs";
 import { expandCodes } from "./task-names.mjs";
 import { acceptableIndex } from "./task-accept.mjs";
+import { foldPending, pendingForOwner, pendingRow, statusCounts } from "./question-card.mjs";
+import { overviewModel, readEvidence } from "./overview.mjs";
+import { backgroundRunning } from "../../../hooks/handoff-background.mjs";
 
 const groups = [["waiting", "◊", "等你"], ["permission", "⊛", "等待授權"], ["blocked", "!", "卡住"], ["anomaly", "!", "異常"], ["busy", "✳", "工作中"], ["idle", "-", "閒置"], ["offline", "◌", "未連"], ["unknown", "?", "不明"], ["done", "✓", "完成／已交接"]];
 // Item statuses share the session sections; parked and cancelled keep their own word in the card detail.
@@ -37,120 +41,113 @@ const firstById = (records) => {
   for (const record of list(records)) if (!byId.has(record.id)) byId.set(record.id, record);
   return byId;
 };
-// task-core writes the first three onto a group (they restate the criterion or the n/m the row already shows); `run start` writes the last onto a leaf.
-const FILLER_NEXT = new Set(["依完成條件執行", "完成剩餘有效子項", "所有有效子項已完成", RUN_START_NEXT]);
-const LINE_STATE = { doing: "working", review: "review", queued: "queued", todo: "queued", unset: "queued", blocked: "blocked" };
-const SESSION_STATE = { busy: "working", waiting: "decision", permission: "authorization", anomaly: "anomaly", idle: "idle", offline: "offline" };
-const leavesOf = (node) => node.children.length ? node.children.flatMap(leavesOf) : [node];
 // Leaves an earlier round handed to this one (item.merged): cancelled, never accepted, so the new round says how many it took over.
 const mergedNote = (nodes) => {
   const count = nodes.flatMap((node) => node.children ?? []).filter((child) => child.merged && child.status === "cancelled").length;
   return count ? `併入前一輪 ${count} 項（未驗收）` : "";
 };
-const nodesOf = (node) => [node, ...node.children.flatMap(nodesOf)];
 
-// The 工作線 tab's buckets: 待決 rows, 進行中 lines, 會話 sessions, 外派 runs. Reduced states (items/reports/events only) carry no
-// lines, runs or questions, so every collection is read defensively and a top-level group stands in for a line.
-function panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say = (text) => text, liveHandles }) {
+// The 工作線 tab's buckets: 待決 rows and 外派 runs. Reduced states (items/reports/events only) carry no runs or questions, so every
+// collection is read defensively.
+// A waiting session only asks the owner something while it shows a menu; a pane that ended its turn is not 待決.
+const MENU_TOOLS = new Set(["AskUserQuestion", "ask_question"]);
+const asksHer = (session) => !!session.status?.menu || (MENU_TOOLS.has(session.agent?.toolName) && session.agent?.state !== "done");
+const kindOf = (session) => session.status?.kind;
+const sessionRow = (session, name) => session.status?.kind === "permission"
+  ? pendingRow("要看一眼", name, "分頁在等你授權")
+  : pendingRow("要看一眼", name, `分頁開著選單${session.status?.menu?.[0]?.question ? `：${session.status.menu[0].question}` : ""}`);
+const anomalyRow = (session, name) => pendingRow("要看一眼", name, session.status?.raw === "blocked" ? "分頁停住了，讀不出在等什麼" : "讀不到分頁在做什麼");
+// A pane that ended its turn and is not waiting on a menu: the worker stopped.
+const quiet = (session) => ["idle", "done"].includes(kindOf(session)) || (kindOf(session) === "waiting" && !asksHer(session));
+
+// What sessions put on the 待決 frame, as `{ key, session, name }` entries: a menu or a permission prompt, and a pane the console cannot read.
+// Every other state (busy, idle, done, unknown, offline) is no row. An archived session is gone on purpose, so its
+// unreadable state asks nothing.
+function glanceRows(entries) {
+  const row = ({ key, session, name }, kind, text) => ({ key, kind, group: "glance", name: text, sessionId: session.agent?.sessionId ?? null });
+  return {
+    asking: entries.filter(({ session }) => (kindOf(session) === "waiting" && asksHer(session)) || kindOf(session) === "permission")
+      .map((entry) => row(entry, kindOf(entry.session), sessionRow(entry.session, entry.name))),
+    unreadable: entries.filter(({ session }) => kindOf(session) === "anomaly" && !session.archived).map((entry) => row(entry, "anomaly", anomalyRow(entry.session, entry.name))),
+  };
+}
+
+function panelBuckets({ folder, sessions, self, scope, lineOf, say = (text) => text, liveHandles, now = Date.now(), pending }) {
   const state = folder.state ?? {};
   const items = list(state.items);
   const titleOf = (id) => { const item = items.find((entry) => entry.id === id); return say(item?.titleFull ?? item?.title ?? ""); };
   const others = sessions.filter((session) => !isSelf(session, self));
-  const kindOf = (session) => session.status?.kind;
   const nameOf = (session, line) => session.branch ?? line?.["白話任務名"] ?? "session";
   const runs = list(state.runs);
-  const activeRunOf = (nodes) => {
-    const ids = new Set(nodes.flatMap(nodesOf).map((node) => node.id));
-    return runs.find((run) => ids.has(run.itemId) && activeRun(run));
+  // 待決 is what waits on the owner, in the three groups 「狀況」 lists (question-card.mjs): a group's name, an idle pane or
+  // another session's stop is never a question.
+  const dependents = new Map();
+  for (const item of items) {
+    if (!item || ["done", "cancelled"].includes(item.status)) continue;
+    for (const id of list(item.blockedBy)) dependents.set(id, [...(dependents.get(id) ?? []), say(item.titleFull ?? item.title ?? "")]);
+  }
+  // Why a row cannot wait: its due date, a passed look-again time, and who is held up by it. Such a row never folds away.
+  const impactOf = (row) => {
+    const members = row.items ?? (row.item ? [row.item] : []);
+    return members.flatMap((item) => {
+      const prefix = members.length > 1 ? `${titleOf(item.id)} · ` : "";
+      const waiting = dependents.get(item.id);
+      return [
+        item.dueAt && `${prefix}${Date.parse(item.dueAt) < now ? "交期已過" : "交期"} ${new Date(item.dueAt).toLocaleString("sv-SE").slice(0, 16)}`,
+        Date.parse(item.revisitAt) <= now && `${prefix}已到回看時間`,
+        waiting && `${prefix}等這件完成：${waiting.join("、")}`,
+      ].filter(Boolean);
+    });
   };
-  const lineCard = (key, name, nodes, line, progress) => {
-    const leaves = nodes.flatMap(leavesOf).filter((node) => !line || node.kind === "leaf");
-    // A waiting leaf does not hide its line: the line takes the state of the leaves that are not waiting, and one with none is not a line.
-    const statuses = new Set(leaves.map((leaf) => leaf.status));
-    const status = ["blocked", "doing", "review", "queued", "todo", "unset", "parked"].find((candidate) => statuses.has(candidate));
-    const state = LINE_STATE[status];
-    if (!state) return null;
-    const counted = leaves.filter((leaf) => leaf.status !== "cancelled" && leaf.status !== "dropped");
-    const current = leaves.find((leaf) => leaf.status === status);
-    // The leaf that set the state names the detail; the leaf of a group with a stated next action only fills in the placeholder the group's own text would otherwise replace.
-    const useful = (text) => text && !FILLER_NEXT.has(text) ? text : undefined;
-    const fullNext = (node) => useful(node?.nextAction) && (node.nextActionFull ?? node.nextAction);
-    const next = fullNext(current) || (nodes.length === 1 ? fullNext(nodes[0]) : undefined) || undefined;
-    const run = activeRunOf(nodes);
-    const live = line && others.find((session) => lineOf(session)?.line === line.line && kindOf(session) !== "offline");
-    return {
-      key, name: say(name), state, detail: [mergedNote(nodes), say(state === "review" && current?.review ? `待驗收：${current.review.reviewer}；${current.review.nextAction}` : next ?? current?.titleFull ?? current?.title ?? "")].filter(Boolean).join("｜"),
-      executor: run?.executor?.id ?? (live ? "Claude" : null),
-      at: state === "queued" ? null : Math.max(...nodes.map(changedAt)),
-      progress: progress ?? { done: counted.filter((leaf) => leaf.status === "done").length, total: counted.length },
-    };
+  const entry = (group) => (row) => {
+    const impact = impactOf(row);
+    return { key: row.key, kind: row.kind, group, name: row.row, ...(row.wholeTitle ? { wholeTitle: true } : row.asks ? { asks: row.asks } : {}), ...(row.members ? { members: row.members } : {}), ...(row.under ? { under: row.under } : {}),
+      card: [row.card[0], ...impact, ...row.card.slice(1)], sessionId: null, ...(impact.length ? { urgent: true } : {}) };
   };
-  const stateLines = list(state.lines);
-  const itemById = firstById(items);
-  const itemOf = (node) => itemById.get(node.id) ?? node;
-  const lineIds = new Map();
-  const lineIdOf = (item) => {
-    if (!lineIds.has(item)) lineIds.set(item, effectiveLineId(state, item));
-    return lineIds.get(item);
-  };
-  const onLine = (node, lineId) => {
-    if (lineIdOf(itemOf(node)) !== lineId) return null;
-    return { ...node, children: node.children.flatMap((child) => {
-      const bound = onLine(child, lineId);
-      return bound ? [bound] : [];
-    }) };
-  };
-  const candidates = stateLines.length
-    ? stateLines.flatMap((line) => {
-      const bound = view.tree.flatMap(nodesOf).filter((node) => {
-        const item = itemOf(node);
-        return lineIdOf(item) === line.id && lineIdOf(itemById.get(item.parentId)) !== line.id;
-      });
-      return bound.length ? [{ key: `line:${line.id}`, name: line.labelFull ?? line.label ?? line.id, nodes: bound.map((node) => onLine(node, line.id)), line: { line: line.id } }] : [];
-    })
-    : view.tree.map((node) => ({ key: `${view.taskId}:item:${node.id}`, name: node.titleFull ?? node.title, nodes: [node], line: null, progress: node.progress ? { done: node.progress.done, total: node.progress.total } : undefined }));
-  const carded = candidates.map((candidate) => ({ candidate, card: lineCard(candidate.key, candidate.name, candidate.nodes, candidate.line, candidate.progress) }));
-  const lines = carded.flatMap(({ card }) => card ? [card] : []);
-  const lineOrder = { blocked: 0, review: 1, working: 2, queued: 3 };
-  lines.sort((a, b) => lineOrder[a.state] - lineOrder[b.state]);
-  // A group that waits on the owner and has no line card, waiting session or open question behind it would otherwise appear nowhere.
-  const asked = new Set(list(state.questions).filter((question) => question.status === "open").flatMap((question) => list(question.affectedItemIds)));
-  const waitingGroups = carded.filter(({ candidate, card }) => {
-    return !card && candidate.nodes.flatMap(leavesOf).some((leaf) => leaf.status === "waiting")
-      && !candidate.nodes.flatMap(nodesOf).some((node) => asked.has(node.id))
-      // Without state lines a session cannot be tied to a group, so one that carries the group's name counts as the group asking.
-      && !others.some((session) => ["waiting", "permission"].includes(kindOf(session)) && (candidate.line ? lineOf(session)?.line === candidate.line.line : nameOf(session, lineOf(session)) === candidate.name));
-  }).map(({ candidate }) => ({ key: `group:${candidate.key}`, kind: "question", name: candidate.name, sessionId: null }));
+  const { asking, unreadable } = glanceRows(others.map((session) => ({ key: session.paneKey, session, name: nameOf(session, lineOf(session)) })));
   const attention = [
-    ...others.filter((session) => kindOf(session) === "waiting").map((session) => ({ key: session.paneKey, kind: "waiting", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
-    ...others.filter((session) => kindOf(session) === "permission").map((session) => ({ key: session.paneKey, kind: "permission", name: nameOf(session, lineOf(session)), sessionId: session.agent?.sessionId ?? null })),
-    ...waitingGroups,
-    ...list(state.questions).filter((question) => question.status === "open").map((question) => ({ key: `question:${question.id}`, kind: "question", name: String(question.text ?? "").replace(/[\r\n\t]/g, " "), sessionId: null })),
+    ...pending.answer.map(entry("answer")),
+    ...pending.accept.map(entry("accept")),
+    ...asking,
+    ...pending.glance.map(entry("glance")),
+    ...unreadable,
   ];
-  const shown = new Set([...attention.map((row) => row.key), ...others.filter((session) => stateLines.some((line) => lineOf(session)?.line === line.id)).map((session) => session.paneKey)]);
-  const sessionCards = others.filter((session) => !shown.has(session.paneKey)).map((session) => ({
-    key: session.paneKey, name: nameOf(session, lineOf(session)), state: SESSION_STATE[kindOf(session)] ?? "unknown",
-    detail: session.status?.raw ?? "", at: session.agent?.stateStartedAt ?? null,
-  }));
+  const workerOf = workerSessionFinder({ state, folder, identity: scope?.identity, sessions: others, liveHandles });
+  // The tab's own state change time says how long the worker has been quiet; a reused tab never shows longer than the run itself.
+  // A run is recorded before its new worker's receipt exists, so a tab quiet before the run started may still be the previous worker.
+  const LAUNCH_GRACE_MS = 5 * 60_000;
+  const stoppedAtOf = (run) => {
+    const worker = workerOf(run);
+    const since = worker?.agent?.stateStartedAt;
+    if (!worker || !quiet(worker) || !Number.isFinite(since)) return null;
+    const started = Date.parse(run.startedAt);
+    if (Number.isFinite(started) && since < started && now - started < LAUNCH_GRACE_MS) return null;
+    // A tab that ended its turn while its own background work is still unfinished has not stopped; an unknown
+    // transcript is not proof either. Checked last so the file is only read for an otherwise qualifying worker.
+    if (backgroundRunning(worker.agent?.transcript) !== 0) return null;
+    return Number.isFinite(started) ? Math.max(since, started) : since;
+  };
   const runCards = runs.filter((run) => run.status === "queued" || (RUN_STATUSES.includes(run.status) && !TERMINAL_RUN_STATUSES.includes(run.status))).map((run) => {
     const title = titleOf(run.itemId);
-    const id = String(run.id ?? "").slice(0, 8);
+    const label = say(run.labelFull ?? run.label ?? run.launchLabel ?? title);
     // An unknown run shows what its fields still prove: the executor writing since (外派中), its pane gone, or nothing found.
     const live = run.status === "unknown" ? runLiveness(run, state, { liveHandles }) : null;
     const shown = live ? (live.state === "running" ? "running" : live.state === "gone" ? "gone" : "lost") : run.status;
+    const stoppedAt = stoppedAtOf(run);
     return {
-      key: `run:${run.id}`, name: say(run.labelFull ?? run.label ?? run.launchLabel ?? title), state: shown,
-      detail: shown === "running" || !run.nextAction ? [title, id].filter(Boolean).join(" · ") : run.nextAction,
+      key: `run:${run.id}`, name: title || label, state: shown,
+      detail: shown === "running" || !run.nextAction ? (label === title ? "" : label) : run.nextAction,
       at: run.status === "queued" || !run.startedAt ? null : Date.parse(run.startedAt),
+      ...(stoppedAt === null ? {} : { stoppedAt }),
     };
   });
-  return { attention, lines, sessions: sessionCards, runs: runCards };
+  return { attention, runs: runCards };
 }
 
 // The focus payload names a session `paneKey@<since|kind:question>`; the panel matches its rows against those keys, so session rows take them too.
 export function rekeyBuckets(buckets, sessionKeys) {
   const rekey = (rows) => rows.map((row) => ({ ...row, key: sessionKeys.get(row.key) ?? row.key }));
-  return { ...buckets, attention: rekey(buckets.attention), sessions: rekey(buckets.sessions) };
+  return { ...buckets, attention: rekey(buckets.attention) };
 }
 
 export const TIMELINE_VERB = { "report submit": "交付", "report accept": "驗收通過", "report reject": "退回", "run start": "開始", "item cancel": "取消", "item reopen": "重開" };
@@ -164,7 +161,8 @@ function timelineRows(state, events) {
     return items.get(reports.get(id)?.itemId ?? runs.get(id)?.itemId ?? id);
   };
   return list(events).flatMap((event) => {
-    const verb = TIMELINE_VERB[event.command];
+    const proxied = event.command === "report accept" && reports.get(event.result?.id)?.acceptance?.via === "proxy";
+    const verb = proxied ? "總指揮代驗" : TIMELINE_VERB[event.command];
     const item = verb && itemOf(event);
     if (!item) return [];
     const at = new Date(event.occurredAt);
@@ -175,6 +173,13 @@ function timelineRows(state, events) {
 // Like the buckets, the timeline is extra to the board: a malformed event leaves it empty instead of failing the board.
 function safeTimelineRows(state, events) {
   try { return timelineRows(state, events); } catch { return []; }
+}
+
+function safeOverview({ folder, attention, pending, glance, now, say, groupOf }) {
+  try {
+    const listed = new Set([...pending.accept.flatMap((row) => [...row.items, ...row.replaced]), ...glance].map((entry) => entry.id).concat([...pending.covered]));
+    return overviewModel({ items: folder.state.items, attention, listed, evidence: readEvidence(folder.dir), now, say, groupOf });
+  } catch { return null; }
 }
 
 export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessions = [], terminals = sessions.map(s => ({ handle: s.handle, sessionId: s.agent?.sessionId, agentAlive: !!s.agent })), self, scope, now = Date.now() }) {
@@ -195,6 +200,16 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     // Full wording, with ids named from the notes' name table; the panel clips what does not fit.
     const say = (text) => expandCodes(text, folder.names);
     const titleText = (item) => say(item.titleFull ?? item.title);
+    const lineById = firstById(folder.state.lines);
+    const groupOf = (item) => groupNameOf(folder.state, item, { items: itemById, lines: lineById, say });
+    const delegated = new Set(list(folder.state.runs).filter(run => run && (activeRun(run) || run.status === "queued")).map(run => run.itemId));
+    const own = folder.state.items.filter(item => item.kind === "leaf" && !delegated.has(item.id));
+    const doing = own.filter(item => item.status === "doing").map(item => ({
+      key: `doing:${item.id}`, name: titleText(item), ...(groupOf(item) ? { under: groupOf(item) } : {}), state: "doing", detail: say(item.nextActionFull ?? item.nextAction ?? ""), at: null,
+    }));
+    const all = pendingForOwner(folder.state, { now, say, ownTitles: true });
+    const pending = foldPending(folder.state, all, { say });
+    const { queued, note, label, planned, hasPlan } = queuePreview(folder.state, { now, glance: all.glance, leaves: own });
     // Rails grow by one column group per depth, so a grandchild keeps its parent's trunk instead of restarting at ├─.
     function addItem(section, item, rails = "", continuation = "") {
       const at = changedAt(item);
@@ -216,11 +231,12 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
       addItem(section, item);
     }
     const acceptableFor = acceptableIndex(folder.state);
+    const positions = new Map(hasPlan ? queued.map(item => [item.id, label(item, titleText)]) : []);
     const todoOf = item => ({
-      id: item.id, title: titleText(item), status: item.status, tone: treeStatus(item), stars: unreadOf(item),
+      id: item.id, title: positions.get(item.id) ?? titleText(item), status: item.status, tone: treeStatus(item), stars: unreadOf(item),
       progress: item.progress ? { done: item.progress.done, total: item.progress.total } : null, at: changedAt(item),
       blockers: (item.blockedBy ?? []).map(id => itemById.get(id)).filter(blocker => blocker && !["done", "cancelled"].includes(blocker.status))
-        .map(blocker => (blocker.parentId ?? blocker.id) === (item.parentId ?? item.id) || !itemById.get(blocker.parentId) ? blocker.title : `${itemById.get(blocker.parentId).title}/${blocker.title}`),
+        .map(titleText),
       // What the owner could accept from the panel under this row, and how many leaves an earlier round handed over (fields only).
       accept: item.parentId === undefined ? acceptableFor(item.id).map((entry) => entry.reportId) : [],
       merged: item.children.filter((child) => child.merged && child.status === "cancelled").length,
@@ -248,22 +264,27 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     // The 工作線 rows are extra to the board: one record they cannot read leaves them empty instead of failing the text board and the events too.
     let buckets;
     const liveHandles = terminals.length ? new Set(terminals.map((terminal) => terminal.handle).filter(Boolean)) : undefined;
-    try { buckets = panelBuckets({ folder, view, sessions, self, changedAt, lineOf, say, liveHandles }); } catch { buckets = { attention: [], lines: [], sessions: [], runs: [] }; }
+    try { buckets = panelBuckets({ folder, sessions, self, scope, lineOf, say, liveHandles, now, pending }); } catch { buckets = null; }
+    const attention = buckets?.attention ?? [];
+    const problems = buckets ? folder.problems : [...folder.problems, "待處理與外派資料讀取失敗，請核對任務紀錄"];
     sections.sort((a, b) => STATE_SECTION_ORDER[a.key] - STATE_SECTION_ORDER[b.key]);
     // Each unread report belongs to exactly one item card, so the section total is the sum.
     for (const section of sections) section.stars = section.cards.reduce((total, card) => total + card.star, 0);
     const countedSessions = sessions.filter(session => !isSelf(session, self));
     const sessionHandles = new Set(countedSessions.map(session => session.handle).filter(Boolean));
     const independentWorkers = list(folder.state.runs).filter(run =>
-      run.status === "running" && run.mode === "independent" &&
+      run?.status === "running" && run.mode === "independent" &&
       !(run.hostIds?.ownerPane && run.hostIds.pane && run.hostIds.pane !== run.hostIds.ownerPane && sessionHandles.has(run.hostIds.pane))).length;
     return {
       key: physical(folder.dir), taskId: view.taskId, revision: view.revision,
-      commander, name: view.title, todos: view.tree.map(todoOf), buckets, timelineRows: safeTimelineRows(folder.state, view.timeline),
-      pending: view.pending, unacked: view.reports.filter(report => report.unread).length,
+      execution: { doing, planned, parallel: list(folder.state.runs).filter(run => run?.status === "running").length, preview: queued.slice(0, 3).map(item => label(item, titleText)), previewUnder: queued.slice(0, 3).map(groupOf), total: queued.length, note },
+      commander, name: view.title, todos: view.tree.map(todoOf), buckets: buckets ?? { attention: [], runs: [] }, timelineRows: safeTimelineRows(folder.state, view.timeline),
+      // Without its 待決 rows the list would say nothing waits on the owner, so a failed bucket falls back to the tree.
+      overview: buckets && safeOverview({ folder, attention, pending, glance: all.glance, now, say, groupOf }),
+      pending: attention.filter((row) => row.group === "answer").map((row) => row.name), unacked: view.reports.filter(report => report.unread).length,
       orphanReports: [], workers: countedSessions.length + independentWorkers,
-      sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice,
-      runAlerts: folder.runAlerts ?? [], problems: [...folder.problems, ...(folder.runAlerts ?? []).flatMap(run => [`${run.status === "interrupted" ? "! 執行中斷" : "? 外派查不到"} ${run.id} ${run.title}`, `下一步：${run.nextAction}`])], facts,
+      sections, current: currentLine?.line ?? "總指揮", now, freshness: folder.freshness, notice: folder.notice, summary: { ...statusCounts(folder.state, { now }), glance: pending.glance.length },
+      runAlerts: folder.runAlerts ?? [], problems: [...problems, ...(folder.runAlerts ?? []).flatMap(run => [`${run.status === "interrupted" ? "! 執行中斷" : "? 外派查不到"} ${run.id} ${run.title}`, `下一步：${run.nextAction}`])], facts,
     };
   }
   let current = null;
@@ -311,17 +332,9 @@ export function taskBoardModel({ folder, reports = [], unackedPaths = [], sessio
     progress: item.children.length ? { done: item.children.filter((child) => child.status === "done").length, total: item.children.filter((child) => child.status !== "dropped").length } : null,
     at: null, blockers: [], ambiguous: !!item.ambiguous, children: item.children.map(todoOf),
   });
-  // The 工作線 tab has no canonical state to read here, so its rows come from the cards above: a live session by its status, a session-less unfinished line as a line.
-  const buckets = { attention: [], lines: [], sessions: [], runs: [] };
-  for (const card of cards) {
-    if (card.session) {
-      const kind = card.session.status?.kind;
-      if (kind === "waiting" || kind === "permission") buckets.attention.push({ key: card.key, kind, name: card.name, sessionId: card.sessionId });
-      else buckets.sessions.push({ key: card.key, name: card.name, state: SESSION_STATE[kind] ?? "unknown", detail: card.detail, at: card.at });
-    } else if (card.state !== "done") {
-      buckets.lines.push({ key: card.key, name: card.name, state: { busy: "working", waiting: "decision", blocked: "blocked" }[card.state] ?? "queued", detail: card.detail, executor: null, at: null, progress: null });
-    }
-  }
+  // The 工作線 tab has no canonical state to read here: its 待決 rows come from the cards above, from the sessions that ask the owner or cannot be read.
+  const { asking, unreadable } = glanceRows(cards.filter((card) => card.session).map((card) => ({ key: card.key, session: card.session, name: card.name })));
+  const buckets = { attention: [...asking, ...unreadable], runs: [] };
   return { key: physical(folder.dir), commander, name: folder.name, todos: (folder.todos ?? []).map(todoOf), buckets, pending: folder.pending ?? [], unacked: unread.size, orphanReports: reports.filter((r) => !lineReports.has(r.line)).map((r) => r.path), workers: sessions.filter((s) => !isSelf(s, self)).length, sections, current: current ?? "總指揮", now, freshness: folder.freshness, problems: folder.problems ?? [], ...(folder.runAlerts ? { runAlerts: folder.runAlerts } : {}), notice: folder.notice, facts };
 }
 

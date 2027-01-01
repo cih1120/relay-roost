@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { makeTask, cli, consoleScript } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, consoleScript, cardFlags } from "./fixtures/task-cli.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 import { renderDigest } from "../skills/worktree-console/scripts/task-digest.mjs";
@@ -36,7 +36,7 @@ function fullTask(t) {
   ok(["report", "reject", "--id", blockedReport.id, "--by", "owner", "--reason", "不完整"]);
   ok(["run", "start", "--item", "run-1", "--id", "run-aaaa", "--executor", "codex:w1", "--next", "等 w1 回報"]);
   ok(["run", "start", "--item", "unk-1", "--id", "run-bbbb", "--executor", "codex:w2"]);
-  ok(["question", "ask", "--text", "要不要分兩個 MR", "--option", "要", "--option", "不要", "--id", "question-1"]);
+  ok(["question", "ask", "--text", "要不要分兩個 MR", "--option", "要", "--option", "不要", ...cardFlags(2), "--id", "question-1"]);
   ok(["authorization", "record", "--text", "可以推 s1 分支", "--source", "chat", "--expires", "2099-01-01T00:00:00Z", "--id", "auth-1"]);
   ok(["report", "submit", "--item", "done-1", "--evidence", "c.txt", "--reviewer", "owner"]);
   ok(["report", "accept", "--id", task.state().reports.find((report) => report.itemId === "done-1").id, "--by", "owner"]);
@@ -264,7 +264,7 @@ test("digest 重開後的歷史報告只算進 +N history，已驗收（驗收�
   assert.doesNotMatch(result.out, /leaf-c/);
 });
 
-test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、可恢復、到期與離線", () => {
+test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、可恢復、到期與離座", () => {
   const past = "2020-01-01T00:00:00Z";
   const state = {
     title: "警告", revision: 3,
@@ -275,11 +275,11 @@ test("renderDigest：alerts 排第一段，逐項標出要處理、要核對、�
     runs: [{ id: "run-x-aaaa", itemId: "run-aaaa", status: "unknown", startedAt: past, nextAction: "看外派分頁還在不在" }],
     claims: [{ id: "claim-1-aaaa", role: "commander", generation: 4, phase: "launched" }, { id: "claim-0-aaaa", role: "commander", generation: 3, phase: "confirmed" }],
   };
-  const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { offline: true, since: "2026-11-03T23:00:00+08:00", noHandoff: true } }).split("\n");
+  const lines = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { away: true, since: "2026-11-03T23:00:00+08:00", noHandoff: true } }).split("\n");
   const start = lines.findIndex((line) => line.startsWith("## alerts"));
   assert.equal(start, 2, lines.join("\n"));
   const alerts = lines.slice(start + 1, lines.findIndex((line, i) => i > start && line.startsWith("## ")));
-  assert.match(alerts.join("\n"), /\[離線\] 使用者 離線（自 2026-11-03T23:00:00\+08:00），不交接/);
+  assert.match(alerts.join("\n"), /\[離座\] 使用者 離座（自 2026-11-03T23:00:00\+08:00），不交接；工作照跑，不問本人/);
   assert.match(alerts.join("\n"), /\[要處理\] 工作 run · run 外派查不到 → 看外派分頁還在不在/);
   assert.match(alerts.join("\n"), /\[要核對\] 交棒 commander 第 4 代未確認（launched）/);
   assert.doesNotMatch(alerts.join("\n"), /第 3 代/);
@@ -294,9 +294,9 @@ test("renderDigest：--section due 是 alerts 的舊名", () => {
   assert.ok(lines.some((line) => line.startsWith("## alerts")), lines.join("\n"));
 });
 
-test("renderDigest：只開不交接時標 [不交接]，不說她離線", () => {
+test("renderDigest：只開不交接時標 [不交接]，不說本人離座", () => {
   const state = { title: "不交接", revision: 1, items: [] };
-  const out = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { offline: false, noHandoff: true } });
+  const out = renderDigest(state, { dir: "/tmp/t", now: NOW, presence: { away: false, noHandoff: true } });
   assert.match(out, /\[不交接\] 自動交棒暫停/);
-  assert.doesNotMatch(out, /離線|不問她/);
+  assert.doesNotMatch(out, /離座|不問本人/);
 });

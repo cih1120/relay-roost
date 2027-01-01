@@ -11,6 +11,9 @@ const touch = (id, days) => ({ id: `e-${id}-${days}`, revision: 1, entity: { typ
 function state(items, { events = [], reports = [], questions = [], runs = [], created = 60 } = {}) {
   return { title: "過時", revision: 9, createdAt: daysAgo(created), items, events, reports, questions, runs, lines: [], claims: [] };
 }
+// A complete, freshly asked question: it names the owner's item without being stale itself.
+const freshQuestion = (id, extra = {}) => ({ id, status: "open", text: "要驗收嗎？", subject: "某項工作", situation: "已經做完", ifUnanswered: "照現況繼續", options: [], ...extra });
+const askedEvent = (id, days = 0.1) => ({ id: `e-ask-${id}`, revision: 1, entity: { type: "question", id }, occurredAt: daysAgo(days), command: "question ask", result: { id } });
 const classes = (s) => Object.fromEntries(staleItems(s, NOW).map((entry) => [entry.id, entry.cls]));
 
 test("each class is found once, in priority order, with commands naming the item", () => {
@@ -25,7 +28,9 @@ test("each class is found once, in priority order, with commands naming the item
   assert.deepEqual(classes(s), { "g-empty": "empty-group", "rev-c": "review-overdue", "rev-h": "review-overdue", revisit: "revisit-passed", self: "self-started-idle", old: "queued-long" });
   const byId = Object.fromEntries(staleItems(s, NOW).map((entry) => [entry.id, entry]));
   assert.match(byId["rev-c"].commands[0], /^report accept --id r1 --by 總指揮$/);
-  assert.match(byId["rev-h"].commands[0], /^question ask --item rev-h /);
+  assert.match(byId["rev-h"].commands[0], /^item update --id rev-h --next /);
+  assert.ok(byId["rev-h"].commands.every((command) => !command.startsWith("question ask")), "不再叫人為驗收另開題目");
+  assert.match(byId["rev-h"].commands[1], /不另開題目/);
   assert.match(byId.revisit.commands[0], /^item park --id revisit --reason /);
   assert.equal(byId.old.ageDays, 60);
   assert.deepEqual(staleItems(s, NOW).map((entry) => entry.cls).slice(0, 3), ["empty-group", "review-overdue", "review-overdue"]);
@@ -45,8 +50,8 @@ test("paused, recently touched, asked-about and running items are not stale", ()
     leaf("noisy", "queued", { nextAction: "step10/11 併入，2/3 項，v1.2/3" }),
     leaf("done", "done"), leaf("gone", "cancelled"),
   ], {
-    events: [touch("child", 1), touch("g-new", 0.01), touch("fresh", 2), touch("noisy", 1)],
-    questions: [{ id: "q", status: "open", text: "驗收？", affectedItemIds: ["asked"] }],
+    events: [touch("child", 1), touch("g-new", 0.01), touch("fresh", 2), touch("noisy", 1), askedEvent("q")],
+    questions: [freshQuestion("q", { affectedItemIds: ["asked"] })],
     runs: [{ id: "run-1", itemId: "run", status: "running", startedAt: daysAgo(9) }],
   });
   assert.deepEqual(classes(s), {});
@@ -58,10 +63,32 @@ test("回頭日已過只看 revisitAt：已被提問、停泊、外派中的不�
     leaf("asked", "waiting", { revisitAt: daysAgo(2), nextAction: "等回覆" }),
     leaf("parked", "parked", { revisitAt: daysAgo(2) }),
     leaf("running", "doing", { revisitAt: daysAgo(2) }),
-  ], { questions: [{ id: "q", status: "open", affectedItemIds: ["asked"] }], runs: [{ id: "r", itemId: "running", status: "running", startedAt: daysAgo(1) }] });
+  ], { events: [askedEvent("q")], questions: [freshQuestion("q", { affectedItemIds: ["asked"] })], runs: [{ id: "r", itemId: "running", status: "running", startedAt: daysAgo(1) }] });
   assert.deepEqual(classes(s), { overdue: "revisit-passed" });
   const entry = staleItems(s, NOW)[0];
   assert.deepEqual(entry.commands, ["item resume --id overdue --next <下一步>", "item wait --id overdue --on <在等誰> --until <ISO 時間>"]);
+});
+
+test("開著的題目也會過時：交棒已作廢、寫不完整、放超過三天各一類，接在項目類別之後", () => {
+  const s = state([leaf("old", "queued")], {
+    events: [askedEvent("fresh"), askedEvent("incomplete"), askedEvent("aged", 5), askedEvent("claim-aaaaaaaaaaaa")],
+    questions: [
+      freshQuestion("fresh"),
+      { id: "incomplete", status: "open", text: "缺欄位的題目", options: [] },
+      freshQuestion("aged"),
+      freshQuestion("claim-aaaaaaaaaaaa", { text: "這筆交棒一直沒有確認接手，要作廢還是先查接手紀錄？" }),
+      freshQuestion("answered", { status: "answered" }),
+    ],
+  });
+  s.claims = [{ id: "aaaaaaaaaaaa-0000", phase: "void" }];
+  const found = staleItems(s, NOW);
+  assert.deepEqual(found.map((entry) => [entry.id, entry.cls, Boolean(entry.question)]),
+    [["old", "queued-long", false], ["claim-aaaaaaaaaaaa", "question-moot", true], ["incomplete", "question-incomplete", true], ["aged", "question-old", true]]);
+  const byId = Object.fromEntries(found.map((entry) => [entry.id, entry]));
+  assert.match(byId["claim-aaaaaaaaaaaa"].commands[0], /^question withdraw --id claim-aaaaaaaaaaaa --reason '交棒已作廢'$/);
+  assert.match(byId.incomplete.commands[0], /缺 --subject、--situation、--if-unanswered/);
+  assert.match(byId.aged.commands[0], /^question answer --id aged /);
+  assert.equal(byId.aged.ageDays, 5);
 });
 
 test("報告之間沒有取代關係的欄位，所以不猜「已有新版」：同線或同資料夾的後來報告都不讓舊的待驗收變過時", () => {
@@ -120,4 +147,45 @@ test("sweep lists each stale item with its commands, filters by class and refuse
   assert.equal(renderSweep(s, { dir: "/t", now: NOW, cls: "empty-group" }), "沒有「空大項」的項目。");
   assert.throws(() => renderSweep(s, { dir: "/t", now: NOW, cls: "nope" }), /--class 必須是/);
   assert.equal(renderSweep(state([]), { dir: "/t", now: NOW }), "沒有過時項目。");
+});
+
+test("同一成果已結：只看兩邊報告證據引用的 commit、branch、報告路徑；下一步與來源的文字不算；有待決題、在跑、停泊不列", () => {
+  const notes = "/Users/x/notes/lines/zoom/report.md";
+  const commanderLeaf = (id, status, extra) => leaf(id, status, { completionPolicy: [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "總指揮" }], ...extra });
+  const report = (id, itemId, evidence, status = "pending") => ({ id, itemId, attemptId: `a-${itemId}`, outcome: "success", evidence, acceptance: { status } });
+  const s = state([
+    leaf("done-a", "done"), leaf("done-b", "done"), leaf("done-c", "done"),
+    commanderLeaf("same-sha", "doing"),
+    leaf("same-report", "review", { review: { reviewer: "使用者", reportId: "r-open" } }),
+    commanderLeaf("same-branch", "doing"),
+    leaf("follow-up", "queued", { nextAction: "確認 1A2B3C4D 已上線", sourceRef: "commit 1a2b3c4d" }),
+    leaf("id-hex", "doing"), leaf("asked", "doing"), leaf("running", "doing"),
+  ], {
+    reports: [
+      report("r-a", "done-a", ["1A2B3C4D"], "accepted"), report("r-b", "done-b", [notes], "accepted"), report("r-c", "done-c", ["branch feat/rail-v2"], "accepted"),
+      report("r-sha", "same-sha", ["1a2b3c4d"]), report("r-open", "same-report", ["lines/zoom/report.md"]), report("r-branch", "same-branch", ["branch feat/rail-v2"]),
+      report("r-id", "id-hex", ["deadbee1"]), report("r-id2", "done-a", ["deadbee1"], "accepted"),
+      report("r-asked", "asked", ["1a2b3c4d"]), report("r-run", "running", ["1a2b3c4d"]),
+    ],
+    questions: [{ id: "deadbee1-0000", status: "answered", text: "?", options: [] }, freshQuestion("q-asked", { affectedItemIds: ["asked"] })],
+    runs: [{ id: "run-1", itemId: "running", status: "running", attemptId: "a-running" }],
+    events: ["same-sha", "same-report", "same-branch", "follow-up", "id-hex", "asked", "running"].map((id) => touch(id, 0.1)).concat(askedEvent("q-asked")),
+  });
+  const found = Object.fromEntries(staleItems(s, NOW).filter((entry) => entry.cls === "same-output").map((entry) => [entry.id, entry]));
+  assert.deepEqual(Object.keys(found).sort(), ["same-branch", "same-report", "same-sha"]);
+  assert.match(found["same-sha"].detail, /「工作 done-a」（done-a）引用同一個commit：1a2b3c4d/);
+  assert.deepEqual(found["same-sha"].commands, ["item close --id same-sha --evidence '1a2b3c4d'", "item cancel --id same-sha --reason '與「工作 done-a」同一成果（1a2b3c4d）'"]);
+  assert.match(found["same-report"].detail, /報告：\/Users\/x\/notes\/lines\/zoom\/report\.md/);
+  assert.deepEqual(found["same-report"].commands.map((command) => command.split(" ")[1]), ["cancel"], "待驗收或非總指揮驗的項目不給 item close");
+  assert.match(found["same-branch"].detail, /branch：feat\/rail-v2/);
+  assert.deepEqual(found["same-branch"].commands.map((command) => command.split(" ")[1]), ["cancel"], "branch 不是 item close 收的證據");
+  assert.match(renderSweep(s, { now: NOW, dir: "/t", cls: "same-output" }), /^過時項目 3 項：同一成果已結 3/);
+});
+
+test("同一成果已結：三個以上已完成小項都引用的 ref 是共用習慣，不算同一成果", () => {
+  const s = state([
+    ...["d1", "d2", "d3"].map((id) => leaf(id, "done")),
+    leaf("open", "doing"),
+  ], { events: [touch("open", 0.1)], reports: ["d1", "d2", "d3", "open"].map((id) => ({ id: `r-${id}`, itemId: id, attemptId: `a-${id}`, outcome: "success", evidence: ["branch integ"], acceptance: { status: id === "open" ? "pending" : "accepted" } })) });
+  assert.deepEqual(staleItems(s, NOW).filter((entry) => entry.cls === "same-output"), []);
 });

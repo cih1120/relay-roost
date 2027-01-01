@@ -30,3 +30,8 @@ export function cli(task, args) {
   return { status: run.status, json, stdout: run.stdout, stderr: run.stderr };
 }
 export const read = (file) => fs.readFileSync(file, "utf8");
+
+/** The card flags `task question ask` requires, for a question with `optionCount` options (consequences match the option order). */
+export function cardFlags(optionCount = 0, { subject = "測試事項", situation = "目前的情形", ifUnanswered = "照建議做" } = {}) {
+  return ["--subject", subject, "--situation", situation, ...Array.from({ length: optionCount }, (_, i) => ["--consequence", `選第 ${i + 1} 個的後果`]).flat(), "--if-unanswered", ifUnanswered];
+}

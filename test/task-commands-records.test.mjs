@@ -1,10 +1,11 @@
 import "./fixtures/isolate-env.mjs";
+import { questionCard, questionRow } from "../skills/worktree-console/scripts/question-card.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { makeTask, cli, read, consoleScript } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, read, consoleScript, cardFlags } from "./fixtures/task-cli.mjs";
 import { executeCoreOrRename } from "../skills/worktree-console/scripts/task-fork-commands.mjs";
 import { executeTaskCommand } from "../skills/worktree-console/scripts/task-commands.mjs";
 import { taskStateView } from "../skills/worktree-console/scripts/task-core-generated.mjs";
@@ -33,11 +34,12 @@ test("task rename over the 30-cell limit fails without a revision", (t) => {
 
 test("question ask then answer round-trips and moves through the pending view", (t) => {
   const task = makeTask(t);
-  const asked = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", "--item", "leaf-a", "--source", "chat 2026-10-12", "--id", "q1"]);
+  const asked = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", ...cardFlags(2, { subject: "登入與結帳" }), "--item", "leaf-a", "--source", "chat 2026-10-12", "--id", "q1"]);
   assert.equal(asked.status, 0, asked.stdout + asked.stderr);
   const question = task.state().questions[0];
   assert.deepEqual([question.status, question.options, question.recommendation, question.affectedItemIds, question.sourceRef], ["open", ["登入", "結帳"], "登入", ["leaf-a"], "chat 2026-10-12"]);
-  assert.match(pending(task), /要先修哪一段（q1）/);
+  assert.match(pending(task), /【要你決定】登入與結帳：要先修哪一段/);
+  assert.doesNotMatch(pending(task), /q1/);
   const answered = cli(task, ["question", "answer", "--id", "q1", "--answer", "先登入"]);
   assert.equal(answered.status, 0, answered.stdout + answered.stderr);
   assert.deepEqual([task.state().questions[0].status, task.state().questions[0].answer], ["answered", "先登入"]);
@@ -45,10 +47,103 @@ test("question ask then answer round-trips and moves through the pending view", 
   assert.equal(cli(task, ["question", "answer", "--id", "q1", "--answer", "again"]).json.code, "QUESTION_CLOSED");
 });
 
+test("question ask refuses an incomplete question, names each missing flag and writes nothing", (t) => {
+  const task = makeTask(t);
+  const before = task.state();
+  const bare = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳"]);
+  assert.equal(bare.status, 1);
+  assert.equal(bare.json.code, "QUESTION_INCOMPLETE");
+  for (const flag of ["--subject", "--situation", "--consequence", "--if-unanswered"]) assert.match(bare.json.message, new RegExp(flag), flag);
+  assert.deepEqual(task.state(), before);
+  // One consequence for two options is still incomplete, and the count mismatch writes nothing either.
+  const short = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--subject", "修改結帳流程", "--situation", "兩段都壞了", "--consequence", "先修登入", "--if-unanswered", "照建議做"]);
+  assert.equal(short.status, 1);
+  assert.deepEqual(task.state(), before);
+  for (const missing of ["--subject", "--situation", "--if-unanswered"]) {
+    const flags = cardFlags(1);
+    const at = flags.indexOf(missing);
+    flags.splice(at, 2);
+    const result = cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", ...flags]);
+    assert.equal(result.json.code, "QUESTION_INCOMPLETE", missing);
+    assert.match(result.json.message, new RegExp(missing), missing);
+  }
+  assert.deepEqual(task.state(), before);
+  // A question with no options needs no consequence.
+  const open = cli(task, ["question", "ask", "--text", "訂單頁的備註欄要寫什麼", "--subject", "修改結帳流程", "--situation", "備註欄目前空白", "--if-unanswered", "先留空"]);
+  assert.equal(open.status, 0, open.stdout + open.stderr);
+});
+
+test("a complete question is stored with its subject, situation, consequences and fallback", (t) => {
+  const task = makeTask(t);
+  const asked = cli(task, ["question", "ask", "--id", "q1", "--text", "新版結帳頁上線後，舊版按鈕要先保留還是直接拿掉？", "--subject", "修改結帳流程", "--situation", "新版已在測試站；還有人用舊版", "--option", "先保留按鈕", "--consequence", "可以隨時切回，之後再拿掉", "--option", "直接拿掉", "--consequence", "少維護一版，切不回去", "--recommend", "先保留按鈕", "--if-unanswered", "照建議做"]);
+  assert.equal(asked.status, 0, asked.stdout + asked.stderr);
+  const question = task.state().questions[0];
+  assert.deepEqual([question.subject, question.situation, question.consequences, question.ifUnanswered, question.via],
+    ["修改結帳流程", "新版已在測試站；還有人用舊版", ["可以隨時切回，之後再拿掉", "少維護一版，切不回去"], "照建議做", undefined]);
+  const view = pending(task);
+  assert.match(view, /現況：新版已在測試站；還有人用舊版/);
+  assert.match(view, /a\. 先保留按鈕（建議） — 可以隨時切回，之後再拿掉/);
+  assert.match(view, /不回答的話：照建議做/);
+});
+
+test("an internal id in a question field is refused, whichever field carries it", (t) => {
+  const task = makeTask(t);
+  const before = task.state();
+  const ask = (patch) => {
+    const args = ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--consequence", "先修登入", "--subject", "修改結帳流程", "--situation", "兩段都壞了", "--if-unanswered", "照建議做"];
+    for (const [flag, value] of Object.entries(patch)) args[args.indexOf(flag) + 1] = value;
+    return cli(task, args);
+  };
+  assert.equal(ask({}).status, 0);
+  for (const [flag, id] of [["--text", "先看 3f9a2c1e 那個 commit 再決定"], ["--situation", "任務 9b1d7e4a-1111-4222-8333-444455556666 卡住"], ["--consequence", "照 auq-toolu_01-0 的做法"], ["--subject", "claim-abc123def456"]]) {
+    const refused = ask({ [flag]: id });
+    assert.equal(refused.status, 1, flag);
+    assert.equal(refused.json.code, "QUESTION_INCOMPLETE", flag);
+    assert.match(refused.json.message, /內部編號/, flag);
+  }
+  assert.equal(task.state().questions.length, before.questions.length + 1);
+});
+
+test("標題只寫項數就拒收並附改好的例子；問句、第幾項與已存在的舊題目照收", (t) => {
+  const task = makeTask(t);
+  const before = task.state();
+  const ask = (subject) => cli(task, ["question", "ask", "--text", "要先修哪一段", "--subject", subject, "--situation", "兩段都壞了", "--if-unanswered", "照建議做"]);
+  for (const subject of ["結案 2 項", "合併 29 項", "下週做 5 項", "盤點清單：暫放的 17 項", "結案兩項"]) {
+    const refused = ask(subject);
+    assert.equal(refused.json?.code, "QUESTION_INCOMPLETE", subject);
+    assert.match(refused.json.message, /只寫了項數.*例：「做完的工作要結案嗎？」/, subject);
+  }
+  assert.deepEqual(task.state(), before);
+  for (const subject of ["兩項已做完的工作，可以結案嗎？", "29 項重複的工作，合併成 5 項？", "驗收清單第三項", "修改結帳流程"]) assert.equal(ask(subject).status, 0, subject);
+  const old = { ...task.state().questions[0], subject: "結案 2 項" };
+  assert.match(questionCard(old).join(), /結案 2 項：要先修哪一段/);
+  assert.equal(questionCard({ ...old, subject: "要先修哪一段？", text: "要先修哪一段？先修登入還是先修列表？" })[0].match(/要先修哪一段/g).length, 1, "題目本來就以標題開頭時不印兩次");
+  assert.equal(questionRow(old), "要回答｜結案 2 項：要先修哪一段");
+});
+
+test("question withdraw closes an open question with its reason and refuses a closed one", (t) => {
+  const task = makeTask(t);
+  assert.equal(cli(task, ["question", "ask", "--id", "q1", "--text", "要先修哪一段", "--option", "登入", ...cardFlags(1)]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--id", "q2", "--text", "要不要分兩個 MR", ...cardFlags(0)]).status, 0);
+  const withdrawn = cli(task, ["question", "withdraw", "--id", "q1", "--reason", "已在對話決定"]);
+  assert.equal(withdrawn.status, 0, withdrawn.stdout + withdrawn.stderr);
+  const [first, second] = task.state().questions;
+  assert.deepEqual([first.status, first.withdrawnReason, second.status], ["withdrawn", "已在對話決定", "open"]);
+  assert.doesNotMatch(pending(task), /要先修哪一段/);
+  assert.match(pending(task), /要不要分兩個 MR/);
+  const again = cli(task, ["question", "withdraw", "--id", "q1", "--reason", "再撤一次"]);
+  assert.equal(again.status, 1);
+  assert.equal(again.json.code, "QUESTION_CLOSED");
+  assert.equal(cli(task, ["question", "answer", "--id", "q1", "--answer", "登入"]).json.code, "QUESTION_CLOSED");
+  assert.equal(cli(task, ["question", "answer", "--id", "q2", "--answer", "要"]).status, 0);
+  assert.equal(cli(task, ["question", "withdraw", "--id", "q2", "--reason", "已回答後不能撤"]).json.code, "QUESTION_CLOSED");
+  assert.equal(task.state().questions[0].withdrawnReason, "已在對話決定");
+});
+
 test("question ask works with only the text and keeps an over-limit option in full", (t) => {
   const task = makeTask(t);
-  assert.equal(cli(task, ["question", "ask", "--text", "只有題目"]).status, 0);
-  const long = cli(task, ["question", "ask", "--text", "題目", "--option", "中".repeat(13)]);
+  assert.equal(cli(task, ["question", "ask", "--text", "只有題目", ...cardFlags(0)]).status, 0);
+  const long = cli(task, ["question", "ask", "--text", "題目", "--option", "中".repeat(13), ...cardFlags(1)]);
   assert.equal(long.status, 0, long.stdout);
   const question = task.state().questions.at(-1);
   assert.equal(question.options[0], "中".repeat(11) + "…");
@@ -142,12 +237,13 @@ test("decision and authorization --at set the recorded time; future and unparsab
   assert.ok(Math.abs(Date.parse(task.state().decisions[1].decidedAt) - now) < 60000);
 });
 
-test("decision text allows 60 cells, question text keeps 28", (t) => {
+test("decision text allows 60 cells, question text has no cell limit", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(30), "--source", "s"]).status, 0);
   assert.equal(cli(task, ["decision", "record", "--text", "中".repeat(31), "--source", "s"]).json.code, "INVALID_STATE");
-  assert.equal(cli(task, ["question", "ask", "--text", "中".repeat(15)]).status, 0);
-  assert.equal(task.state().questions.at(-1).text, "中".repeat(13) + "…");
+  const long = "中".repeat(60);
+  assert.equal(cli(task, ["question", "ask", "--text", long, ...cardFlags(0)]).status, 0);
+  assert.deepEqual([task.state().questions.at(-1).text, task.state().questions.at(-1).textFull], [long, undefined]);
 });
 
 test("a reduced task with a 39-cell title can be renamed, checked and upgraded", (t) => {
@@ -367,7 +463,7 @@ test("a leaf an answer creates goes under its question's group, else into one �
   const group = task.state().items.find((item) => item.id === "l1").parentId;
   const leaf = (title) => ({ command: "item add", data: { kind: "leaf", title, nextAction: "做", sourceRef: "README.md", order: 0, completionPolicy: [{ criterion: "ok", target: "ok", evidenceType: "report", verifier: "human" }] } });
   const answer = (id, item, title) => {
-    assert.equal(cli(task, ["question", "ask", "--text", `題 ${id}`, "--option", "好", "--id", id, ...(item ? ["--item", item] : [])]).status, 0);
+    assert.equal(cli(task, ["question", "ask", "--text", `題 ${id}`, "--option", "好", ...cardFlags(1), "--id", id, ...(item ? ["--item", item] : [])]).status, 0);
     const file = path.join(task.root, `${id}.json`);
     fs.writeFileSync(file, JSON.stringify({ commandId: `a-${id}`, expectedRevision: task.state().revision, actor: { host: "t", id: "t" }, data: { id, answer: "好", operations: [leaf(title)] } }));
     const result = cli(task, ["question", "answer", "--file", file]);
@@ -514,4 +610,35 @@ test("a reduced task applies the same --criterion and group rules (flags, --file
   assert.match(moved.json.message, /同一個大項裡排序也要帶它的 --parent/);
   assert.equal(task.state().items.find((item) => item.id === "l1").parentId, "g1");
   assert.equal(cli(task, ["item", "move", "--id", "l1", "--order", "3", "--parent", "g1"]).status, 0);
+});
+
+test("大項名稱帶日期、總指揮版號或「交辦」就拒收，產品版本號照收", (t) => {
+  const task = makeTask(t);
+  for (const title of ["3-14 v12 使用者 交辦", "2026-03-14 盤點", "3/14 回饋", "出門前交代"]) {
+    const refused = cli(task, ["item", "add", "--group-title", title, "--title", "小項", "--criterion", "完成", "--next", "做"]);
+    assert.equal(refused.json?.code, "GROUP_TITLE_DATED", title);
+    assert.match(refused.json.message, /大項用事情命名/);
+    const empty = cli(task, ["item", "add", "--group", "--title", title]);
+    assert.equal(empty.json?.code, "GROUP_TITLE_DATED", title);
+  }
+  assert.ok(!task.state().items.some((item) => item.kind === "group"), "nothing written");
+  const ok = cli(task, ["item", "add", "--group-title", "v0.7.0 上版後對齊", "--title", "小項", "--criterion", "完成", "--next", "做"]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+});
+
+test("大項命名規則不誤擋產品版號與一般數字：v2、24/7、Phase 1-2、FY26-27", (t) => {
+  const task = makeTask(t);
+  for (const title of ["API v2 串接", "Vue v3 升級", "24/7 監控", "Phase 1-2", "第 3-4 章", "FY26-27 預算"]) {
+    const ok = cli(task, ["item", "add", "--group-title", title, "--title", `小項 ${title}`, "--criterion", "完成", "--next", "做"]);
+    assert.equal(ok.status, 0, `${title}: ${ok.stdout}${ok.stderr}`);
+  }
+});
+
+test("--menu 只給選單 hook（auq- 開頭的 id），一般題目不能拿它跳過題目卡", (t) => {
+  const task = makeTask(t);
+  const dodge = cli(task, ["question", "ask", "--menu", "--subject", "某票", "--text", "要哪個？", "--option", "甲", "--consequence", "照甲做"]);
+  assert.equal(dodge.json?.code, "INVALID_COMMAND");
+  const menu = cli(task, ["question", "ask", "--id=auq-toolu_1-0", "--menu", "--subject=某票", "--text=要哪個？", "--option=甲", "--consequence=- 先列清單再做"]);
+  assert.equal(menu.status, 0, menu.stdout + menu.stderr);
+  assert.equal(task.state().questions.at(-1).consequences[0], "- 先列清單再做", "a consequence starting with - survives the --flag=value form");
 });

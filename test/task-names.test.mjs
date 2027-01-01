@@ -43,6 +43,23 @@ test("nameTableFor 找 README state 指向本任務的筆記資料夾；讀不�
   assert.equal(nameTableFor(path.join(dir, "missing"), env).size, 0);
 });
 
+test("名稱表先讀筆記資料夾的 names.md（整份都是表），README 的名稱對照只補 names.md 沒有的代號", (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wtc-names-md-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = path.join(dir, "state"); const notes = path.join(dir, "notes");
+  for (const folder of [state, notes]) fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(state, "task-state.json"), "{}");
+  fs.writeFileSync(path.join(notes, "names.md"), "# 名稱對照 — 任務\n\n> 說明\n\n| 代號 | 名稱 |\n|---|---|\n| !42 | 新名稱（names.md） |\n| ACME-9 | 只在 names.md |\n\n## 其他段\n| 4321 | 第二段也算 |\n");
+  const env = { ...process.env, WORKTREE_CONSOLE_NOTES_CANDIDATES: notes };
+  fs.writeFileSync(path.join(notes, "README.md"), `state: ${state}\n`);
+  const onlyList = nameTableFor(state, env);
+  assert.deepEqual([...onlyList], [["!42", "新名稱"], ["ACME-9", "只在 names.md"], ["4321", "第二段也算"]]);
+  fs.writeFileSync(path.join(notes, "README.md"), README.replace("STATE", state));
+  const both = nameTableFor(state, env);
+  assert.equal(both.get("!42"), "新名稱");
+  assert.equal(both.get("1305"), "結帳 API [BE]");
+});
+
 test("顯示時代號補成「名稱（代號）」，已經寫成那樣的不重補；只認整個代號", () => {
   const names = parseNameTable(README);
   assert.equal(expandCodes("等 !42 合併", names), "等 API client 與命名規則／它的 MR（!42） 合併");

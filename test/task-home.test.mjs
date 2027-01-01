@@ -34,7 +34,7 @@ test("建立中文任務、綁定與既有資料夾保護", (t) => {
 test("綁定拒絕缺少看板與非 herdr，重綁只替換自己的登記", (t) => {
   const f = fixture(t);
   assert.throws(() => bindTask(f.root, f.env), /無法讀取/);
-  assert.throws(() => bindTask(f.root, { ...f.env, HERDR_PANE_ID: "" }), /需要 herdr/);
+  assert.throws(() => bindTask(f.root, { ...f.env, HERDR_PANE_ID: "" }), /需要 herdr 或 Rex/);
   const first = f.make("第一"), second = f.make("第二");
   assert.notEqual(first, second);
   assert.equal(readCommanderScope({ env: f.env }).task, second);

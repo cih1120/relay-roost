@@ -4,17 +4,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { effectiveLineId } from "../skills/worktree-console/scripts/task-fork-lines.mjs";
-import { makeTask, cli, read } from "./fixtures/task-cli.mjs";
-import { readTaskFolder } from "../skills/worktree-console/scripts/task-board.mjs";
-import { taskBoardModel } from "../skills/worktree-console/scripts/task-view.mjs";
+import { makeTask, cli, read, cardFlags } from "./fixtures/task-cli.mjs";
 
 const file = (task, name) => path.join(task.root, name);
 const setConfig = (task, config) => fs.writeFileSync(file(task, ".console/config.json"), JSON.stringify(config));
 
 test("pending view lists options and recommendation of an open question", (t) => {
   const task = makeTask(t);
-  cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", "--id", "q1"]);
-  assert.match(read(file(task, "pending-owner.md")), /選項：登入 \/ 結帳/);
+  cli(task, ["question", "ask", "--text", "要先修哪一段", "--option", "登入", "--option", "結帳", "--recommend", "登入", ...cardFlags(2, { subject: "登入與結帳" }), "--id", "q1"]);
+  const view = read(file(task, "pending-owner.md"));
+  assert.match(view, /【要你決定】登入與結帳：要先修哪一段/);
+  assert.match(view, /a\. 登入（建議） — 選第 1 個的後果/);
+  assert.match(view, /b\. 結帳 — 選第 2 個的後果/);
+  assert.match(view, /不回答的話：照建議做/);
+  assert.doesNotMatch(view, /q1/);
 });
 
 test("decision supersede removes the old one from the generated view and keeps it in state", (t) => {
@@ -35,7 +38,7 @@ test("configured pending file name and title are honoured", (t) => {
   const task = makeTask(t);
   for (const name of ["pending-owner.md", "decisions.md"]) fs.rmSync(file(task, name));
   setConfig(task, { pendingPath: "pending-reviewer.md", pendingTitle: "待 Reviewer 回答", decisionsPath: "decided.md", decisionsTitle: "已定案" });
-  cli(task, ["question", "ask", "--text", "要不要上線", "--id", "q1"]);
+  cli(task, ["question", "ask", "--text", "要不要上線", ...cardFlags(0), "--id", "q1"]);
   cli(task, ["decision", "record", "--text", "晚點上線", "--source", "chat"]);
   assert.match(read(file(task, "pending-reviewer.md")), /^<!-- GENERATED \/[^\n]*\n\n# 待 Reviewer 回答\n[\s\S]*要不要上線/);
   assert.match(read(file(task, "decided.md")), /# 已定案\n[\s\S]*晚點上線/);
@@ -45,7 +48,7 @@ test("configured pending file name and title are honoured", (t) => {
 
 test("defaults stay when nothing is configured", (t) => {
   const task = makeTask(t);
-  cli(task, ["question", "ask", "--text", "預設檔名", "--id", "q1"]);
+  cli(task, ["question", "ask", "--text", "預設檔名", ...cardFlags(0), "--id", "q1"]);
   assert.match(read(file(task, "pending-owner.md")), /# 待 使用者 回答/);
   assert.match(read(file(task, "decisions.md")), /# 決策/);
 });
@@ -60,7 +63,7 @@ test("a generated file without the marker is not overwritten and a view error is
   const task = makeTask(t);
   fs.writeFileSync(file(task, "decisions.md"), "# 我手寫的決策\n\n- 不要動\n");
   fs.writeFileSync(file(task, "pending-owner.md"), "手寫的待答\n");
-  const asked = cli(task, ["question", "ask", "--text", "會被擋嗎", "--id", "q1"]);
+  const asked = cli(task, ["question", "ask", "--text", "會被擋嗎", ...cardFlags(0), "--id", "q1"]);
   assert.equal(asked.status, 2, asked.stdout + asked.stderr);
   assert.match(asked.stderr + asked.stdout, /decisions\.md[^\n]*標記/);
   assert.equal(read(file(task, "decisions.md")), "# 我手寫的決策\n\n- 不要動\n");
@@ -138,7 +141,7 @@ test("a line bound on a group counts the group's leaves on the board", (t) => {
   assert.match(read(file(task, "board.md")), /群線｜0\/2｜下一步：做完/);
 });
 
-test("group bound to a line, child unbound with --no-line: totals drop in board and panel line card", (t) => {
+test("group bound to a line, child unbound with --no-line: totals drop in the board", (t) => {
   const task = makeTask(t, { leaves: [] });
   for (const args of [
     ["item", "add", "--id", "g", "--title", "群組", "--group"],
@@ -147,14 +150,11 @@ test("group bound to a line, child unbound with --no-line: totals drop in board 
     ["line", "add", "--label", "群線", "--id", "l1"],
     ["item", "update", "--id", "g", "--line", "l1"],
   ]) assert.equal(cli(task, args).status, 0);
-  const progress = () => taskBoardModel({ folder: readTaskFolder(task.root), sessions: [] }).buckets.lines.find((line) => line.key === "line:l1").progress;
   assert.match(read(file(task, "board.md")), /群線｜0\/2/);
-  assert.deepEqual(progress(), { done: 0, total: 2 });
   const result = cli(task, ["item", "update", "--id", "c1", "--no-line"]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(task.state().items.find((item) => item.id === "c1").lineId, null);
   assert.match(read(file(task, "board.md")), /群線｜0\/1/);
-  assert.deepEqual(progress(), { done: 0, total: 1 });
 });
 
 test("effectiveLineId prefers the item's own line, else the nearest ancestor's", () => {
@@ -194,7 +194,7 @@ test("the decisions view shows the date only, in the task timezone", (t) => {
 test("a task that already has pending-hannah.md keeps writing it and gets no second file", (t) => {
   const task = makeTask(t);
   fs.renameSync(file(task, "pending-owner.md"), file(task, "pending-hannah.md"));
-  cli(task, ["question", "ask", "--text", "沿用舊檔", "--id", "q1"]);
+  cli(task, ["question", "ask", "--text", "沿用舊檔", "--id", "q1", "--subject", "沿用檔名", "--situation", "示範現況", "--if-unanswered", "照建議做"]);
   assert.match(read(file(task, "pending-hannah.md")), /沿用舊檔/);
   assert.equal(fs.existsSync(file(task, "pending-owner.md")), false);
 });
@@ -203,7 +203,7 @@ test("ownerName in config.json titles the pending view; both pending names are r
   const task = makeTask(t);
   fs.mkdirSync(path.join(task.home, "home"), { recursive: true });
   fs.writeFileSync(path.join(task.home, "home", "config.json"), JSON.stringify({ ownerName: "Morgan" }));
-  cli(task, ["question", "ask", "--text", "有人在等", "--id", "q1"]);
+  cli(task, ["question", "ask", "--text", "有人在等", "--id", "q1", "--subject", "沿用檔名", "--situation", "示範現況", "--if-unanswered", "照建議做"]);
   assert.match(read(file(task, "pending-owner.md")), /# 待 Morgan 回答/);
   fs.writeFileSync(file(task, "pending-hannah.md"), "x");
   for (const view of ["pending-owner.md", "pending-hannah.md"]) {
