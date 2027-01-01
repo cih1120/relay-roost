@@ -10,18 +10,18 @@ import { readPresence } from "./presence.mjs";
 export const KEEPALIVE_AFTER_MS = 50 * 60 * 1000;
 export const HANDOFF_TOKENS = 150_000;
 const PRUNE_MS = 24 * 60 * 60 * 1000;
-const MENU_TOOL = "AskUserQuestion";
+const MENU_TOOLS = new Set(["AskUserQuestion", "ask_question"]);
 
 const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 // A session that wrote a handoff has a successor (or one on the way); keeping the old one warm only pays for it.
 const handedOff = (sessionId) => !!sessionId && fs.existsSync(path.join(scopePaths().receipts, `${sessionId}.handed-off`));
 
-// ⏸ or a 💬 asked in plain text; 🔐, an open menu, 💤, archived and throwaway sessions are never touched.
+// ⏸ or a 💬 asked in plain text; 🔐, an open menu, 💤, agy, archived and throwaway sessions are never touched.
 function keepable(session, status) {
-  if (session.archived || session.disposable || !session.agent) return false;
+  if (session.archived || session.disposable || !session.agent || session.agent.kind === "agy") return false;
   if (status.kind === "done") return true;
-  return status.kind === "waiting" && !status.menu && !(session.agent.toolName === MENU_TOOL && session.agent.state !== "done");
+  return status.kind === "waiting" && !status.menu && !(MENU_TOOLS.has(session.agent.toolName) && session.agent.state !== "done");
 }
 
 function entriesOf(file) {
@@ -114,8 +114,9 @@ export function keepaliveStep(
       }
       const tag = sessionTag(row, session);
       if (!rec) {
-        // Nobody answers while she is offline, and a session that handed in its run or handed off is finished with.
-        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS && !presence.offline && !handedOff(agent?.sessionId)) {
+        // A session that handed in its run or handed off is finished with. Away does not stop keepalive: one ping per stop,
+        // then a cache handoff or expiry, keeps sessions ready for a successor and for the owner's return.
+        if (keepable(session, status) && typeof stopAt === "number" && now - stopAt >= KEEPALIVE_AFTER_MS && !handedOff(agent?.sessionId)) {
           // Recorded, so the transcript is read once per stop rather than on every poll; a new stop clears it.
           if (deliveredOf(row, session)) rec = { phase: "expired", held: "delivered", handle: session.handle, sessionId: agent?.sessionId ?? null, stopAt };
           else {
@@ -136,9 +137,9 @@ export function keepaliveStep(
           if (blocked) {
             if (!rec.dispatchSince) lines.push(`[${tag}] 快取交棒暫緩：本 session 有外派在跑，跑完才會送出（快取可能先到期）\n${blocked}`);
             rec = { ...rec, sessionId: agent.sessionId ?? rec.sessionId ?? null, dispatchSince: rec.dispatchSince ?? now };
-          } else if (presence.offline || presence.noHandoff) {
-            // The cache runs out while she is away; a handoff sent after she returns would come too late, so the session just expires.
-            rec = { ...rec, phase: "expired", held: presence.offline ? "offline" : "no-handoff" };
+          } else if (presence.noHandoff) {
+            // The owner asked for no successors; a handoff sent after they lift it would come too late, so the session just expires.
+            rec = { ...rec, phase: "expired", held: "no-handoff" };
           } else {
             const { dispatchSince, ...open } = rec;
             rec = { ...open, phase: "handing", handAt: now, tokens, sessionId: agent.sessionId ?? null, authority: scope.identity };

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dataHome } from "./state-dirs.mjs";
 import { ownerName } from "./owner-name.mjs";
+import { isRexHandle } from "./rex.mjs";
 
 const absolute = (v) => typeof v === "string" && path.isAbsolute(v);
 const atMillis = (v) => typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN;
@@ -43,6 +44,10 @@ export function readTakeoverReceipts(task) {
   return receipts;
 }
 
+export const newestTakeover = (task) => readTakeoverReceipts(task).reduce((top, r) => (r.gen > (top?.gen ?? 0) ? r : top), null);
+export const isTakeover = (receipt, { sessionId, pane, socket, scope = "" }) =>
+  !!receipt && receipt.session === sessionId && receipt.pane === pane && receipt.socket === socket && receipt.scope === scope;
+
 /**
  * The takeover receipt that makes this session the commander of this herdr pane: the pane's own registry entry names
  * the task, and that task's newest takeover receipt names this session in this pane, socket and herdr session. A worker bound to
@@ -55,9 +60,8 @@ export function commanderReceipt(sessionId = process.env.CLAUDE_CODE_SESSION_ID,
     const own = path.join(scopePaths(env).registry, `${herdrKey([socket, scope, pane])}.json`);
     const task = fs.realpathSync(JSON.parse(fs.readFileSync(own, "utf8")).task);
     // Only the newest generation: a resumed predecessor in its old pane is not the commander any more.
-    const receipts = readTakeoverReceipts(task);
-    const newest = receipts.reduce((top, r) => (r.gen > (top?.gen ?? 0) ? r : top), null);
-    return newest && newest.session === sessionId && newest.pane === pane && newest.socket === socket && newest.scope === scope ? { task, gen: newest.gen } : null;
+    const newest = newestTakeover(task);
+    return isTakeover(newest, { sessionId, pane, socket, scope }) ? { task, gen: newest.gen } : null;
   } catch { return null; }
 }
 
@@ -106,6 +110,45 @@ export function taskIdentity(task, env = process.env) {
   return state && fs.existsSync(path.join(state, "task-state.json")) ? state : task;
 }
 
+const WORKTREE_LINE = /^Worktree[:：][ \t]*(\S.*?)[ \t]*$/m;
+
+/**
+ * What a task folder records about a worktree outside TMPDIR (a reboot empties the receipts there): handoff docs under
+ * lines/<line>/, whose `Worktree:` spawn-handoff requires to equal the receipt's, and task-state.json lines.
+ * `current`: the newest doc of a line, or a line, names it and is not older than the checkout now at that path.
+ * `mentioned`: the path, or one inside it, appears anywhere. Throws when a record cannot be read.
+ */
+function worktreeRecord(task, root, env) {
+  const born = fs.statSync(path.join(root, ".git")).birthtimeMs;
+  const home = env.HOME || os.homedir();
+  const spellings = [root, ...(within(root, home) ? [`~${root.slice(home.length)}`] : [])];
+  const pattern = new RegExp(`(?:${spellings.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}_-])`, "u");
+  let current = false;
+  let mentioned = false;
+  for (const dir of files(path.join(task, "lines"), () => true)) {
+    if (!fs.statSync(dir).isDirectory()) continue;
+    let newest = null;
+    for (const file of files(dir, (n) => /^handoff.*\.md$/.test(n))) {
+      const text = fs.readFileSync(file, "utf8");
+      const value = text.match(WORKTREE_LINE)?.[1];
+      const worktree = normalize(value);
+      if (within(worktree, root) || pattern.test(text)) mentioned = true;
+      const gen = Number(path.basename(file).match(/^handoff-v(\d+)\.md$/)?.[1] ?? 0);
+      if (value && gen > (newest?.gen ?? 0)) newest = { gen, worktree, file };
+    }
+    if (newest?.worktree === root && fs.statSync(newest.file).mtimeMs >= born) current = true;
+  }
+  const state = path.join(task, "task-state.json");
+  if (fs.existsSync(state)) {
+    for (const line of JSON.parse(fs.readFileSync(state, "utf8")).lines ?? []) {
+      const worktree = normalize(line.worktree);
+      if (worktree === root && !(atMillis(line.closedAt) < born)) current = true;
+      if (within(worktree, root)) mentioned = true;
+    }
+  }
+  return { current, mentioned };
+}
+
 /** Task notes folders that registrations and handoff receipts point at; the caller decides which one it wants. */
 export function noteFolderCandidates(env = process.env) {
   const folders = new Set();
@@ -124,11 +167,14 @@ export function noteFolderCandidates(env = process.env) {
   return [...folders];
 }
 
-export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE, sessionId = env.CLAUDE_CODE_SESSION_ID, socketPath = env.HERDR_SOCKET_PATH, socketSession = env.HERDR_SESSION ?? "" } = {}) {
+export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_PANE_ID || env.ORCA_TERMINAL_HANDLE, sessionId = env.CLAUDE_CODE_SESSION_ID, socketPath = env.HERDR_SOCKET_PATH, socketSession = env.HERDR_SESSION ?? "", ownPane = true } = {}) {
   const { registry, receipts } = scopePaths(env);
   let entries = [];
+  // Before one pane's newest binding hides the tasks it named earlier.
+  let registered = [];
   const legacy = [];
   const latest = new Map();
+  const relays = new Map();
   const doubt = new Map();
   const identities = new Map();
   const owner = (t) => {
@@ -150,6 +196,7 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
       }
       entries.push({ ...r, task: normalize(r.task), scope: { ...r.scope, socket_path: normalize(r.scope.socket_path) } });
     }
+    registered = [...entries];
     const current = new Map();
     for (const entry of entries.sort((a, b) => atMillis(b.at) - atMillis(a.at))) {
       const key = `${entry.scope.socket_path}\0${entry.scope.session}\0${entry.handle}`;
@@ -175,8 +222,12 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
         const parts = path.relative(root, doc).split(path.sep);
         if (parts.length < 2) { doubtOf(task, `receipt doc 不在工作線資料夾內：${file}`); continue; }
         if (r.worktree != null && !worktree) { doubtOf(task, `receipt 路徑無法確認：${file}`); continue; }
-        if (!worktree) continue;
         const key = `${task}\0${parts[0]}`;
+        // A doc-only receipt replaces its tab's launch receipt; it proves no worktree, so ownership never reads it.
+        if (!worktree) {
+          if (!(relays.get(key)?.at > mtime)) relays.set(key, { ...r, worktree: null, task, line: parts[0], gen: 0, at: mtime, file });
+          continue;
+        }
         const candidate = { ...r, worktree, task, line: parts[0], gen: Number(r.gen || 0), at: mtime, file };
         const old = latest.get(key);
         if (!old || candidate.gen > old.gen || (candidate.gen === old.gen && candidate.at > old.at)) latest.set(key, candidate);
@@ -202,12 +253,65 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
     const byReceipt = alive ? [...receiptsByTask].filter(([, set]) => set.has(cwd)).map(([t]) => t) : [];
     return new Set([...byPane, ...byReceipt]);
   }
-  function mutation(target) {
+  // Only for closing: a worktree no receipt names any more is this task's when its own records say so and no other task's do.
+  function closable(target, worktree) {
+    const root = normalize(worktree);
+    if (!root || !within(normalize(target.cwd || target.path), root)) return refused("目標不在要關閉的 worktree 內");
+    if (target.sessionId && registered.some((r) => r.session_id === target.sessionId && owner(r.task) !== self)) return refused("這個 session 屬於其他已登記任務");
+    let recorded = false;
+    try {
+      for (const folder of new Set([...registered, ...legacy].map((r) => r.task))) {
+        const { current, mentioned } = worktreeRecord(folder, root, env);
+        if (owner(folder) === self) recorded ||= current;
+        else if (mentioned) return refused(`這個 worktree 也記在其他已登記任務（${folder}）`);
+      }
+    } catch (e) { return refused(`worktree 的記錄無法確認（${e.message}）`); }
+    return recorded ? { ok: true } : null;
+  }
+  // For opening/starting a pane in a worktree: allow a freshly created worktree (`creating === "new"`) or an active
+  // (non-closed) line registered in this task's task-state.json (`creating === "open"`), provided no other task mentions it.
+  function openable(target, creating) {
+    if (creating !== "new" && creating !== "open") return null;
+    const root = normalize(target.path || target.cwd);
+    if (!root) return refused("目標工作目錄無法確認");
+    const hasGit = fs.existsSync(path.join(root, ".git"));
+    try {
+      const foreignFolders = new Set();
+      for (const folder of new Set([...registered, ...legacy].map((r) => r.task))) {
+        if (owner(folder) === self) continue;
+        foreignFolders.add(folder);
+        const resolvedOwner = owner(folder);
+        if (resolvedOwner && resolvedOwner !== UNKNOWN) foreignFolders.add(resolvedOwner);
+      }
+      for (const folder of foreignFolders) {
+        if (hasGit && worktreeRecord(folder, root, env).mentioned) {
+          return refused(`這個 worktree 也記在其他已登記任務（${folder}）`);
+        }
+      }
+      if (creating === "new") return { ok: true };
+      const stateFile = path.join(self, "task-state.json");
+      if (fs.existsSync(stateFile)) {
+        for (const line of JSON.parse(fs.readFileSync(stateFile, "utf8")).lines ?? []) {
+          if (line.status !== "closed" && !line.closedAt && normalize(line.worktree) === root) return { ok: true };
+        }
+      }
+    } catch (e) { return refused(`worktree 的記錄無法確認（${e.message}）`); }
+    return null;
+  }
+  // The owners of the pane an unregistered session is standing in, or null: own live pane, matching session id, no unreadable records.
+  function ownPaneOwners(target, claimed = owners(target)) {
+    if (!ownPane || task || doubt.size || !selfHandle || target.handle !== selfHandle || !(target.alive ?? !!target.agent)) return null;
+    if (!sessionId || sessionId !== target.sessionId) return null;
+    return claimed;
+  }
+  function mutation(target, { closing = null, creating = null } = {}) {
     if (reason) return refused(reason);
     const cwd = target.cwd || target.worktreePath || target.path;
     if (cwd && !normalize(cwd)) return refused("目標工作目錄無法確認");
     const claimed = owners(target);
-    if ([...claimed].some((t) => t !== self)) return refused("這個 session 屬於其他已登記任務");
+    // A lone owning task may be worked on from its own pane even when this session is not registered yet.
+    const sole = ownPaneOwners(target, claimed)?.size === 1 ? true : null;
+    if (sole === null && [...claimed].some((t) => t !== self)) return refused("這個 session 屬於其他已登記任務");
     const own = target.handle === selfHandle && (target.alive ?? !!target.agent);
     if (task && doubt.has(self) && !own) return refused(`本任務的歸屬資料有問題（${doubt.get(self)}）`);
     // A doubted other task may own a session nobody claims right now.
@@ -217,6 +321,10 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
     if ((target.handle === selfHandle && (target.alive ?? !!target.agent)) || claimed.has(self)) return { ok: true };
     // Path-only checks also protect a worktree after its last agent has exited.
     if (!target.handle && receiptsByTask.get(self)?.has(normalize(target.path || target.cwd))) return { ok: true };
+    const closed = closing && closable(target, closing);
+    if (closed) return closed;
+    const opened = !target.handle && creating && openable(target, creating);
+    if (opened) return opened;
     return refused(`這個 session 不在本任務內：它若是本任務的工作線，請它執行 console.mjs task-bind <任務資料夾> 後再送；要改用 herdr agent prompt 等方式繞過，先問 ${ownerName()}`);
   }
   function visible(target) {
@@ -229,11 +337,14 @@ export function readCommanderScope({ env = process.env, selfHandle = env.HERDR_P
     const decision = mutation(origin);
     if (!decision.ok) return decision;
     if (!normalize(origin.cwd) || normalize(origin.cwd) !== normalize(target.cwd)) return refused("交棒目標的工作目錄已變更");
-    if ([...owners(target)].some((t) => t !== self)) return refused("交棒目標屬於其他已登記任務");
+    const targetOwners = owners(target);
+    // Own-pane handoff inside one owning task: the successor may be a fresh, unregistered session there.
+    const sole = ownPaneOwners(origin);
+    if (!(sole?.size === 1 && [...targetOwners].every((t) => sole.has(t))) && [...targetOwners].some((t) => t !== self)) return refused("交棒目標屬於其他已登記任務");
     return { ok: true, sessionId: target.sessionId };
   }
   const notice = doubt.size ? `${doubt.size} 筆歸屬資料無法讀取，相關操作暫停（${[...doubt.values()][0]}）` : null;
-  return { task, key: task || "global", reason, notice, identity: mine ? { selfHandle: mine.handle, sessionId: mine.session_id, socketPath: mine.scope.socket_path, socketSession: mine.scope.session } : null, entries, receipts: [...latest.values()], sameTask: (other) => !!self && owner(other) === self, mutation, visible, continuation };
+  return { task, key: task || "global", reason, notice, identity: mine ? { selfHandle: mine.handle, sessionId: mine.session_id, socketPath: mine.scope.socket_path, socketSession: mine.scope.session } : null, entries, receipts: [...latest.values()], relays: [...relays.values()], sameTask: (other) => !!self && owner(other) === self, mutation, visible, continuation };
 }
 
 // The same proof a commander has for its own pane: the pane is bound to this task in the registry,
@@ -287,16 +398,16 @@ export function checkMutation(manager, target, expected = null, actor = null) {
       if (!origin || (expected?.sourceSessionId && origin.sessionId !== expected.sourceSessionId)) return refused("交棒來源的 session 身分已變更");
       return scope.continuation(origin, live);
     }
-    return scope.mutation(live);
+    return scope.mutation(live, { closing: target.closing });
   }
   const p = normalize(target.path || target.cwd);
   if (!p) return refused("缺少目標的絕對路徑");
   const live = targets.filter((t) => normalize(t.cwd) && within(normalize(t.cwd), p));
-  for (const t of live) { const decision = scope.mutation(t); if (!decision.ok) return decision; }
+  for (const t of live) { const decision = scope.mutation(t, { closing: target.closing }); if (!decision.ok) return decision; }
   // A path belongs to every receipt pointing at it, even after the pane closes.
   const owned = scope.receipts.filter((r) => r.worktree === p);
   if (owned.some((r) => !scope.sameTask(r.task))) return refused("這個 worktree 屬於其他已登記任務");
-  return scope.mutation({ path: p, alive: true });
+  return scope.mutation({ path: p, alive: true }, { closing: target.closing, creating: target.creating });
 }
 
 // Cache handoff is a continuation of a console action, not a new global action
@@ -318,15 +429,23 @@ export function cacheHandoffActor(handle, sessionId, env = process.env) {
   return null;
 }
 
+// ps dates follow the caller's language, and a Rex tab and a herdr pane may differ: one language makes one stamp.
 export function processStamp(pid) {
-  const res = spawnSync("ps", ["-o", "lstart=", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+  const res = spawnSync("ps", ["-o", "lstart=", "-o", "command=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "en_US.UTF-8" } });
   return res.status === 0 ? res.stdout.trim() : null;
+}
+
+function newestInRex(task) {
+  try { const newest = newestTakeover(task); return isRexHandle(newest?.pane) ? newest : null; } catch { return null; }
 }
 
 const GUARD_STALE_MS = 30_000;
 
 export function acquireWatcher(home, scope, { takeover = false } = {}) {
   if (scope.reason) return refused(scope.reason);
+  // A commander left open in herdr would otherwise re-arm over the one that moved to Rex.
+  const current = scope.task && newestInRex(taskIdentity(scope.task));
+  if (current && current.pane !== process.env.HERDR_PANE_ID) return refused(`總指揮已由 v${current.gen} 在 Rex 接手，本 session 不是現任，不掛 watcher`);
   const file = scopeStatePath(home, "watcher.json", scope);
   const guard = `${file}.guard`;
   fs.mkdirSync(path.dirname(file), { recursive: true });

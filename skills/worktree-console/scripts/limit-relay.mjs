@@ -1,5 +1,5 @@
 // When a bound commander stops on the usage limit, the panel opens the next commander once the limit resets,
-// unless this one resumed by itself (2026-11-27: open a new commander after the 5-hour limit to check the lines).
+// unless this one resumed by itself.
 // Both texts Claude Code writes are read from the transcript, never from the screen.
 const REACHED = /^Usage limit reached(?: again)? · (?:set to continue|continuing) automatically at (\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
 const HIT = /hit your (?:\d+-hour|session) limit · resets (\d{1,2})(?::(\d{2}))?\s*([ap]m)\b/i;
@@ -32,16 +32,21 @@ function limitRow(entry) {
 const resumed = (entry) => entry.type === "assistant" && !entry.isSidechain && !entry.isApiErrorMessage
   && entry.message?.model !== "<synthetic>" && !!entry.message?.usage;
 
-/** The last limit stop in this transcript, or null when it never stopped on one or worked again after it. */
+/**
+ * The last limit stop in this transcript, or null when it never stopped on one or worked again after the reset.
+ * A turn between the stop and the reset (a background notification answered on the grace allowance) is not a resume:
+ * the session still sits stopped when the reset's continue is held for the relay. A row with no readable time is not one either.
+ */
 export function lastLimitStop(entries) {
-  for (let i = (entries?.length ?? 0) - 1; i >= 0; i--) {
-    const entry = entries[i];
-    if (resumed(entry)) return null;
-    if (entry.type === "system" && CANCELLED.test(text(entry))) return null;
-    const match = limitRow(entry);
-    const rowAt = at(entry);
+  const list = entries ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const match = limitRow(list[i]);
+    const rowAt = at(list[i]);
     if (!match || !Number.isFinite(rowAt)) continue;
-    return { at: rowAt, resetAt: resetAfter(rowAt, match) };
+    const stop = { at: rowAt, resetAt: resetAfter(rowAt, match) };
+    const after = list.slice(i + 1);
+    if (after.some((entry) => entry.type === "system" && CANCELLED.test(text(entry)))) return null;
+    return after.some((entry) => resumed(entry) && at(entry) >= stop.resetAt) ? null : stop;
   }
   return null;
 }

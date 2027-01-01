@@ -13,13 +13,16 @@ test("a settled task with only finished sessions lets a timed-out watcher stop",
   assert.equal(nothingToWatch(task.root, rows("done", "idle")), true);
 });
 
-test("a run in flight, a report awaiting acceptance or an inbox message keeps the watcher armed", (t) => {
+test("a run in flight or an inbox message keeps the watcher armed; a report left to accept is listed instead", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-1"]).status, 0);
   assert.equal(nothingToWatch(task.root, []), false, "run running");
   assert.equal(cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "總指揮"]).status, 0);
-  assert.equal(nothingToWatch(task.root, []), false, "report pending acceptance");
   const report = task.state().reports.at(-1);
+  const verdict = watchVerdict(task.root, []);
+  assert.equal(verdict.idle, true, "a pending report is work to do now, not something to watch");
+  assert.deepEqual(verdict.toAccept.map((entry) => entry.id), [report.id]);
+  assert.ok(idleStopText([], verdict.toAccept).endsWith(`（${report.id}）`));
   assert.equal(cli(task, ["report", "accept", "--id", report.id, "--by", "總指揮"]).status, 0, "accept");
   assert.equal(nothingToWatch(task.root, []), true);
   fs.mkdirSync(path.join(task.root, ".console", "inbox"), { recursive: true });
@@ -86,12 +89,14 @@ test("a runner pane without an agent, or the commander's own pane, never counts 
   assert.equal(watchVerdict(task.root, shell, { panes }).signatures, null, "unreadable: keep the saved signatures");
 });
 
-test("a report only Morgan can accept does not keep the watcher armed; one for the commander does", (t) => {
+test("a pending report never keeps the watcher armed; only the ones not waiting on the owner are listed", (t) => {
   const task = makeTask(t);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-a", "--executor", "codex:w1", "--id", "run-1"]).status, 0);
   assert.equal(cli(task, ["run", "submit", "--id", "run-1", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "owner"]).status, 0);
   assert.equal(nothingToWatch(task.root, []), true);
   assert.equal(cli(task, ["run", "start", "--item", "leaf-b", "--executor", "codex:w1", "--id", "run-2"]).status, 0);
-  assert.equal(cli(task, ["run", "submit", "--id", "run-2", "--executor", "codex:w1", "--outcome", "success", "--evidence", "r.md", "--reviewer", "總指揮"]).status, 0);
-  assert.equal(nothingToWatch(task.root, []), false);
+  assert.equal(cli(task, ["run", "submit", "--id", "run-2", "--executor", "codex:w1", "--outcome", "partial", "--evidence", "r.md"]).status, 0);
+  const verdict = watchVerdict(task.root, []);
+  assert.equal(verdict.idle, true, "a partial report without a reviewer kept the watcher re-arming all night");
+  assert.deepEqual(verdict.toAccept.map((entry) => entry.id), task.state().reports.slice(1).map((entry) => entry.id));
 });

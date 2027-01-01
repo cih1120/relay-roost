@@ -21,15 +21,16 @@ function hostSignature(run, rows, panes, selfHandle) {
 }
 
 /**
- * Whether a timed-out watcher may stop instead of being re-armed: a bound fork task with no run moving, no report
- * waiting for the commander's acceptance, nothing in its inbox and no session of its own still working or waiting.
+ * Whether a timed-out watcher may stop instead of being re-armed: a bound fork task with no run moving, nothing in its
+ * inbox and no session of its own still working or waiting. A report the commander has not handled is work to do now,
+ * not something to watch: it is listed in `toAccept`. One with no reviewer would keep it re-arming all night.
  * A run whose host pane is gone, or whose pane looked the same at two timeouts in a row, is not moving: it is listed
- * in `stalled` for the commander to abort or submit. Reports only the owner can accept are theirs to answer, not something
- * to watch. `panes` (live pane handles) and `previous` (signatures from the last timeout) are optional; without them
+ * in `stalled` for the commander to abort or submit. Reports only the owner can accept are not listed.
+ * `panes` (live pane handles) and `previous` (signatures from the last timeout) are optional; without them
  * every active run counts as moving. Anything unreadable keeps watching and leaves the saved signatures alone.
  */
 export function watchVerdict(task, rows, { isSelf = () => false, panes = null, previous = {}, selfHandle = null } = {}) {
-  const keep = { idle: false, stalled: [], signatures: null };
+  const keep = { idle: false, stalled: [], toAccept: [], signatures: null };
   if (!task) return keep;
   let state;
   try { state = readTask(task); } catch { return keep; }
@@ -46,19 +47,29 @@ export function watchVerdict(task, rows, { isSelf = () => false, panes = null, p
   }
   const reviewerOf = (report) => state.items.find((item) => item.id === report.itemId)?.review?.reviewer;
   const owner = ownerName();
-  const forCommander = pendingReports(state).filter((report) => reviewerOf(report) !== owner);
+  const toAccept = pendingReports(state).filter((report) => reviewerOf(report) !== owner)
+    .map((report) => ({ id: report.id, title: state.items.find((item) => item.id === report.itemId)?.title ?? report.itemId }));
   const busy = rows.some((row) => row.sessions.some((x) => x.agent && !x.archived && !isSelf(x) && !QUIET.has(x.status?.kind)));
-  return { idle: !moving && !forCommander.length && !pendingInbox(task).length && !busy, stalled, signatures };
+  return { idle: !moving && !pendingInbox(task).length && !busy, stalled, toAccept, signatures };
 }
 
 export const nothingToWatch = (task, rows, isSelf = () => false) => watchVerdict(task, rows, { isSelf }).idle;
 
-/** The idle-stop line, with each stalled run and the commands that close it. */
-export function idleStopText(stalled) {
-  const head = "[watch] idle-stop：任務沒有在動的 run、等總指揮驗收的回報或收件匣訊息，也沒有在動的 session；不再監看，開線、派工或等回報時再掛";
-  if (!stalled.length) return head;
-  return [head, "這些 run 沒在動，這一輪用 task run abort --id <run> --reason <理由> 或 task run submit 收掉：",
-    ...stalled.map((run) => `- ${run.title}（${run.id}）：${run.why}`)].join("\n");
+const LISTED = 5;
+
+/** The idle-stop line, with the reports left to handle and each stalled run with the commands that close it. */
+export function idleStopText(stalled, toAccept = []) {
+  const head = "[watch] idle-stop：任務沒有在動的 run、session 或收件匣訊息；不再監看。先把沒記的事寫進帳本（帳本就是交接），開線或派工時再掛";
+  const lines = [head];
+  if (toAccept.length) {
+    lines.push("這些回報還沒處理，這一輪驗收、重派或把 next 寫清楚：", ...toAccept.slice(0, LISTED).map((report) => `- ${report.title}（${report.id}）`));
+    if (toAccept.length > LISTED) lines.push(`- 另外 ${toAccept.length - LISTED} 份，用 task status 看`);
+  }
+  if (stalled.length) {
+    lines.push("這些 run 沒在動，這一輪用 task run abort --id <run> --reason <理由> 或 task run submit 收掉：",
+      ...stalled.map((run) => `- ${run.title}（${run.id}）：${run.why}`));
+  }
+  return lines.join("\n");
 }
 
 // Signatures survive between watcher processes (each timeout ends one) in the scope's own state folder.

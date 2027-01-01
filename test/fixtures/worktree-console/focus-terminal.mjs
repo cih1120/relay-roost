@@ -272,7 +272,7 @@ export function demoBoard({ commander = true, empty = false } = {}) {
   const folder = { dir: "/demo", name: state.title, lines: [], view: forkTaskStateView(state), state, problems: [] };
   const model = taskBoardModel({ folder, sessions, self: { handle: "console" }, now });
   const board = { ...model, freshness: { observedAt: now, observedAgoMs: 0, boardEditedAt: null, boardAgoMs: null, unacked: model.unacked, stale: false } };
-  if (empty) board.buckets = { attention: [], lines: [], sessions: [], runs: [] };
+  if (empty) board.buckets = { attention: [], runs: [] };
   return {
     taskBoard: board,
     ...(commander ? { commander: { pin: false, pingUntil: "16:50", pingBlocked: null, handoffBlocked: null, handoff: null, lastAction: null } } : {}),

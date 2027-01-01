@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { legacyHint } from "./state-dirs.mjs";
+import { ownerName } from "./owner-name.mjs";
 import { parseArgs } from "node:util";
 import {
   LABELS,
@@ -15,6 +16,7 @@ import {
   childAnswer,
   adoptConsole,
   isConsole,
+  isMenuTool,
   isRecommended,
   readArchive,
   writeArchive,
@@ -62,12 +64,14 @@ import { commitsSince, dropBranch } from "./disposable.mjs";
 import { checkMutation, commanderReceipt, normalize, readCommanderScope } from "./commander-scope.mjs";
 import { ackReport, readTaskFolder, reportsOf, unacked, writeLiveState, freshness } from "./task-board.mjs";
 import { taskBoardModel, taskBoardText, rekeyBuckets } from "./task-view.mjs";
-import { newTask, bindTask, unbindTask, archiveTask, gcTasks, taskBoardIntro, unboundInTaskFolder } from "./task-home.mjs";
+import { refreshEvidence } from "./overview.mjs";
+import { newTask, bindTask, bindPane, unbindTask, archiveTask, gcTasks, taskBoardIntro, unboundInTaskFolder } from "./task-home.mjs";
 import { commanderAction } from "./commander-actions.mjs";
 import { readTaskTodos, renderTodos } from "./task-todos.mjs";
 import { beginSourceHandoff, recordTaskPane, markTaskHandoffUnknown, inspectTaskHandoff, handoffPayloadHash, confirmTaskHandoff, closeTaskSource } from "./task-handoff.mjs";
 import { readTask } from "./task-store.mjs";
 import { quotaLine, quotaRefusal, tightQuota } from "./quota.mjs";
+import { presenceMain, presenceTrigger, readPresence } from "./presence.mjs";
 import { coldMinutes } from "./cache-idle.mjs";
 import { dispatchBlock, enterHandoff, flagKeptNotice, flagPath, releaseFlag } from "../../../hooks/handoff-dispatch.mjs";
 
@@ -97,11 +101,11 @@ async function exitFlushed(code) {
   process.exit(code);
 }
 // presence parses its own flags; the shared parser below would reject --no-handoff and --reason.
-if (command === "owner") await exitFlushed((await import("./presence.mjs")).presenceMain(rest));
+if (command === "owner") await exitFlushed(presenceMain(rest));
 if (command === "notify") {
   let parsed;
-  try { parsed = parseArgs({ args: rest, strict: true, options: { dir: { type: "string" }, line: { type: "string" }, text: { type: "string" }, report: { type: "string" }, id: { type: "string" } } }); }
-  catch (error) { console.log(`用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>]（${error.message}）`); process.exit(1); }
+  try { parsed = parseArgs({ args: rest, strict: true, options: { dir: { type: "string" }, line: { type: "string" }, text: { type: "string" }, report: { type: "string" }, id: { type: "string" }, urgent: { type: "boolean" } } }); }
+  catch (error) { console.log(`用法：console.mjs notify --dir <任務資料夾> --line <工作線> --text <訊息> [--report <路徑>] [--id <訊息 id>] [--urgent]（${error.message}）`); process.exit(1); }
   await exitFlushed((await import("./task-inbox.mjs")).notify(parsed.values));
 }
 if (command === "task-upgrade") process.exit((await import("./task-upgrade.mjs")).taskUpgradeMain(rest));
@@ -144,8 +148,8 @@ if (["task", "task-mode", "task-new", "task-bind", "task-todos"].includes(comman
   }
   if (command === "task" || command === "task-todos") {
     let parsed;
-    const { FORK_FLAG_OPTIONS, needsUpgrade, upgradeMessage } = await import("./task-fork-commands.mjs");
-    try { parsed = parseCoreTaskArgs(rest, FORK_FLAG_OPTIONS); }
+    const { parseTaskArgs, needsUpgrade, upgradeMessage } = await import("./task-fork-commands.mjs");
+    try { parsed = parseTaskArgs(rest); }
     catch { await exitFlushed(await coreTaskMain(command, rest)); }
     if (command === "task" && parsed.positionals.join(" ") === "question ask") {
       const { wordingWarnings } = await import("./question-wording.mjs");
@@ -203,14 +207,17 @@ const { values, positionals } = parseArgs({
     tag: { type: "string" },
     round: { type: "string" },
     from: { type: "string" },
+    pane: { type: "string" },
     file: { type: "string" },
     since: { type: "string" },
     session: { type: "string" },
+    "pane-open": { type: "boolean", default: false },
     branch: { type: "string" },
     dir: { type: "string" },
     ticket: { type: "string" },
     name: { type: "string" },
     continue: { type: "boolean", default: false },
+    kind: { type: "string" },
     out: { type: "string" },
     notes: { type: "string" },
     handoff: { type: "string" },
@@ -234,6 +241,7 @@ const { values, positionals } = parseArgs({
     prune: { type: "boolean", default: false },
     text: { type: "string" },
     id: { type: "string" },
+    all: { type: "boolean", default: false },
   },
 });
 
@@ -297,6 +305,7 @@ function taskModel(data) {
     const folder = readTaskFolder(data.scope.task);
     if (folder.view) folder.names = nameTableFor(data.scope.task);
     folder.receipts = data.scope.receipts;
+    folder.relays = data.scope.relays;
     folder.notice = data.scope.notice;
     const sessions = data.rows.flatMap((row) => row.sessions.map((session) => ({ ...session, cwd: row.path, branch: row.branch })));
     const reports = folder.view ? folder.view.reports.map(report => ({ ...report, path: report.id })) : reportsOf(data.scope.task);
@@ -462,7 +471,15 @@ async function focusOut(data, { change = null } = {}) {
   if (data.rows.scopeReason) payload.scopeReason = `任務範圍：${data.rows.scopeReason}；不顯示其他 session。`;
   const quota = tightQuota();
   if (quota) payload.quota = quotaLine(quota);
+  const presence = readPresence();
+  payload.presence = { away: presence.away, since: presence.since, noHandoff: presence.noHandoff };
   const model = taskModel(data);
+  // Without this the panel reads "no task board" as unbound and drops the board it has.
+  if (!model && data.scope.task) {
+    payload.taskReadFailed = normalize(data.scope.task) ?? data.scope.task;
+    payload.scopeReason = "綁定的任務讀取失敗，請確認任務資料夾";
+  }
+  if (values["pane-open"] && model?.overview) refreshEvidence(data.scope.task, { now });
   // facts feed live-state.json only; the pane never reads them.
   if (model) {
     const { facts, ...board } = model;
@@ -637,7 +654,7 @@ function close() {
   if (again.reasons.length) done(false, `[${label}] 未關閉：分頁已關，但${again.reasons.join("；")}`, again.reasons.join("；"), again.ignored);
   const temp = readDisposable().find((d) => d.kind === "worktree" && d.path === target) ?? null;
   const commits = temp ? commitsSince(temp) : 0;
-  requireMutation({ path: target });
+  requireMutation({ path: target, closing: target });
   const removed = git(main, ["worktree", "remove", target], { timeout: 120_000 });
   if (!removed.ok) done(false, `[${label}] 未關閉：分頁已關，移除 worktree 失敗：${removed.err}`, `移除 worktree 失敗：${removed.err}`);
   try {
@@ -891,7 +908,7 @@ async function answerSession(row, session, said) {
     }
     await sleep(gap);
   }
-  if (await leftWaiting(session, (a) => !(["waiting", "blocked"].includes(a.state) && a.toolName === "AskUserQuestion"))) {
+  if (await leftWaiting(session, (a) => !(["waiting", "blocked"].includes(a.state) && isMenuTool(a.toolName)))) {
     record({ ...fields, delivery: "delivered" });
     return print(`[${tag}] 已選擇：${picked.join("；")}`, 0);
   }
@@ -976,6 +993,11 @@ function childRunning(handle, lines) {
 }
 
 async function sendText(handle, tag, text) {
+  // Only the owner flips their own presence; a session that typed the switch word into another pane would flip it for them.
+  if (presenceTrigger(text)) {
+    console.log(`[${tag}] 未送出：「${text.trim()}」是 ${ownerName()} 本人的離座開關，只能由本人在分頁打或按面板按鈕`);
+    process.exit(1);
+  }
   const at = Date.now();
   let result = await deliver(handle, text);
   let note = "";
@@ -1255,42 +1277,63 @@ function quotaGate() {
   if (quota) fail(quotaRefusal(quota, "--over-quota"));
 }
 
+function agentKind() {
+  const kind = values.kind ?? "claude";
+  if (kind !== "claude" && kind !== "agy") fail(`不支援的 --kind：${kind}（只支援 claude 或 agy）`);
+  return kind;
+}
+
+function bindOpenedPane(m, handle) {
+  if (m.name !== "herdr" || !process.env.HERDR_SOCKET_PATH) return;
+  const scope = readCommanderScope();
+  if (!scope.reason && scope.task) bindPane(handle, scope.task);
+}
+
 function open() {
-  if (!values.path) fail("用法：console.mjs open --path <worktree> [--continue]");
-  quotaGate();
+  if (!values.path) fail("用法：console.mjs open --path <worktree> [--kind claude|agy] [--continue]");
+  const kind = agentKind();
+  if (kind === "claude") quotaGate();
   const target = realpath(values.path);
   const m = manager();
-  const created = m.create(target, { args: values.continue ? ["--continue"] : [] });
+  const created = m.create(target, { kind, args: values.continue ? ["--continue"] : [] });
   if (!created.ok) fail(`未開分頁：${created.code}`);
+  bindOpenedPane(m, created.handle);
   const ready = m.waitReady(created.handle, 60000);
   if (!ready.ok) fail(`未就緒：${ready.code}（terminal ${created.handle}）`);
   console.log(`terminal: ${created.handle}`);
 }
 
-// herdr mode's 開工: git worktree, the console's own ticket record, a tab running claude, then the first instruction.
+// herdr mode's 開工: git worktree, the console's own ticket record, a tab running claude/agy, then the first instruction.
 function start() {
   const text = positionals.join(" ").trim();
   if (!values.repo || !values.branch || !values.dir || !text) {
-    fail("用法：console.mjs start --repo R --branch B --dir <資料夾名稱> [--ticket KEY-n | --name <暱稱>] [--interview] [--path P] -- <首則指令>");
+    fail("用法：console.mjs start --repo R --branch B --dir <資料夾名稱> [--kind claude|agy] [--ticket KEY-n | --name <暱稱>] [--interview] [--path P] -- <首則指令>");
   }
-  quotaGate();
+  const kind = agentKind();
+  if (kind === "claude") quotaGate();
   const m = manager();
   if (m.name !== "herdr") fail("Orca 模式照 kickoff.md 用 orca worktree create 開工");
   const main = mainCheckout(realpath(repoArg()));
   rememberRepo(main);
   const label = values.ticket?.toUpperCase() ?? values.name ?? values.branch;
   let target = gitWorktrees(main).find((w) => w.branch === values.branch)?.path ?? null;
-  if (!target) {
+  let createdWorktree = false;
+  if (target) {
+    requireMutation({ path: target, creating: "open" });
+  } else {
     const want = values.path ? path.resolve(values.path) : path.join(worktreeHome(), path.basename(main), values.dir);
+    requireMutation({ path: want, creating: "new" });
     const has = git(main, ["rev-parse", "--verify", "--quiet", `refs/heads/${values.branch}`]).ok;
     fs.mkdirSync(path.dirname(want), { recursive: true });
     const add = git(main, ["worktree", "add", ...(has ? [want, values.branch] : ["-b", values.branch, want])], { timeout: 120_000 });
     if (!add.ok) fail(`[${label}] 未開工：建 worktree 失敗：${add.err}`);
     target = realpath(want);
+    createdWorktree = true;
     recordWorktree(target, { ticket: values.ticket?.toUpperCase() ?? null, displayName: values.name ?? null, interview: values.interview, repo: path.basename(main) });
   }
-  const opened = m.create(target, { label });
+  const opened = m.create(target, { label, kind, scopeCreate: createdWorktree ? "new" : "open" });
   if (!opened.ok) fail(`[${label}] 未開工：開分頁失敗（${opened.code}）`);
+  bindOpenedPane(m, opened.handle);
   console.log(`worktree: ${target}`);
   console.log(`terminal: ${opened.handle}`);
   if (!opened.ready) fail(`[${label}] 未開工：新分頁沒就緒（${opened.code}），用 \`${screenHint(opened.handle)}\` 看畫面`);
@@ -1313,15 +1356,16 @@ async function move() {
   const tag = sessionTag(row, session);
   const state = session.agent?.state;
   if (state !== "done" && state !== "idle") fail(`[${tag}] 未搬：${UNMOVABLE[state] ?? "狀態不明"}，等它停下來再搬`);
+  const kind = session.agent?.kind ?? "claude";
   const transcript = session.agent.transcript;
-  if (!transcript) fail(`[${tag}] 未搬：讀不到對話紀錄`);
-  const sessionId = path.basename(transcript, ".jsonl");
+  const sessionId = kind === "agy" ? session.agent.sessionId : transcript ? path.basename(transcript, ".jsonl") : null;
+  if (!sessionId) fail(`[${tag}] 未搬：讀不到對話紀錄`);
   const dest = m.moveTarget(session.handle, row.path, values.to ?? null);
   if (!dest.ok) fail(`[${tag}] 未搬：${dest.code === "no-workspace" ? `沒有叫「${dest.name}」的工作區` : dest.code}`);
   if (dest.already) return print(`[${tag}] 已在工作區「${dest.name}」，不用搬`, 0);
   const old = session.handle;
   requireMutation({ handle: old }, { sessionId: session.agent?.sessionId });
-  const created = m.create(row.path, { args: ["--resume", sessionId], label: tag, workspace: dest.workspace });
+  const created = m.create(row.path, { kind, args: [kind === "agy" ? "-r" : "--resume", sessionId], label: tag, workspace: dest.workspace });
   if (!created.ok) fail(`[${tag}] 未搬：開新分頁失敗（${created.code}），舊分頁保留`);
   const handle = created.handle;
   const abort = (why) => {
@@ -1581,7 +1625,6 @@ const commands = {
   "commander-status": commanderCommand,
   "commander-say": commanderCommand,
   "commander-recommend": commanderCommand,
-  "commander-next": commanderCommand,
   "commander-accept": commanderCommand,
   "commander-return": commanderCommand,
   board,
@@ -1593,6 +1636,12 @@ const commands = {
   send,
   "close-check": closeCheck,
   close,
+  "close-pane": async () => {
+    const { closePane } = await import("./close-pane.mjs");
+    const result = closePane(manager(), values.pane);
+    console.log(result.line);
+    process.exit(result.ok ? 0 : 1);
+  },
   "await-start": awaitStart,
   prompt: promptCommand,
   handoff,

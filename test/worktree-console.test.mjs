@@ -1876,6 +1876,11 @@ test("送出確認：真實子 session 畫面判定送達／排隊中／送 Esc 
   const verdict = (name, text = SCREENS[name][1]) => deliveryVerdict(screenOf(name), text);
   assert.deepEqual(verdict("chat"), { verdict: "delivered" }, "一般對話：那句話已進對話");
   assert.deepEqual(verdict("chatWrapped"), { verdict: "delivered" }, "長句被畫面折行也認得出來");
+  const chat = screenOf("chat");
+  const box = chat.tail.findLastIndex((line) => line.startsWith("❯"));
+  const marked = { ...chat, tail: chat.tail.map((line, i) => (i < box ? line.replace(/^❯/, "›") : line)) };
+  assert.notDeepEqual(marked.tail, chat.tail);
+  assert.deepEqual(deliveryVerdict(marked, SCREENS.chat[1]), { verdict: "delivered" }, "Claude Code 2.1.358 的對話開頭是 ›");
   assert.deepEqual(verdict("queued"), { verdict: "queued" }, "執行中排隊也算送達");
   assert.deepEqual(verdict("workflows"), { verdict: "retry", reason: "畫面停在檢視頁" }, "/workflows 檢視頁吃掉文字：送 Esc 重送");
   assert.deepEqual(verdict("pasted"), { verdict: "failed", reason: "被當成貼上內容收起，還留在輸入框" }, "收成 Pasted text：一般對話畫面不送 Esc");
@@ -2190,8 +2195,8 @@ test("中控台交棒：依舊分頁是中控台記成「中控台」，開在�
   }
 });
 
-test("SKILL.md：詳情建議只在〈看板與詳情〉；〈指揮〉的「照建議」展開成完整指令送出、不送原文", () => {
-  const skill = fs.readFileSync(path.join(root, "skills", "worktree-console", "SKILL.md"), "utf8");
+test("ticket-console.md：詳情建議只在〈看板與詳情〉；〈指揮〉的「照建議」展開成完整指令送出、不送原文", () => {
+  const skill = fs.readFileSync(path.join(root, "skills", "worktree-console", "references", "ticket-console.md"), "utf8");
   const section = (heading) => skill.split(/\n## /).find((s) => s.startsWith(heading)) ?? "";
   const board = section("看板與詳情");
   assert.match(board, /詳情建議：/);
@@ -2202,7 +2207,7 @@ test("SKILL.md：詳情建議只在〈看板與詳情〉；〈指揮〉的「照
   assert.match(command, /不把「照建議」原文送進子 session/);
   assert.match(command, /console\.mjs send/);
   assert.match(command, /after-send/);
-  assert.match(section("主動回報"), /中控台不自己補建議/);
+  assert.match(section("回報格式"), /中控台不自己補建議/);
 });
 
 // A console home of its own: this tab registered as the console, with or without the focus band polling.
@@ -2725,41 +2730,18 @@ test("有 mods 時在輸入框回覆（send 送達）也算回完這題：專注
   assert.ok(!fs.existsSync(path.join(plain, "focus.json")));
 });
 
-test("蒸餾提醒：保存的對話紀錄滿 20 份時 watcher 印一行提醒（附路徑清單檔）並帶 baseline 結束；同一批下次不再叫醒，中控台重啟再提醒", () => {
+test("保存的對話紀錄超過 20 份：watcher 不印蒸餾提醒、不因此結束，重啟也一樣", () => {
   const log = fs.mkdtempSync(path.join(tmp, "distill-log-"));
   fs.mkdirSync(path.join(log, ".state"), { recursive: true });
-  fs.writeFileSync(path.join(log, ".state", "archive.json"), JSON.stringify({ order: Array.from({ length: 20 }, (_, i) => `sid-${i}`), sources: {} }));
-  const dir = fake();
-  const env = { WORKTREE_CONSOLE_LOG_DIR: log, WATCH_TIMEOUT_MS: "300" };
-  const first = run("watch.mjs", [], { dir, env });
-  assert.match(first.lines[0], /^\[蒸餾\] 已保存 20 份對話紀錄待蒸餾，這批 20 份的路徑清單：.*distill-batch\.txt；處理完打「已蒸餾」$/);
-  assert.match(first.lines.at(-1), /^baseline: /);
-  assert.equal(first.lines.length, 2);
-  assert.equal(fs.readFileSync(path.join(log, "distill-batch.txt"), "utf8").trim().split("\n").length, 20);
-  const again = run("watch.mjs", ["--baseline", first.lines.at(-1).slice("baseline: ".length)], { dir, env });
-  assert.ok(!again.out.includes("[蒸餾]"), again.out);
-  assert.match(run("watch.mjs", [], { dir, env }).lines[0], /^\[蒸餾\]/, "中控台重啟（不帶 baseline）再提醒");
-  assert.match(run("console.mjs", ["distilled"], { dir, env }).out, /^\[蒸餾\] 已標記處理到第 20 份/);
-  assert.ok(!run("watch.mjs", [], { dir, env }).out.includes("[蒸餾]"));
-});
-
-test("蒸餾提醒：範圍內沒有 session 時 baseline 行仍帶得回去，照 skill 重掛不再印提醒、繼續監看", () => {
-  const log = fs.mkdtempSync(path.join(tmp, "distill-empty-log-"));
-  fs.mkdirSync(path.join(log, ".state"), { recursive: true });
-  fs.writeFileSync(path.join(log, ".state", "archive.json"), JSON.stringify({ order: Array.from({ length: 20 }, (_, i) => `sid-${i}`), sources: {} }));
+  fs.writeFileSync(path.join(log, ".state", "archive.json"), JSON.stringify({ order: Array.from({ length: 25 }, (_, i) => `sid-${i}`), sources: {} }));
   const dir = fake({ mutatePs: (ps) => { for (const w of ps.result.worktrees) w.agents = []; } });
-  const env = { WORKTREE_CONSOLE_LOG_DIR: log, WATCH_TIMEOUT_MS: "5000", WATCH_INTERVAL_MS: "30", WORKTREE_CONSOLE_HOME: path.join(tmp, "home-empty") };
-  const first = run("watch.mjs", [], { dir, env });
-  assert.match(first.lines[0], /^\[蒸餾\]/);
-  assert.equal(first.lines.at(-1), "baseline: -");
-  const printed = first.lines.at(-1).slice("baseline: ".length);
-  const polls = () => fs.readFileSync(path.join(dir, "calls.log"), "utf8").split("\n").filter((line) => line === "worktree ps").length;
-  const beforeRestart = polls();
-  const again = run("watch.mjs", ["--baseline", printed], { dir, env });
-  assert.equal(again.code, 0, again.err);
-  assert.ok(polls() - beforeRestart >= 3, "重掛後至少輪詢三次");
-  assert.ok(!again.out.includes("[蒸餾]"), again.out);
-  assert.match(again.out, /\[watch\] timeout/, "持續監看到時限");
+  const env = { WORKTREE_CONSOLE_LOG_DIR: log, WATCH_TIMEOUT_MS: "1000", WATCH_INTERVAL_MS: "30", WORKTREE_CONSOLE_HOME: path.join(tmp, "home-distill") };
+  for (const args of [[], ["--baseline", "-"], []]) {
+    const res = run("watch.mjs", args, { dir, env });
+    assert.equal(res.code, 0, res.err);
+    assert.ok(!res.out.includes("蒸餾"), res.out);
+    assert.match(res.out, /\[watch\] timeout/);
+  }
 });
 
 test("空 baseline 重掛：範圍內已在等回答的 session 第一輪就回報", () => {

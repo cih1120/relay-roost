@@ -33,7 +33,8 @@ const BOARD_HEAD = ["狀態", "票號", "摘要", "階段", "最後動態"];
 const MIN_CLIP = 8;
 const KEY_STOPWORDS = new Set(["release", "hotfix", "v", "rc", "build", "version"]);
 const MENU_TOOL = "AskUserQuestion";
-const menuOpen = (agent) => agent?.toolName === MENU_TOOL && agent.state !== "done";
+export const isMenuTool = (name) => name === MENU_TOOL || name === "ask_question";
+const menuOpen = (agent) => isMenuTool(agent?.toolName) && agent.state !== "done";
 const NICKNAME = /^[a-z]{3,8}$/i;
 export const ALIAS = /^[a-z]{3,5}$/;
 const CLIP_BRANCH = 8;
@@ -379,7 +380,7 @@ export function agentStatus(agent) {
   const state = agent?.state;
   if (state === "anomaly") return { kind: "anomaly", text: "", raw: agent.herdr?.raw ?? null, screen: agent.screen ?? [] };
   if (state === "working") return { kind: "busy", text: agent.prompt ?? "" };
-  if ((state === "waiting" || state === "blocked") && agent.toolName === MENU_TOOL) {
+  if ((state === "waiting" || state === "blocked") && isMenuTool(agent.toolName)) {
     return { kind: "waiting", menu: parseMenu(agent.toolInput), text: "" };
   }
   if (state === "waiting" || state === "blocked") {
@@ -656,7 +657,7 @@ function loggedTranscript(handle) {
 
 // A turn the API refused leaves Orca an empty last message or an earlier failed tool's output; the transcript holds the error itself.
 function withApiError(status, agent, handle) {
-  if (agent?.state !== "done" || !handle) return status;
+  if (agent?.kind === "agy" || agent?.state !== "done" || !handle) return status;
   const error = lastApiError(loggedTranscript(handle));
   return error ? { kind: "done", text: `⚠️ ${error}` } : status;
 }
@@ -696,6 +697,7 @@ const GOAL_FOOTER_LINES = 10;
 // A stop between /goal judge rounds counts as running: transcript and footer both must say /goal is on, either
 // alone decides when the other is unreadable, neither readable holds the stop 60s; a stop past 5 minutes never.
 function goalRunning(agent, worktreePath, handle, elapsed) {
+  if (agent?.kind === "agy") return false;
   if (elapsed >= GOAL_MAX_MS) return false;
   const file = agent.transcript && fs.existsSync(agent.transcript) ? agent.transcript : goalTranscript(handle, worktreePath, agent.prompt);
   const logged = file ? goalInTranscript(file) : null;
@@ -994,7 +996,7 @@ export function collect(repoArg = null, { withStage = true, withTitles = false, 
   const handoff = handoffHidden(handoffEvents(scope));
   const hidden = new Set([...(scope.task ? [] : [self.handle]), ...consoleHandles(terminalRows, self, register), ...handoff.handles].filter(Boolean));
   const hiddenPanes = new Set([...terminalRows.filter((t) => hidden.has(t.handle)).map((t) => `${t.tabId}:${t.leafId}`), ...handoff.panes]);
-  const claude = terminalRows.filter((t) => allowed.has(`${t.tabId}:${t.leafId}`) && t.agentIdentity === "claude" && !hidden.has(t.handle));
+  const claude = terminalRows.filter((t) => allowed.has(`${t.tabId}:${t.leafId}`) && (t.agentIdentity === "claude" || t.agentIdentity === "agy") && !hidden.has(t.handle));
 
   const orcaByPath = new Map(snap.worktrees.map((w) => [realpath(w.path), w]));
   const psByPath = new Map(snap.ps.map((w) => [realpath(w.path), w]));
@@ -1675,13 +1677,13 @@ export const UNSEEN = "畫面上沒看到這句話";
 const NEEDLE_MAX = 40;
 const squash = (text) => String(text ?? "").replace(/\s+/g, "");
 
-// The newest user prompt block; a prompt whose `❯` line scrolled off shows up as the leading unmarked block.
+// The newest user prompt block; a prompt whose `❯` (Claude Code 2.1.358: `›`) line scrolled off shows up as the leading unmarked block.
 function lastPrompt(lines) {
   let found = null;
   let current = null;
   let leading = true;
   for (const line of lines) {
-    if (line.startsWith("❯")) found = current = [line.slice(1)];
+    if (/^[❯›]/.test(line)) found = current = [line.slice(1)];
     else if (/^\S/.test(line)) current = null;
     else if (current) current.push(line);
     else if (leading) found = current = [line];

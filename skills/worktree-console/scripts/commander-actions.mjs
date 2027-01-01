@@ -3,19 +3,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkMutation, normalize, readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
+import { checkMutation, isTakeover, newestTakeover, normalize, readCommanderScope, scopeStatePath, targetFromTerminal } from "./commander-scope.mjs";
 import { consoleHome, isConsole, KEEPALIVE_TEXT, readKeepalive, watcherPrompt } from "./lib.mjs";
 import { ownerName } from "./owner-name.mjs";
 import { KEEPALIVE_AFTER_MS, sessionEntries } from "./keepalive.mjs";
-import { readEntries } from "./log.mjs";
+import { promptText, readEntries } from "./log.mjs";
 import { readTask } from "./task-store.mjs";
+import { isRexHandle } from "./rex.mjs";
+import { configText, userConfig } from "./user-config.mjs";
 import { limitRelayDue, relayAllowed } from "./limit-relay.mjs";
+import { truthy } from "../../../hooks/auto-handoff.mjs";
 import { handoffFolder, latestHandoff } from "../../../hooks/handoff-rolling.mjs";
 
 const HOUR_MS = 60 * 60 * 1000;
 const HANDOFF_TIMEOUT_MS = 15 * 60 * 1000;
-// The only texts the panel may send; anything else is refused before delivery.
-const SAY_TEXTS = Object.freeze({ status: "狀況", continue: "繼續" });
+// The only texts the panel may send; anything else is refused before delivery. 回座 is sent by the panel's 回座 press, so the
+// commander answers it as if the owner had typed it. align and tidy are the 整理文件／清舊線 presses; config.json's
+// commanderTexts may word those two for a skill of the user's own.
+const SAY_TEXTS = Object.freeze({
+  status: "狀況",
+  continue: "繼續",
+  back: "回座",
+  align: "比對這個任務的文件、帳本與面板，列出對不上的地方並修正",
+  tidy: "關掉已結案的工作線與閒置的 worker 分頁，再用 task-clean 預覽可以清掉的舊檔",
+});
+const CUSTOM_TEXTS = ["align", "tidy"];
+const sayText = (key) => (CUSTOM_TEXTS.includes(key) && configText(userConfig().commanderTexts?.[key])) || SAY_TEXTS[key];
 const CONSOLE_SCRIPT = fileURLToPath(new URL("./console.mjs", import.meta.url));
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code === "ENOENT") return {}; throw e; } };
@@ -26,30 +39,43 @@ function save(file, state) {
   finally { try { fs.unlinkSync(temp); } catch {} }
 }
 
+// Older versions created the lock empty and wrote the pid after; one that died in between left a lock nobody reclaimed,
+// refusing every panel action and limit relay. Past this age an empty lock is nobody's.
+const EMPTY_LOCK_STALE_MS = 60 * 1000;
+function heldByNobody(lock) {
+  try {
+    const pid = Number(fs.readFileSync(lock, "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) return Date.now() - fs.statSync(lock).mtimeMs >= EMPTY_LOCK_STALE_MS;
+    process.kill(pid, 0);
+    return false;
+  } catch (err) { return err.code === "ESRCH"; }
+}
 export function acquireCommanderActionLock(scope) {
   const lock = scopeStatePath(consoleHome(), "commander-actions.json.lock", scope);
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
-    let fd;
+    // Linked into place with the pid already written, so the lock never exists empty.
+    const temp = `${lock}.${process.pid}.tmp`;
     try {
-      fd = fs.openSync(lock, "wx");
-      fs.writeFileSync(fd, String(process.pid));
-      fs.closeSync(fd);
+      fs.writeFileSync(temp, String(process.pid));
+      fs.linkSync(temp, lock);
       return { ok: true, release: () => fs.unlinkSync(lock) };
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try {
-        const pid = Number(fs.readFileSync(lock, "utf8"));
-        if (!Number.isInteger(pid) || pid <= 0) return { ok: false };
-        process.kill(pid, 0);
-        return { ok: false };
-      } catch (err) {
-        if (err.code !== "ESRCH") return { ok: false };
-        try { fs.unlinkSync(lock); } catch { return { ok: false }; }
-      }
-    }
+      if (!heldByNobody(lock)) return { ok: false };
+      try { fs.unlinkSync(lock); } catch { return { ok: false }; }
+    } finally { try { fs.unlinkSync(temp); } catch {} }
   }
   return { ok: false };
+}
+
+// Only the task's newest takeover may open the next commander on a limit stop: a relayed-away predecessor still has
+// its registry entry and its own panel, and one that also hit the limit must not open a second successor.
+// A task with no takeover yet relays as before; an unreadable record relays nobody.
+function mayRelay(ctx) {
+  let newest;
+  try { newest = newestTakeover(ctx.scope.task); } catch { return false; }
+  return !newest || isTakeover(newest, { sessionId: ctx.sessionId, pane: ctx.target.handle, socket: process.env.HERDR_SOCKET_PATH, scope: process.env.HERDR_SESSION ?? "" });
 }
 
 // The three ids differ in practice when one pane runs several Claude sessions in a row; naming them shows which one is stale.
@@ -70,7 +96,7 @@ export function commanderContext(manager, snap = manager.snapshot()) {
 
 function blocked(ctx, now, kept) {
   if (ctx.reason) return ctx.reason;
-  if (!ctx.agent || !["done", "idle", "waiting"].includes(ctx.agent.state) || ctx.agent.toolName === "AskUserQuestion") return "這輪結束後可操作";
+  if (!ctx.agent || !["done", "idle", "waiting"].includes(ctx.agent.state) || ctx.agent.toolName === "AskUserQuestion" || ctx.agent.toolName === "ask_question") return "這輪結束後可操作";
   if (kept) return "上游正在保溫或自動交棒，暫停操作";
   return null;
 }
@@ -79,6 +105,9 @@ function entriesOf(ctx) {
   if (ctx.entries === undefined) ctx.entries = (ctx.agent?.transcript ? readEntries(ctx.agent.transcript) : sessionEntries({ path: ctx.target.cwd }, { handle: ctx.target.handle, agent: ctx.agent })) ?? [];
   return ctx.entries;
 }
+// On a busy machine the screen check gives up before the words show; this session's own transcript then says they arrived.
+const arrivedLate = (ctx, last) => last?.kind === "say" && last.state === "uncertain" && entriesOf(ctx).some((entry) => entry.type === "user" && !entry.isSidechain
+  && Date.parse(entry.timestamp) >= last.at && promptText(entry)?.trim() === sayText(last.say));
 function deadline(ctx) {
   if (!ctx.target) return null;
   const entries = entriesOf(ctx);
@@ -195,12 +224,16 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       state.handoff = { ...resolved, changedAt: now };
       save(file, state);
     }
+    if (arrivedLate(ctx, state.lastAction)) {
+      state.lastAction = { ...state.lastAction, ok: true, state: "confirmed", reason: null };
+      save(file, state);
+    }
     let current = view(ctx, state, now, kept);
     if (state.pingStopAt !== undefined && state.pingStopAt === ctx.agent?.stateStartedAt) current.pingBlocked ||= "這次停下已送出 Ping，結果不明時不重送";
     let relay = null;
     if (kind === "poll") {
       const stop = limitRelayDue(entriesOf(ctx), now);
-      relay = stop && !current.nextBlocked && relayAllowed(stop, { attempt: state.relay, manual: state.next }, now, nextOutcome) ? stop : null;
+      relay = stop && !truthy(process.env.AUTO_HANDOFF_OFF) && !isRexHandle(ctx.target?.handle) && !current.nextBlocked && mayRelay(ctx) && relayAllowed(stop, { attempt: state.relay, manual: state.next }, now, nextOutcome) ? stop : null;
       if (relay) {
         const tries = state.relay?.resetAt === relay.resetAt ? state.relay.tries + 1 : 1;
         state.relay = { resetAt: relay.resetAt, tries, at: now, log: null };
@@ -234,7 +267,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       if (kind === "return" && (round || !reportId)) return fail("退回一次只退一份報告");
       const live = acceptTargets(ctx, { round, reportId });
       if (!live) return fail("項目已變更，沒有寫入");
-      // A round accepts only what was on screen when she pressed (expect); a report that arrived since stops it.
+      // A round accepts only what was on screen when the owner pressed (expect); a report that arrived since stops it.
       const shown = typeof expect === "string" ? expect.split(",").filter(Boolean) : null;
       if (round && (!shown || [...shown].sort().join() !== [...live.reports].sort().join())) return fail("這一輪的待驗收報告已經變了，沒有寫入；看過新的再按");
       const fresh = commanderContext(manager);
@@ -267,7 +300,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };
     }
-    // Opens the next commander beside this one, on the newer of the formal and rolling handoffs; this one is never closed.
+    // The limit relay opens the next commander beside this one, on the newer of the formal and rolling handoffs; this one is never closed.
     if (kind === "next") {
       if (current.nextBlocked) return fail(current.nextBlocked);
       const fresh = commanderContext(manager);
@@ -286,7 +319,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
       save(file, state);
       return { ok: true, ...view(ctx, state, now, kept) };
     }
-    if (kind === "say" && !Object.hasOwn(SAY_TEXTS, say ?? "")) return fail("用法：console.mjs commander-say --text status|continue");
+    if (kind === "say" && !Object.hasOwn(SAY_TEXTS, say ?? "")) return fail("用法：console.mjs commander-say --text status|continue|back|align|tidy");
     if (kind !== "ping" && kind !== "handoff" && kind !== "say") return fail("未知總指揮操作");
     const blockedBy = (view) => kind === "ping" ? view.pingBlocked : kind === "say" ? view.sayBlocked : view.handoffBlocked;
     if (blockedBy(current)) return fail(blockedBy(current));
@@ -304,7 +337,7 @@ export async function commanderAction(manager, kind = "status", { pin, say, ques
     if (refusal) return fail(refusal);
     const decision = checkMutation(manager, { handle: ctx.target.handle }, { sessionId: ctx.sessionId });
     if (!decision.ok) return fail(decision.reason);
-    const text = kind === "ping" ? KEEPALIVE_TEXT : kind === "say" ? SAY_TEXTS[say]
+    const text = kind === "ping" ? KEEPALIVE_TEXT : kind === "say" ? sayText(say)
       : `請在本 session 留下 handoff 文件，使用繁體中文寫到這個確切路徑：${doc} 。假設 ${ownerName()} 很久之後才回來，請交代目前狀態、下一步與待釐清問題。只寫文件，不開新 session、不交棒、不切換對話、不關閉任何視窗或分頁；寫完就結束這輪。`;
     state.lastAction = { kind, at: now, ok: null, reason: null, ...(kind === "say" ? { say } : {}) };
     if (kind === "say") state.sayStopAt = ctx.agent.stateStartedAt;

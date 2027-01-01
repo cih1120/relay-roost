@@ -39,6 +39,13 @@ test("takeover binds, names the tab and prints a receipt with the next generatio
   assert.match(result.stdout, /takeover-receipt: gen=8 pane=w1:p1 session=session-one ok=10\/11 owner=2 status=incomplete/);
   assert.match(result.stdout, /現況：ok/);
 });
+test("離座時接手收據的第一則只貼接手那段、不貼 task status", (t) => {
+  const f = fixture(t);
+  assert.match(f.run().stdout, /給 使用者 的第一則（原樣貼，接著貼 task status）/);
+  fs.mkdirSync(f.env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true }));
+  assert.match(f.run().stdout, /給 使用者 的第一則（本人離座中：只貼這段、不貼 task status，本人打「回座」時 hook 會附上狀況）/);
+});
 test("rerun in the same session keeps the generation and changes nothing", (t) => {
   const f = fixture(t); success(f.run());
   const receipts = f.receipts(), binding = fs.readFileSync(f.binding, "utf8"), state = f.state();
@@ -73,7 +80,7 @@ test("--launch spawns claude -n with the takeover prompt", (t) => {
   const f = fixture(t); const output = path.join(f.dir, "argv.json"), bin = path.join(f.dir, "claude.mjs");
   fs.writeFileSync(bin, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.argv.slice(2)));\nprocess.exit(7);\n`); fs.chmodSync(bin, 0o755); f.env.WTC_CLAUDE_BIN = bin;
   const result = f.run("--launch"); assert.equal(result.status, 7, result.stdout + result.stderr);
-  const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 6), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high"]); assert.ok(args[6].startsWith(TAKEOVER_HEAD)); assert.ok(args[6].includes(f.task)); assert.equal(f.state().panes[0].label, "原分頁"); assert.equal(fs.existsSync(path.join(f.task, ".console/takeovers.json")), false); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
+  const args = JSON.parse(fs.readFileSync(output)); assert.deepEqual(args.slice(0, 8), ["-n", "測試｜總指揮 v1", "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}']); assert.ok(args[8].startsWith(TAKEOVER_HEAD)); assert.ok(args[8].includes(f.task)); assert.equal(f.state().panes[0].label, "原分頁"); assert.equal(fs.existsSync(path.join(f.task, ".console/takeovers.json")), false); assert.match(result.stdout, /takeover-receipt:/); assert.doesNotMatch(result.stdout, /- watcher：|- 現況：/);
 });
 
 // One pane can run several Claude sessions in a row; herdr then still names the first one (seen on a real commander).
@@ -278,10 +285,45 @@ test("a stale item untouched since this generation's receipt holds the takeover 
   assert.match(done.stdout, /- 過時項目：ok/);
   assert.match(done.stdout, /status=complete/);
 });
-test("a session renamed to something else still has /rename to do", (t) => {
+test("a session named otherwise is renamed by this pane's mod at turn end, not by the owner", (t) => {
   const f = fixture(t); success(f.run());
   finish(f, { title: "別的名字" });
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /- Claude session 名稱：ok（這輪結束時面板 mod 自動改名為 測試｜總指揮 v1；沒改成就打 \/rename 測試｜總指揮 v1）/);
+  assert.doesNotMatch(result.stdout, /請你打：\/rename/);
+  const request = JSON.parse(fs.readFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "renames", "session-one.json"), "utf8"));
+  assert.equal(request.title, "測試｜總指揮 v1");
+});
+test("a tab the launcher already named with the next generation keeps that number", (t) => {
+  const f = fixture(t, { labels: ["測試｜總指揮 v2"] });
+  fs.writeFileSync(path.join(f.notes, "README.md"), "現任總指揮：測試｜總指揮 v3（claude｜herdr w1:p9）\n");
+  const file = path.join(f.herdr, "state.json"), state = f.state();
+  state.panes[0].label = "測試｜總指揮 v4";
+  fs.writeFileSync(file, JSON.stringify(state));
+  const result = f.run("--notes", f.notes); success(result);
+  assert.match(result.stdout, /takeover-receipt: gen=4 /);
+  assert.equal(f.state().panes[0].label, "測試｜總指揮 v4");
+});
+test("a new session in a tab still named for the recorded generation takes the next one", (t) => {
+  const f = fixture(t); success(f.run());
+  f.env.CLAUDE_CODE_SESSION_ID = "session-two";
+  const result = f.run(); success(result);
+  assert.match(result.stdout, /takeover-receipt: gen=2 /);
+});
+test("a rerun drops the rename request an earlier run left once the session already has its name", (t) => {
+  const f = fixture(t); success(f.run());
+  finish(f);
+  const request = path.join(f.env.WORKTREE_CONSOLE_HOME, "renames", "session-one.json");
+  fs.mkdirSync(path.dirname(request), { recursive: true });
+  fs.writeFileSync(request, JSON.stringify({ title: "測試｜總指揮 v2" }));
+  success(f.run());
+  assert.equal(fs.existsSync(request), false);
+});
+test("without this pane's mod polling, /rename stays the owner's to type", (t) => {
+  const f = fixture(t); success(f.run());
+  finish(f, { title: "別的名字", panel: "w1:p77" });
   assert.match(f.run().stdout, /請 使用者 做（只有本人能打，不算進 status）：\n(?:- .*\n)*- Claude session 名稱：\/rename 測試｜總指揮 v1/);
+  assert.equal(fs.existsSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "renames", "session-one.json")), false);
 });
 test("--locate lists notes folders whose home is here, with their state folder and newest handoff, and changes nothing", (t) => {
   const f = fixture(t);
@@ -325,19 +367,25 @@ test("an unconfirmed handoff whose successor pane is gone is voided by the verif
   assert.equal(after.lapsed, "目的分頁已不在，自動作廢");
   assert.deepEqual(after.voidedBy, { host: "herdr", id: "session-one" });
 });
-test("an unconfirmed handoff whose successor pane is still open holds the takeover and becomes one question for the owner", (t) => {
+test("an unconfirmed commander handoff whose successor pane is still open holds the takeover and prints the commands that void it, no question", (t) => {
   const f = fixture(t, { labels: ["別的分頁"] });
   const claim = claimedTask(f, { successorPane: "w1:p50" });
   const result = f.run(); success(result);
-  assert.match(result.stdout, /- 未確認交棒：1 筆；要你做：.*claim cccccccccccc（commander 第 3 代，目的 pane w1:p50）→ 待決題 claim-cccccccccccc/);
+  assert.match(result.stdout, /- 未確認交棒：1 筆；要你做：照下列指令作廢（claim cccccccccccc（commander 第 3 代，目的 pane w1:p50）→ 自己作廢、不問 使用者：/);
+  assert.match(result.stdout, new RegExp(`authorization record --dir .* --scope ${claim.id} .*claim reconcile --dir .* --id ${claim.id} --void --authorization <授權 id>`));
   assert.match(result.stdout, /status=incomplete/);
-  assert.equal(stateOf(f).claims[0].phase, "unknown");
+  assert.equal(stateOf(f).claims[0].phase, "unknown", "沒作廢前照樣擋著");
+  assert.equal(stateOf(f).questions.length, 0);
+  const task = (...args) => spawnSync(process.execPath, [script, "task", ...args, "--dir", f.task], { env: f.env, encoding: "utf8" });
+  const auth = task("authorization", "record", "--scope", claim.id, "--text", "作廢未確認的總指揮交棒", "--source", "外掛常設規則：未確認的總指揮交棒由總指揮自己作廢，不問擁有者");
+  success(auth);
+  const authId = stateOf(f).authorizations.at(-1).id;
+  success(task("claim", "reconcile", "--id", claim.id, "--void", "--authorization", authId, "--reason", "接手時未確認"));
+  assert.equal(stateOf(f).claims[0].phase, "void");
   const again = f.run(); success(again);
-  const questions = stateOf(f).questions.filter((question) => question.id === `claim-${claim.id.slice(0, 12)}`);
-  assert.equal(questions.length, 1, "重跑不重複登記");
-  assert.equal(questions[0].status, "open");
+  assert.match(again.stdout, /- 未確認交棒：ok（0 筆）/);
+  assert.equal(stateOf(f).questions.length, 0);
 });
-
 test("the handoff that launched this very pane is confirmed by its verified commander, not asked about", (t) => {
   const f = fixture(t);
   claimedTask(f, { successorPane: "w1:p1" });
@@ -362,4 +410,26 @@ test("a worker chain's claim is left to its own lapse, not voided by the takeove
   const result = f.run(); success(result);
   assert.equal(stateOf(f).claims[0].phase, "unknown");
   assert.match(result.stdout, /- 未確認交棒：1 筆；.*worker:a 第 3 代/);
+});
+// The card replaces commander.md, `console.mjs prompt` and the start-up steps.
+test("takeover prints the commander card with real paths, small enough to replace the start-up reads", (t) => {
+  const f = fixture(t);
+  const result = f.run(); success(result);
+  const start = result.stdout.indexOf("# 綁定任務的總指揮（接手卡）");
+  const end = result.stdout.indexOf("給 使用者 的第一則");
+  assert.ok(start >= 0 && end > start, result.stdout);
+  const card = result.stdout.slice(start, end);
+  assert.ok(card.length <= 3000, `card ${card.length} chars`);
+  assert.ok(result.stdout.length <= 5000, `takeover ${result.stdout.length} chars`);
+  assert.doesNotMatch(card, /<base>|<任務>/);
+  assert.ok(card.includes(`${path.join(root, "skills/worktree-console/scripts/watch.mjs")} --takeover`), card);
+  assert.ok(card.includes(`task status --dir ${f.task}`), card);
+  assert.ok(card.includes(`用到才讀（都在 \`${path.join(root, "skills/worktree-console/references")}/\`）`), card);
+  assert.match(card, /\| `herdr\.md` \|/);
+  assert.doesNotMatch(card, /自訂中控台規則/);
+  fs.mkdirSync(f.env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "prompt.md"), "# 我的中控台\n\n## 中控台\n\n每輪先看部署頁。\n\n## 需求訪談\n\n開票前先問。\n");
+  const custom = f.run().stdout;
+  assert.match(custom, /自訂中控台規則（prompt\.md〈中控台〉）：\n每輪先看部署頁。\n/);
+  assert.doesNotMatch(custom, /開票前先問/);
 });

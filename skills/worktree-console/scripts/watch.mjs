@@ -25,10 +25,11 @@ import { capAudit } from "./herdr.mjs";
 import { handedOver, keepaliveStep, keepaliveUsage, sessionEntries } from "./keepalive.mjs";
 import { sweepDisposable } from "./disposable.mjs";
 import { loadFocus, modsActive } from "./focus.mjs";
-import { answeredStops, commitLog, distillReminder, logEvent, registerConsole, sessionFor } from "./log.mjs";
+import { answeredStops, commitLog, logEvent, registerConsole, sessionFor } from "./log.mjs";
 import { gitScene } from "./git-scene.mjs";
 import { acquireWatcher, checkMutation, scopeStatePath, taskIdentity } from "./commander-scope.mjs";
-import { ackInbox, claimInbox, inboxHold, messageText, pendingInbox } from "./task-inbox.mjs";
+import { ackInbox, awayHold, claimInbox, inboxHold, messageText, pendingInbox } from "./task-inbox.mjs";
+import { readPresence, sinceLabel } from "./presence.mjs";
 import { cleanupTick } from "./task-clean-schedule.mjs";
 import { idleStopText, readSignatures, watchVerdict, writeSignatures } from "./watch-rearm.mjs";
 import { consoleHome } from "./lib.mjs";
@@ -117,16 +118,13 @@ for (;;) {
   const current = snapshot(data.rows);
   // The console's own pane is not a child to report on, even when it sits in a watched worktree.
   const isSelf = (x) => (data.self?.paneKey && x.paneKey === data.self.paneKey) || (data.self?.handle && x.handle === data.self.handle);
-  const distill = distillReminder({ start });
-  if (distill) {
-    console.log(distill);
-    console.log(`baseline: ${formatBaseline(baseline ?? current)}`);
-    process.exit(0);
-  }
   // Worker reports wait in the task inbox and reach the commander here, only while its own pane is idle.
   const inboxTask = scope.task ? taskIdentity(scope.task) : null;
-  const inbox = inboxTask && pendingInbox(inboxTask).length > 0 && !inboxHold(terminals(), data.self?.handle) ? claimInbox(inboxTask) : [];
+  const waiting = inboxTask ? pendingInbox(inboxTask) : [];
+  const away = waiting.length > 0 && readPresence().away;
+  const inbox = waiting.length > 0 && !awayHold(waiting, { away }) && !inboxHold(terminals(), data.self?.handle) ? claimInbox(inboxTask) : [];
   if (inbox.length > 0) {
+    if (away) console.log(`[離座彙整] ${inbox.length} 則，最早 ${sinceLabel(inbox[0].message.createdAt)}；一次處理完再掛回 watcher`);
     for (const { message } of inbox) console.log(`[收件匣] ${messageText(message)}`);
     console.log(`baseline: ${formatBaseline(current)}`);
     await new Promise((resolve) => process.stdout.write("", resolve));
@@ -245,7 +243,7 @@ for (;;) {
     const signaturesFile = scopeStatePath(consoleHome(), "watch-runs.json", scope);
     const verdict = watchVerdict(inboxTask, data.rows, { isSelf, panes: new Set(data.terminals.map((t) => t.handle)), previous: readSignatures(signaturesFile), selfHandle: data.self?.handle ?? null });
     writeSignatures(signaturesFile, verdict.signatures);
-    console.log(verdict.idle ? idleStopText(verdict.stalled) : "[watch] timeout");
+    console.log(verdict.idle ? idleStopText(verdict.stalled, verdict.toAccept) : "[watch] timeout");
     console.log(`baseline: ${formatBaseline(current)}`);
     process.exit(0);
   }

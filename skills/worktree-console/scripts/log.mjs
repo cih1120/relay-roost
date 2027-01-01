@@ -9,7 +9,6 @@ import { commanderReceipt } from "./commander-scope.mjs";
 const CLIP = 120;
 const STATE = ".state";
 const ARCHIVE = "transcripts";
-const DISTILL_EVERY = 20;
 const COMMIT_EVERY = 30 * 60 * 1000;
 const DUP_WINDOW = 30 * 1000;
 const PREFIX = 20;
@@ -644,35 +643,13 @@ export function archiveAll() {
 }
 
 const distillState = () => path.join(logDir(), STATE, "distill.json");
-export const distillList = () => path.join(logDir(), "distill-batch.txt");
 
-function distillBatch() {
-  const order = readJson(archiveState(), { order: [] }).order;
-  const s = readJson(distillState(), { mark: 0, reminded: false });
-  return { order, s, batch: order.slice(s.mark, s.mark + DISTILL_EVERY) };
-}
-
-// One line once the copies since the last mark reach 20: when the 20th lands, and again on every console start
-// until `已蒸餾` is marked.
-export function distillReminder({ start = false } = {}) {
-  try {
-    const { order, s, batch } = distillBatch();
-    if (batch.length < DISTILL_EVERY || (s.reminded && !start)) return null;
-    fs.writeFileSync(distillList(), `${batch.map((id) => path.join(archiveDir(), `${id}.jsonl`)).join("\n")}\n`);
-    writeJson(distillState(), { ...s, reminded: true });
-    return `[蒸餾] 已保存 ${order.length - s.mark} 份對話紀錄待蒸餾，這批 ${DISTILL_EVERY} 份的路徑清單：${distillList()}；處理完打「已蒸餾」`;
-  } catch {
-    return null;
-  }
-}
-
-export function markDistilled(now = new Date()) {
-  const { order, s, batch } = distillBatch();
-  if (batch.length < DISTILL_EVERY) return `[蒸餾] 還沒累積到 ${DISTILL_EVERY} 份（目前 ${order.length - s.mark} 份），不用標記`;
-  const mark = s.mark + DISTILL_EVERY;
+export function markDistilled({ now = new Date() } = {}) {
+  const { order } = readJson(archiveState(), { order: [] });
+  if (order.length === readJson(distillState(), { mark: 0 }).mark) return "[蒸餾] 沒有待蒸餾的對話紀錄，不用標記";
   ensureLogRepo();
-  writeJson(distillState(), { mark, reminded: false, markedAt: now.toISOString() });
-  return `[蒸餾] 已標記處理到第 ${mark} 份，下一批從第 ${mark + 1} 份起算（目前累積 ${order.length - mark} 份）`;
+  writeJson(distillState(), { mark: order.length, markedAt: now.toISOString() });
+  return `[蒸餾] 已標記處理到第 ${order.length} 份`;
 }
 
 // Commits when forced (console start, a ticket closed) or every 30 minutes; tokens are recounted right before.

@@ -179,6 +179,17 @@ test("與已登記任務無關的壞收據不影響看板與操作", (t) => {
   assert.equal(scope.mutation(target("w1:p2", f.workA)).ok, true);
 });
 
+test("只寫文件的收據（worktree=-）只列進 relays，不給任何顯示或操作權", (t) => {
+  const f = fixture(t);
+  const doc = (task, line, handle) => fs.writeFileSync(path.join(f.receipts, "spawned", `${line}.receipt`), `handoff-receipt mode=doc gen=- title="-" handle=${handle} worktree=- doc=${JSON.stringify(path.join(task, "lines", line, "handoff-v2.md"))} host=herdr parent=- scope=x session=s-${line}\n`);
+  doc(f.taskA, "docs", "w1:p7");
+  const scope = f.scope();
+  assert.deepEqual(scope.relays.map(({ line, handle, session, worktree }) => [line, handle, session, worktree]), [["docs", "w1:p7", "s-docs", null]]);
+  assert.deepEqual(scope.receipts.map((receipt) => receipt.line), ["code", "code"]);
+  assert.equal(scope.visible(target("w1:p7", path.join(f.root, "docs"))), false);
+  assert.equal(scope.mutation(target("w1:p7", path.join(f.root, "docs"))).ok, false);
+});
+
 test("舊格式登記（只有 task／at）不清空看板，仍認領該任務的 worker", (t) => {
   const f = fixture(t);
   const taskC = path.join(f.root, "任務 C");
@@ -422,7 +433,7 @@ test("中控台交棒模型：綁定任務的中控台使用 Opus 1M 與 high，
   h.run();
   assert.equal(h.event().status, "done");
   const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
-  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}', "--permission-mode", "acceptEdits"]);
 });
 
 test("中控台交棒模型：設定檔的 claudeArgs 排在最前，總指揮釘的 model／effort 排在 -n 之後，權限模式最後", (t) => {
@@ -434,7 +445,7 @@ test("中控台交棒模型：設定檔的 claudeArgs 排在最前，總指揮�
   h.run();
   assert.equal(h.event().status, "done");
   const start = w.calls().find(c => c[0] === "agent" && c[1] === "start");
-  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "--model", "sonnet", "--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
+  assert.deepEqual(start.slice(start.indexOf("--")), ["--", "--model", "sonnet", "--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}', "--permission-mode", "acceptEdits"]);
 });
 
 test("中控台交棒模型：綁定任務但不是中控台的啟動參數不變", (t) => {
@@ -1116,4 +1127,294 @@ test("the watcher holds worker reports while its own commander pane is busy, in 
   assert.equal(handed.status, 0, handed.stdout + handed.stderr);
   assert.deepEqual(handed.stdout.split("\n").filter((line) => line.startsWith("[收件匣]")), ["[收件匣] [deploy] 第一則", "[收件匣] [deploy] 第二則"]);
   assert.deepEqual(pending(), []);
+});
+
+test("while the owner is away the watcher holds routine reports for one batch and hands over at once when one is urgent or the oldest has waited out the interval", (t) => {
+  const f = fixture(t);
+  const w = world(f, { consoleSkill: true });
+  const inbox = path.join(f.taskA, ".console", "inbox");
+  fs.mkdirSync(inbox, { recursive: true });
+  fs.mkdirSync(f.env.WORKTREE_CONSOLE_HOME, { recursive: true });
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true, since: "2026-12-08T05:00:00Z" }));
+  const write = (id, text, createdAt, extra = {}) => fs.writeFileSync(path.join(inbox, `${id}.json`), JSON.stringify({ id, line: "deploy", text, report: null, createdAt, delivered: null, ...extra }));
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const handed = (result) => result.stdout.split("\n").filter((line) => line.startsWith("[收件匣]"));
+  // Every run starts with the commander's pane stopped (done), so only the away rule can hold a report.
+  const watch = (env = {}) => {
+    fs.writeFileSync(w.stateFile, JSON.stringify(w.state));
+    return w.run(path.join(scripts, "watch.mjs"), [], { timeout: 20000, env: { ...f.env, ...env } });
+  };
+
+  write("a", "第一則", ago(3));
+  write("b", "第二則", ago(1));
+  const held = watch();
+  assert.equal(held.status, 0, held.stdout + held.stderr);
+  assert.deepEqual(handed(held), []);
+
+  write("c", "CI 紅了", ago(0), { urgent: true });
+  const urgent = watch();
+  assert.deepEqual(handed(urgent), ["[收件匣] [deploy] 第一則", "[收件匣] [deploy] 第二則", "[收件匣] [deploy] CI 紅了"]);
+  assert.match(urgent.stdout, /^\[離座彙整\] 3 則/m);
+
+  write("d", "第四則", ago(2));
+  assert.deepEqual(handed(watch({ WATCH_AWAY_DIGEST_MS: String(60 * 60_000) })), []);
+  assert.deepEqual(handed(watch({ WATCH_AWAY_DIGEST_MS: String(60_000) })), ["[收件匣] [deploy] 第四則"]);
+
+  write("e", "回座後", ago(0));
+  fs.writeFileSync(path.join(f.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: false }));
+  const back = watch();
+  assert.deepEqual(handed(back), ["[收件匣] [deploy] 回座後"]);
+  assert.doesNotMatch(back.stdout, /離座彙整/);
+});
+
+// A reboot empties TMPDIR: no receipt survives, the handoff docs and task-state.json do.
+function afterReboot(t) {
+  const f = fixture(t);
+  const w = world(f);
+  fs.rmSync(path.join(f.receipts, "spawned"), { recursive: true });
+  const doc = (task, line, name, worktree) => {
+    const dir = path.join(task, "lines", line);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), `# Handoff｜worker\n${worktree ? `Worktree: ${worktree}\n` : ""}Effort: medium\n`);
+  };
+  const lines = (task, ...worktrees) => fs.writeFileSync(path.join(task, "task-state.json"), JSON.stringify({ lines: worktrees.map((worktree, i) => ({ id: `l${i}`, label: `線${i}`, worktree, status: "closed" })) }));
+  const close = (dir) => {
+    const r = w.run(consoleScript, ["close", "--path", dir], { timeout: 30000 });
+    return { status: r.status, text: r.stdout + r.stderr, kept: fs.existsSync(dir), closedPanes: w.calls().filter((a) => a[0] === "pane" && a[1] === "close").map((a) => a[2]) };
+  };
+  const pane = (change) => {
+    const state = JSON.parse(fs.readFileSync(w.stateFile, "utf8"));
+    change(state);
+    fs.writeFileSync(w.stateFile, JSON.stringify(state));
+  };
+  return { f, w, doc, lines, close, pane };
+}
+const refusedClose = (r, reason) => {
+  assert.equal(r.status, 1, r.text);
+  assert.match(r.text, reason);
+  assert.equal(r.kept, true);
+  assert.deepEqual(r.closedPanes, []);
+};
+
+test("重開機後收據清空，交接文件記著的本任務舊線仍可關（分頁與 worktree）", (t) => {
+  const g = afterReboot(t);
+  g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+  g.doc(g.f.taskA, "code", "handoff-v2.md", null);
+  const r = g.close(g.f.workA);
+  assert.match(r.text, /已關閉：worktree 已移除/);
+  assert.equal(r.status, 0);
+  assert.equal(r.kept, false);
+  assert.deepEqual(r.closedPanes, ["w1:p2"]);
+});
+
+test("重開機後沒有分頁或只剩 shell 分頁的本任務舊線仍可關", (t) => {
+  for (const shell of [false, true]) {
+    const g = afterReboot(t);
+    g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+    g.pane((s) => {
+      s.agents = s.agents.filter((a) => a.pane_id !== "w1:p2");
+      if (!shell) s.panes = s.panes.filter((p) => p.pane_id !== "w1:p2");
+    });
+    const r = g.close(g.f.workA);
+    assert.match(r.text, /已關閉：worktree 已移除/);
+    assert.equal(r.kept, false);
+    assert.deepEqual(r.closedPanes, shell ? ["w1:p2"] : []);
+  }
+});
+
+test("重開機後 task-state 工作線登記的 worktree 仍可關", (t) => {
+  const g = afterReboot(t);
+  g.lines(g.f.taskA, g.f.workA);
+  const r = g.close(g.f.workA);
+  assert.match(r.text, /已關閉：worktree 已移除/);
+  assert.equal(r.kept, false);
+});
+
+test("重開機後：別的任務的、沒有記錄的 worktree 照樣拒絕關閉", (t) => {
+  const foreign = afterReboot(t);
+  foreign.doc(foreign.f.taskB, "code", "handoff-v1.md", foreign.f.workB);
+  refusedClose(foreign.close(foreign.f.workB), /拒絕操作/);
+
+  const unknown = afterReboot(t);
+  refusedClose(unknown.close(unknown.f.workA), /不在本任務內/);
+});
+
+test("重開機後：兩個任務都記錄（含巢狀路徑與別任務的舊文件）就拒絕關閉", (t) => {
+  for (const claim of [
+    (g) => { g.doc(g.f.taskB, "other", "handoff-v1.md", g.f.workA); g.doc(g.f.taskB, "other", "handoff-v2.md", g.f.workB); },
+    (g) => g.lines(g.f.taskB, g.f.workA),
+    (g) => g.doc(g.f.taskB, "other", "handoff-v1.md", `\`${g.f.workA}\`（branch x，draft）`),
+    (g) => g.doc(g.f.taskB, "other", "handoff-v1.md", path.join(g.f.workA, "nested")),
+  ]) {
+    const g = afterReboot(t);
+    g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+    claim(g);
+    refusedClose(g.close(g.f.workA), /其他已登記任務/);
+  }
+});
+
+test("重開機後：任一任務的記錄讀不懂就拒絕關閉", (t) => {
+  for (const owner of ["taskA", "taskB"]) {
+    const g = afterReboot(t);
+    g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+    fs.writeFileSync(path.join(g.f[owner], "task-state.json"), "{");
+    refusedClose(g.close(g.f.workA), /記錄無法確認/);
+  }
+});
+
+test("重開機後：線已換到別的 worktree，舊文件不再算；分頁裡是別任務的 session 也拒絕", (t) => {
+  const moved = afterReboot(t);
+  moved.doc(moved.f.taskA, "code", "handoff-v9.md", moved.f.workA);
+  moved.doc(moved.f.taskA, "code", "handoff-v10.md", path.join(moved.f.root, "elsewhere"));
+  refusedClose(moved.close(moved.f.workA), /不在本任務內/);
+
+  const visitor = afterReboot(t);
+  visitor.doc(visitor.f.taskA, "code", "handoff-v1.md", visitor.f.workA);
+  // The reboot moved task B's registered session into a pane the registry does not know.
+  visitor.pane((s) => { s.agents.find((a) => a.pane_id === "w1:p2").agent_session.value = "other"; });
+  refusedClose(visitor.close(visitor.f.workA), /其他已登記任務/);
+});
+
+test("持久記錄只放行關閉：送文字與開新分頁照樣拒絕，看板也不顯示", (t) => {
+  const g = afterReboot(t);
+  g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+  const sent = g.w.run(consoleScript, ["send", "--terminal", "w1:p2", "--", "不要送出"]);
+  assert.notEqual(sent.status, 0);
+  const opened = g.w.run(consoleScript, ["open", "--path", g.f.workA, "--continue"], { timeout: 30000 });
+  assert.notEqual(opened.status, 0);
+  assert.equal(g.f.scope().visible(target("w1:p2", g.f.workA)), false);
+  assert.equal(g.w.calls().some((a) => ["prompt", "send-text", "create", "start"].includes(a[1])), false);
+});
+
+test("重開機後：別任務寫的不是路徑或只是相似路徑，不擋本任務關線", (t) => {
+  const g = afterReboot(t);
+  g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+  g.doc(g.f.taskB, "other", "handoff-v1.md", "(this session's cwd)");
+  g.doc(g.f.taskB, "near", "handoff-v1.md", `${g.f.workA}-2, branch x`);
+  assert.match(g.close(g.f.workA).text, /已關閉：worktree 已移除/);
+});
+
+test("重開機後：同一路徑後來重建成新 worktree，建立前的文件與已關的線不算", (t) => {
+  const g = afterReboot(t);
+  g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+  const old = new Date(Date.now() - 86_400_000);
+  fs.utimesSync(path.join(g.f.taskA, "lines", "code", "handoff-v1.md"), old, old);
+  fs.writeFileSync(path.join(g.f.taskA, "task-state.json"), JSON.stringify({ lines: [{ id: "l", label: "線", worktree: g.f.workA, status: "closed", closedAt: old.toISOString() }] }));
+  refusedClose(g.close(g.f.workA), /不在本任務內/);
+});
+
+test("重開機後：別任務文件用 ~ 或沒有 Worktree 字樣的行提到、或登記已被同分頁新綁定蓋過，也拒絕", (t) => {
+  for (const line of ["工作目錄：~/workA（branch x）", "Repo: WORK"]) {
+    const g = afterReboot(t);
+    g.f.env.HOME = g.f.root;
+    g.doc(g.f.taskA, "code", "handoff-v1.md", g.f.workA);
+    g.doc(g.f.taskB, "other", "handoff-v1.md", null);
+    fs.appendFileSync(path.join(g.f.taskB, "lines", "other", "handoff-v1.md"), `${line.replace("WORK", g.f.workA)}\n`);
+    g.f.register("rebound", g.f.taskA, "w2:p1", "self", "2026-10-08T00:00:00Z");
+    refusedClose(g.close(g.f.workA), /其他已登記任務/);
+  }
+});
+
+test("未登記的工作線分身可交棒給自己的分頁", (t) => {
+  const f = fixture(t);
+  // 任務 A 最新的收據（gen 2）指向 workA；較舊的 gen 1 指向別的 worktree，證明取的是最新那筆。
+  f.receipt("a-older", f.taskA, path.join(f.root, "workA-old"), "code", 1);
+  f.receipt("a", f.taskA, f.workA, "code", 2);
+  // w1:p2 沒有任何登記，readCommanderScope 的 mine 為空；它的 cwd 正是 workA。
+  const selfHandle = "w1:p2";
+  const selfSession = "worker-a";
+  const scope = f.scope({ selfHandle, sessionId: selfSession });
+  assert.equal(scope.task, null);
+  assert.equal(scope.identity, null);
+  const own = { handle: selfHandle, cwd: f.workA, alive: true, sessionId: selfSession };
+  const decision = scope.mutation(own);
+  assert.equal(decision.ok, true, decision.reason);
+  // 交棒給同一個 worktree 上的新分頁（不同 handle、未登記）。
+  const successor = { handle: "w1:p3", cwd: f.workA, alive: true, sessionId: "successor" };
+  const handed = scope.continuation(own, successor);
+  assert.equal(handed.ok, true, handed.reason);
+  assert.equal(handed.sessionId, "successor");
+  // 別任務（任務 B）的總指揮操作這個 worker 分頁仍然被拒。
+  const commanderB = f.scope({ selfHandle: "w2:p1", sessionId: "other" });
+  assert.match(commanderB.mutation(own).reason, /其他已登記任務/);
+  // 已登記在任務 B 的 session 站在任務 A 的分頁上：不套用例外。
+  f.register("b-elsewhere", f.taskB, "w5:p1", "b-session", "2026-10-08T00:00:00Z");
+  const fromB = f.scope({ selfHandle: "w1:p2", sessionId: "b-session" });
+  assert.match(fromB.mutation({ ...own, sessionId: "b-session" }).reason, /其他已登記任務/);
+  // 沒有分頁身分的 session 對路徑目標也不套用例外。
+  const paneless = readCommanderScope({ env: { ...f.env, HERDR_PANE_ID: "" }, sessionId: "worker-a" });
+  assert.match(paneless.mutation({ path: f.workA, alive: true }).reason, /其他已登記任務/);
+});
+
+test("任務綁定總指揮用 start --kind agy 開新線：自動綁定新分頁並送出首則指令，別任務仍無法碰", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const newPath = path.join(f.root, "new-agy-line");
+  const started = w.run(path.join(scripts, "console.mjs"), [
+    "start", "--repo", w.app, "--branch", "feat-agy-line", "--dir", "new-agy-line",
+    "--path", newPath, "--kind", "agy", "--name", "接後端新欄位", "--", "請完成接後端新欄位",
+  ]);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const handle = started.stdout.match(/^terminal:\s*(\S+)/m)?.[1];
+  assert.ok(handle, started.stdout);
+  assert.ok(fs.existsSync(newPath), "worktree should exist");
+  const sends = fs.readFileSync(path.join(f.env.FAKE_HERDR_DIR, "sends.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
+  const prompt = sends.find((s) => s.via === "prompt" && s.pane === handle);
+  assert.ok(prompt, "opening prompt should be sent");
+  assert.equal(prompt.text, "請完成接後端新欄位");
+  assert.ok(prompt.registryHandles.includes(handle), "new pane must be bound before prompt");
+  const scopeA = f.scope();
+  assert.equal(scopeA.visible(target(handle, newPath)), true);
+  assert.equal(scopeA.mutation(target(handle, newPath)).ok, true);
+  const scopeB = f.scope({ selfHandle: "w2:p1", sessionId: "other" });
+  assert.equal(scopeB.visible(target(handle, newPath)), false);
+  assert.match(scopeB.mutation(target(handle, newPath)).reason, /其他已登記任務/);
+  // Existing worktree belonging to another task (PROJ-2 -> workB) must still be refused by start.
+  const foreignStart = w.run(path.join(scripts, "console.mjs"), [
+    "start", "--repo", w.app, "--branch", "PROJ-2", "--dir", "hijack", "--kind", "agy", "--", "不可覆蓋",
+  ]);
+  assert.notEqual(foreignStart.status, 0);
+  assert.match(foreignStart.stdout + foreignStart.stderr, /拒絕操作/);
+});
+
+test("任務綁定總指揮用 open --kind agy：task-state 活線放行並綁定新分頁，已關線或別任務拒絕", (t) => {
+  const f = fixture(t);
+  const w = world(f);
+  const activeWork = path.join(f.root, "active-line");
+  const closedWork = path.join(f.root, "closed-line");
+  for (const [branch, dir] of [["ACTIVE-LINE", activeWork], ["CLOSED-LINE", closedWork]]) {
+    const r = spawnSync("git", ["worktree", "add", "-q", "-b", branch, dir], { cwd: w.app, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  fs.writeFileSync(path.join(f.taskA, "task-state.json"), JSON.stringify({
+    schemaVersion: 1,
+    taskId: "task-a",
+    title: "任務 A",
+    timezone: "Asia/Taipei",
+    revision: 0,
+    createdAt: "2026-12-14T00:00:00Z",
+    updatedAt: "2026-12-14T00:00:00Z",
+    items: [],
+    reports: [],
+    events: [],
+    questions: [],
+    decisions: [],
+    authorizations: [],
+    runs: [],
+    claims: [],
+    lines: [
+      { id: "l-active", label: "活線", worktree: activeWork },
+      { id: "l-closed", label: "已關線", worktree: closedWork, status: "closed", closedAt: "2026-12-14T00:00:00Z" },
+    ],
+  }));
+  const opened = w.run(path.join(scripts, "console.mjs"), ["open", "--path", activeWork, "--kind", "agy"]);
+  assert.equal(opened.status, 0, opened.stdout + opened.stderr);
+  const handle = opened.stdout.match(/^terminal:\s*(\S+)/m)?.[1];
+  assert.ok(handle, opened.stdout);
+  assert.equal(f.scope().mutation(target(handle, activeWork)).ok, true);
+  assert.match(f.scope({ selfHandle: "w2:p1", sessionId: "other" }).mutation(target(handle, activeWork)).reason, /其他已登記任務/);
+
+  const refusedClosed = w.run(path.join(scripts, "console.mjs"), ["open", "--path", closedWork, "--kind", "agy"]);
+  assert.notEqual(refusedClosed.status, 0);
+  assert.match(refusedClosed.stdout + refusedClosed.stderr, /拒絕操作/);
 });

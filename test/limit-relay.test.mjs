@@ -63,3 +63,23 @@ test("各種寫法：continuing／again／只有整點／跨中午", () => {
   const session = { type: "assistant", timestamp: "2026-11-03T05:51:16Z", isApiErrorMessage: true, error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: "You've hit your session limit · resets 3:50pm (Asia/Taipei)" }] } };
   assert.equal(lastLimitStop([session]).resetAt, Date.parse("2026-11-03T07:50:00Z"));
 });
+
+test("停下後背景通知叫醒、用寬限額度回了一輪，重置時自動續跑被擋 → 仍算停下，重置後 3 分鐘開下一任", () => {
+  for (const [name, resetAt] of [["grace-after-stop.jsonl", "2026-10-05T21:00:00Z"], ["woken-before-reset.jsonl", "2026-10-06T11:00:00Z"]]) {
+    const entries = replay(name);
+    const reset = Date.parse(resetAt);
+    const stoppedAt = Date.parse(entries.find((entry) => entry.type === "system").timestamp);
+    assert.ok(entries.some((entry) => entry.type === "assistant" && entry.message.model !== "<synthetic>" && Date.parse(entry.timestamp) > stoppedAt && Date.parse(entry.timestamp) < reset), `${name} 有停下後、重置前的回話`);
+    assert.equal(lastLimitStop(entries)?.resetAt, reset, name);
+    assert.equal(limitRelayDue(entries, reset + RELAY_GRACE_MS)?.resetAt, reset, name);
+  }
+});
+
+test("重置時自動續跑被擋就開下一任；重置後被背景通知叫醒、真的回話了就不再開", () => {
+  const blocked = replay("blocked-at-reset.jsonl");
+  assert.equal(limitRelayDue(blocked, Date.parse("2026-10-05T21:03:00Z"))?.resetAt, Date.parse("2026-10-05T21:00:00Z"));
+  const answered = replay("answered-after-reset.jsonl");
+  const before = answered.filter((entry) => Date.parse(entry.timestamp) < Date.parse("2026-10-06T11:25:00Z"));
+  assert.equal(limitRelayDue(before, Date.parse("2026-10-06T11:03:00Z"))?.resetAt, Date.parse("2026-10-06T11:00:00Z"));
+  assert.equal(lastLimitStop(answered), null, "重置後真的回話了");
+});

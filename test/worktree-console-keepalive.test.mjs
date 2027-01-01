@@ -617,15 +617,23 @@ test("不交接時抑制交棒但保留續命；回到在線也不補送已過�
   });
 });
 
-test("離線時不送第一次續命：她不在，沒有人會回這題", () => {
+// Work keeps running while the owner is away, so keepalive and the cache handoff run as when they are here.
+test("離座時照常續命、照常快取交棒；舊的 offline 檔也一樣", () => {
   const home = homes();
   const dir = world([]);
   inWorld(dir, home, () => {
-    fs.writeFileSync(path.join(home.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
-    const now = Date.now();
-    const rows = rowsOf([{ id: "A", n: 1, text: QUESTION, since: now - KEEPALIVE_AFTER_MS }]);
-    const step = keepaliveStep(rows, {}, now, { blockedOf: () => null, deliveredOf: () => null });
-    assert.deepEqual([step.actions, step.state], [[], {}]);
+    for (const presence of [{ away: true }, { offline: true }]) {
+      fs.writeFileSync(path.join(home.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify(presence));
+      const now = Date.now();
+      const waiting = { id: "A", n: 1, text: QUESTION, since: now - KEEPALIVE_AFTER_MS };
+      const opts = { contextOf: () => HANDOFF_TOKENS, blockedOf: () => null, deliveredOf: () => null };
+      const ping = keepaliveStep(rowsOf([waiting]), {}, now, opts);
+      assert.deepEqual(ping.actions.map((a) => a.type), ["keepalive"], JSON.stringify(presence));
+      const replied = rowsOf([{ ...waiting, prompt: KEEPALIVE_TEXT, since: now }]);
+      const kept = keepaliveStep(replied, ping.state, now + MIN, opts);
+      const handed = keepaliveStep(replied, kept.state, now + KEEPALIVE_AFTER_MS, opts);
+      assert.deepEqual(handed.actions.map((a) => a.type), ["handoff"], JSON.stringify(presence));
+    }
   });
 });
 

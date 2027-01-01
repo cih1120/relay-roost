@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TAKEOVER_HEAD } from "../hooks/auto-handoff.mjs";
 import { registryKey } from "../skills/worktree-console/scripts/task-home.mjs";
+import { makeTask } from "./fixtures/task-cli.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const consoleScript = path.join(root, "skills", "worktree-console", "scripts", "console.mjs");
@@ -62,14 +63,14 @@ test("opens a named tab, binds the task and sends the takeover instruction", (t)
   const create = f.calls().find((c) => c[0] === "tab" && c[1] === "create");
   assert.ok(create.includes("--no-focus") && create.includes("--workspace") && create.includes("w1"));
   const start = f.calls().find((c) => c[0] === "agent" && c[1] === "start");
-  assert.deepEqual(start.slice(start.indexOf("--") + 1), ["-n", name, "--model", "opus[1m]", "--effort", "high"]);
+  assert.deepEqual(start.slice(start.indexOf("--") + 1), ["-n", name, "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}']);
   const binding = JSON.parse(fs.readFileSync(f.bindingFile(pane.pane_id), "utf8"));
   assert.equal(binding.task, f.task);
   assert.equal(binding.handle, pane.pane_id);
   const [prompt] = f.sends().filter((s) => s.via === "prompt");
   assert.equal(prompt.pane, pane.pane_id);
-  assert.ok(prompt.text.startsWith(`${TAKEOVER_HEAD}你是這個任務的總指揮：載入 commander skill，照它的 Takeover 接手：`.replace("你是這個任務", `你是 ${name}。你是這個任務`)));
-  assert.ok(prompt.text.includes(`task-bind ${f.task}`) && prompt.text.includes("task digest") && !prompt.text.includes("--section"));
+  assert.ok(prompt.text.startsWith(`${TAKEOVER_HEAD}你是 ${name}。你是這個任務的總指揮：照接手卡接手：`), prompt.text);
+  assert.ok(prompt.text.includes(`task-bind ${f.task}`) && prompt.text.includes(`takeover --dir ${f.task}`) && !prompt.text.includes("task digest"));
   assert.ok(prompt.registryHandles.includes(pane.pane_id), "the pane is bound before it reads the instruction");
 });
 
@@ -201,6 +202,34 @@ test("with --notes and no --name the base name is the notes README's 任務 fiel
   assert.match(res.out, /name: acme-storef…｜總指揮 v43\n/);
 });
 
+// A long takeover prompt is recorded as a paste and was reported as never delivered.
+test("a takeover prompt recorded as a paste counts as delivered", (t) => {
+  const f = fixture(t);
+  f.env.FAKE_HERDR_PASTE_PROMPT = "1";
+  const res = f.run("--dir", f.task);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /^terminal: /);
+});
+
+test("a different takeover prompt recorded as a paste is still named as different content", (t) => {
+  const f = fixture(t);
+  const wrapper = path.join(f.dir, "different-paste.mjs");
+  fs.writeFileSync(wrapper, `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+if (args[0] === "agent" && args[1] === "prompt") args[3] = ${JSON.stringify(TAKEOVER_HEAD)} + "截斷的接手指令";
+const result = spawnSync(process.execPath, [${JSON.stringify(fakeHerdr)}, ...args], { encoding: "utf8" });
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exit(result.status);
+`);
+  fs.chmodSync(wrapper, 0o755);
+  Object.assign(f.env, { HERDR_BIN: wrapper, FAKE_HERDR_PASTE_PROMPT: "1" });
+  const result = f.run("--dir", f.task);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /新 session 收到的接手指令與送出內容不同（可能被截斷）/);
+});
+
 test("unreadable transcript is reported as unconfirmed, not as not delivered", (t) => {
   const f = fixture(t, { transcripts: false });
   const result = f.run("--dir", f.task);
@@ -235,4 +264,78 @@ test("接手指令帶上交接文件，說明是滾動還是正式交接", async
   assert.match(takeoverText("/t", "任務｜總指揮 v2", null, "/n/handoff-rolling.md"), /接手前先讀交接文件 \/n\/handoff-rolling\.md（hook 每回合自動更新的滾動交接/);
   assert.match(takeoverText("/t", "任務｜總指揮 v2", null, "/n/handoff-v7.md"), /接手前先讀交接文件 \/n\/handoff-v7\.md（上一任寫的正式交接/);
   assert.doesNotMatch(takeoverText("/t", "任務｜總指揮 v2"), /交接文件/);
+});
+
+// Another task's commander opens in that task's workspace, not in the caller's, and continues its generation.
+function otherTask(t, { readmePane = "w8:p4", livePane = true, workspace = true } = {}) {
+  const f = fixture(t);
+  const notes = path.join(f.dir, "notes");
+  const home = path.join(f.dir, "home-dir");
+  fs.mkdirSync(notes, { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(notes, "README.md"), `home: ${home}｜現任總指揮：結帳｜總指揮 v8（herdr ${readmePane}，session aaaa1111；接 v7）\n任務：結帳\nstate: ${f.task}\n`);
+  const state = f.state();
+  if (workspace) state.workspaces.push({ workspace_id: "w8", label: "結帳" });
+  if (livePane) state.panes.push({ pane_id: readmePane, tab_id: "w8:t1", workspace_id: "w8", cwd: home, foreground_cwd: home, label: "結帳｜總指揮 v8" });
+  fs.writeFileSync(path.join(f.dir, "herdr", "state.json"), JSON.stringify(state));
+  // The notes README points at a state folder (task-state.json), as real tasks do; that is how it is found without --notes.
+  const state0 = makeTask(t).root;
+  fs.writeFileSync(path.join(notes, "README.md"), fs.readFileSync(path.join(notes, "README.md"), "utf8").replace(`state: ${f.task}`, `state: ${state0}`));
+  f.env.WORKTREE_CONSOLE_NOTES_CANDIDATES = notes;
+  return { ...f, task: state0, notes, home };
+}
+
+test("別的任務的總指揮開在那個任務總指揮的工作區，代數接 README 第 1 行（v8 → v9），名稱用 README 的現任總指揮名", (t) => {
+  const f = otherTask(t);
+  const res = f.run("--dir", f.task);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /name: 結帳｜總指揮 v9\n/);
+  const create = f.calls().find((c) => c[0] === "tab" && c[1] === "create");
+  assert.equal(create[create.indexOf("--workspace") + 1], "w8", "not the caller's w1");
+  assert.equal(create[create.indexOf("--cwd") + 1], f.home);
+  const [prompt] = f.sends().filter((s) => s.via === "prompt");
+  assert.ok(prompt.text.includes(path.join(f.notes, "README.md")), "the successor is told which README line 1 to update");
+});
+
+test("README 指的總指揮分頁已關但工作區還在：仍開在那個工作區；工作區也不在就拒絕，不退回呼叫者的工作區", (t) => {
+  const gone = otherTask(t, { livePane: false });
+  assert.equal(gone.run("--dir", gone.task).code, 0);
+  const create = gone.calls().find((c) => c[0] === "tab" && c[1] === "create");
+  assert.equal(create[create.indexOf("--workspace") + 1], "w8");
+  const lost = otherTask(t, { livePane: false, workspace: false });
+  const res = lost.run("--dir", lost.task);
+  assert.equal(res.code, 1);
+  assert.match(res.out, /找總指揮的工作區/);
+  assert.equal(lost.calls().some((c) => c[0] === "tab" && c[1] === "create"), false);
+});
+
+test("登記檔綁著該任務、登記成中控台且還活著的分頁優先於 README 第 1 行；後來綁上的 worker 不算", (t) => {
+  const f = otherTask(t);
+  const state = f.state();
+  state.workspaces.push({ workspace_id: "w2", label: "另一區" });
+  state.panes.push({ pane_id: "w2:p3", tab_id: "w2:t3", workspace_id: "w2", cwd: f.cwd, foreground_cwd: f.cwd, label: "結帳｜總指揮 v8" });
+  fs.writeFileSync(path.join(f.dir, "herdr", "state.json"), JSON.stringify(state));
+  fs.mkdirSync(f.registry, { recursive: true });
+  const bind = (name, handle, at) => fs.writeFileSync(path.join(f.registry, name), JSON.stringify({ host: "herdr", handle, scope: { socket_path: f.env.HERDR_SOCKET_PATH, session: f.env.HERDR_SESSION }, task: f.task, session_id: "s", at }));
+  fs.mkdirSync(path.join(f.dir, "console"), { recursive: true });
+  fs.writeFileSync(path.join(f.dir, "console", "consoles.json"), JSON.stringify(["w2:p3"]));
+  bind("bound.json", "w2:p3", Date.now() / 1000 - 60);
+  // A worker bound later to the same task is a registry member too, and never decides where the commander opens.
+  state.panes.push({ pane_id: "w3:p9", tab_id: "w3:t9", workspace_id: "w3", cwd: f.cwd, foreground_cwd: f.cwd, label: "worker" });
+  fs.writeFileSync(path.join(f.dir, "herdr", "state.json"), JSON.stringify(state));
+  bind("worker.json", "w3:p9", Date.now() / 1000);
+  assert.equal(f.run("--dir", f.task).code, 0);
+  const create = f.calls().find((c) => c[0] === "tab" && c[1] === "create");
+  assert.equal(create[create.indexOf("--workspace") + 1], "w2");
+});
+
+test("呼叫者自己就是這個任務的總指揮（開下一任、額度接力）時，照舊開在呼叫者旁邊與呼叫者的 cwd", (t) => {
+  const f = otherTask(t);
+  fs.mkdirSync(f.registry, { recursive: true });
+  fs.writeFileSync(path.join(f.registry, "self.json"), JSON.stringify({ host: "herdr", handle: "w1:p1", scope: { socket_path: f.env.HERDR_SOCKET_PATH, session: f.env.HERDR_SESSION }, task: f.task, session_id: "s", at: Date.now() / 1000 }));
+  const res = f.run("--dir", f.task);
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /name: 結帳｜總指揮 v9\n/, "the generation still continues README line 1");
+  const create = f.calls().find((c) => c[0] === "tab" && c[1] === "create");
+  assert.deepEqual([create[create.indexOf("--workspace") + 1], create[create.indexOf("--cwd") + 1]], ["w1", f.cwd]);
 });

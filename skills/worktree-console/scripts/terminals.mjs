@@ -10,7 +10,8 @@ function guardedTerminals(manager) {
       get(target, key) {
         if (["send", "type", "key", "closeTab", "closeWorktree", "create"].includes(key)) {
           return (handle, ...args) => {
-            const decision = checkMutation(target, ["closeWorktree", "create"].includes(key) ? { path: handle } : { handle });
+            const createMode = key === "create" ? (args[0]?.scopeCreate ?? "open") : null;
+            const decision = checkMutation(target, key === "closeWorktree" ? { path: handle, closing: handle } : key === "create" ? { path: handle, creating: createMode } : { handle });
             if (!decision.ok) return { ok: false, code: decision.reason, ...(key === "create" ? { launchStage: "not-started" } : {}) };
             return target[key](handle, ...args);
           };
@@ -23,7 +24,7 @@ function guardedTerminals(manager) {
   return guarded.get(manager);
 }
 
-export const UNSUPPORTED = "worktree-console 只支援 Orca 與 herdr：請在 Orca 或 herdr 的分頁裡執行（環境裡沒有 HERDR_ENV=1，也沒有 ORCA_TERMINAL_HANDLE）";
+export const UNSUPPORTED = "worktree-console 只支援 Orca 與 herdr：請在 Orca、herdr 或 Rex 的分頁裡執行（環境裡沒有 HERDR_ENV=1、ORCA_TERMINAL_HANDLE，也沒有 REX_BLOCK）";
 
 export function terminalKind(env = process.env) {
   if (env.HERDR_ENV === "1") return "herdr";

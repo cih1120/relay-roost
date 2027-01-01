@@ -1,0 +1,10 @@
+{"type": "assistant", "timestamp": "2026-10-05T18:00:00.000Z", "message": {"model": "claude-opus-5-5", "usage": {"output_tokens": 120}, "content": [{"type": "text", "text": "示範回話"}]}}
+{"type": "user", "timestamp": "2026-10-05T18:00:05.000Z", "message": {"content": [{"type": "text", "text": "[Usage limit reached; a short grace allowance remains, then it stops]"}]}}
+{"type": "assistant", "timestamp": "2026-10-05T18:00:10.000Z", "message": {"model": "claude-opus-5-5", "usage": {"output_tokens": 120}, "content": [{"type": "text", "text": "示範回話"}]}}
+{"type": "system", "subtype": "informational", "timestamp": "2026-10-05T18:00:12.000Z", "content": "Usage limit reached · set to continue automatically at 5am"}
+{"type": "user", "timestamp": "2026-10-05T18:20:00.000Z", "message": {"content": [{"type": "text", "text": "<task-notification>\n<task-id>demo-task</task-id>\n</task-notification>"}]}}
+{"type": "assistant", "timestamp": "2026-10-05T18:20:06.000Z", "message": {"model": "claude-opus-5-5", "usage": {"output_tokens": 120}, "content": [{"type": "text", "text": "示範回話"}]}}
+{"type": "assistant", "timestamp": "2026-10-05T18:20:12.000Z", "message": {"model": "claude-opus-5-5", "usage": {"output_tokens": 120}, "content": [{"type": "text", "text": "示範回話"}]}}
+{"type": "system", "subtype": "informational", "timestamp": "2026-10-05T21:01:10.000Z", "content": "Usage limit reset · Continuing automatically"}
+{"type": "system", "subtype": "informational", "timestamp": "2026-10-05T21:01:10.200Z", "content": "UserPromptSubmit operation blocked by hook:"}
+{"type": "system", "subtype": "informational", "timestamp": "2026-10-05T21:01:10.400Z", "content": "Automatic continue did not run · the continuation was blocked before it reached the model, so this task did not resume on its own · send a prompt to continue"}

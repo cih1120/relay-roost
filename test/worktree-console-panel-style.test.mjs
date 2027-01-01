@@ -76,12 +76,8 @@ const barsOf = rows => rows.flatMap(cells => {
 
 function board() {
   const model = demoBoard();
-  const { buckets, todos } = model.taskBoard;
-  // Progress on states the demo has none for: a queued line, a waiting and an unknown session, an interrupted run, a queued todo group.
-  buckets.lines[1].progress = { done: 2, total: 6 };
-  Object.assign(buckets.sessions[0], { state: "decision", progress: { done: 1, total: 4 } });
-  Object.assign(buckets.sessions[1], { state: "unknown", progress: { done: 1, total: 4 } });
-  buckets.runs[1].progress = { done: 1, total: 4 };
+  const { todos } = model.taskBoard;
+  // Progress on states the demo has none for: a queued todo group.
   todos.find(node => node.id === "m2").progress = { done: 2, total: 5 };
   todos.find(node => node.id === "m1").children.find(node => node.id === "store").stars = 2;
   return model;
@@ -98,7 +94,7 @@ async function withPanel(theme, cols, body) {
     const snapshot = async (ready = () => true) => {
       for (let i = 0; i < 60; i++) {
         const rows = panelRows(terminal.tmux("capture-pane", "-p", "-e", "-N", "-t", "fixture:0.0"));
-        if (rows.some(cells => textOf(cells).includes("t 工作線")) && ready(rows)) return rows;
+        if (rows.some(cells => textOf(cells).includes("Esc 關面板")) && ready(rows)) return rows;
         await delay(100);
       }
       throw new Error(`面板沒有畫出預期內容\n${panelRows(terminal.tmux("capture-pane", "-p", "-e", "-N", "-t", "fixture:0.0")).map(textOf).join("\n")}`);
@@ -114,53 +110,37 @@ async function withPanel(theme, cols, body) {
 }
 
 for (const [theme, P] of Object.entries(PALETTES)) {
-  test(`面板樣式（${theme}，80 欄）：工作線進度條、計數與選取列`, { timeout: 120_000 }, async () => {
+  test(`面板樣式（${theme}，80 欄）：外派的滑動進度條與選取列`, { timeout: 120_000 }, async () => {
     await withPanel(theme, 80, async ({ snapshot }) => {
-      const rows = await snapshot(r => barsOf(r).length >= 6);
+      const rows = await snapshot(r => barsOf(r).length >= 1);
       const bars = barsOf(rows);
-      assert.equal(bars.length, 6, "六張卡片有進度條：工作中、排隊中、待回答、未確認、外派中、中斷");
-      assert.ok(bars.every(bar => widthOf(bar) === 20), "每條進度條正好 20 欄");
-      const [working, queued, decision, unknown, running, interrupted] = bars;
-      const colors = bar => bar.map(c => `${c.ch}${c.fg}`).join(" ");
-      // 工作中 1/3: 7 filled, one ⠶, one ⠒ in the state colour, eleven dots in the dim colour.
-      assert.equal(textOf(working), `${"⣿".repeat(7)}⠶⠒${"·".repeat(11)}`, colors(working));
-      allStyled(working.slice(0, 9), { fg: P.busy, inverse: false }, "工作中的填色格");
-      allStyled(working.slice(9), { fg: P.text3 }, "工作中的空格");
-      // A queued bar draws no filled cell however many items are done.
-      assert.equal(textOf(queued), "·".repeat(20), "排隊中有完成數也不填色");
-      allStyled(queued, { fg: P.text3 }, "排隊中的空格");
-      assert.equal(textOf(decision).slice(0, 5), "⣿⣿⣿⣿⣿");
-      allStyled(decision.slice(0, 7), { fg: P.waiting }, "待回答的填色格");
-      allStyled(decision.slice(7), { fg: P.text3 }, "待回答的空格");
-      assert.equal(textOf(unknown), "·".repeat(20), "未確認不填色");
-      allStyled(unknown, { fg: P.blocked }, "未確認的點");
-      allStyled(running.filter(c => c.ch !== "·"), { fg: P.busy }, "外派中的滑動窗");
+      assert.equal(bars.length, 1, "只有外派中的那一張卡片有進度條：排隊中與中斷不畫");
+      const [running] = bars;
+      assert.equal(widthOf(running), 20, "進度條正好 20 欄");
       assert.equal(textOf(running), `${"·".repeat(7)}⠒⠶⣿⣿⠶⠒${"·".repeat(7)}`);
-      assert.equal(textOf(interrupted).slice(0, 5), "⣿⣿⣿⣿⣿");
-      allStyled(interrupted, { fg: P.error }, "中斷的填色格與點");
-      // 「n/m」 is bold fg, 「項」 dim and not bold.
-      const queuedRow = rows.find(cells => textOf(cells).includes("2/6 項"));
-      assert.ok(queuedRow);
-      allStyled(part(queuedRow, "2/6"), { fg: P.text1, bold: true }, "2/6");
-      allStyled(part(queuedRow, "項"), { fg: P.text3, bold: false }, "項");
-      // The chosen card has the theme's selection background all along its row, no inverse run, and the name in fg.
-      const chosen = rowWith(rows, "task-state M1");
-      allStyled(chosen, { bg: P.sel, inverse: false }, "選中的卡片列");
-      allStyled(part(chosen, "task-state M1"), { fg: P.text1, bold: false }, "選中卡片的名稱");
-      const other = rowWith(rows, "M2 在途與交接");
+      allStyled(running.filter(c => c.ch !== "·"), { fg: P.busy }, "外派中的滑動窗");
+      allStyled(running.filter(c => c.ch === "·"), { fg: P.text3 }, "外派中的空格");
+      // The first 等你處理 row is the fresh selection: the selection background fills it inside the frame, no inverse run.
+      const pending = rowWith(rows, "要看一眼｜Ghostty 安裝版更新");
+      allStyled(pending.slice(1, -1), { bg: P.sel, inverse: false }, "選中的等你處理列");
+      const chosen = rowWith(rows, "外派中 完成傳播");
+      assert.ok(chosen.every(c => c.bg !== P.sel && !c.inverse), "第一張外派卡沒選中，不用選取底色、不反相");
+      allStyled(chosen, { bg: P.card }, "第一張外派卡第一列");
+      allStyled(part(chosen, "完成傳播"), { fg: P.text1, bold: false }, "第一張外派卡的名稱");
+      const other = rowWith(rows, "整合檢查");
       assert.ok(other.every(c => c.bg !== P.sel && !c.inverse), "沒選中的卡片不用選取底色、不反相");
-      allStyled(part(other, "M2 在途與交接"), { fg: P.text1, bold: false, inverse: false }, "沒選中卡片的名稱");
+      allStyled(part(other, "整合檢查"), { fg: P.text1, bold: false, inverse: false }, "沒選中卡片的名稱");
       // A card is as wide as the panel on both lines, and its second line carries the same background as the first.
       assert.equal(widthOf(chosen), 80);
       assert.equal(widthOf(other), 80);
       allStyled(other, { bg: P.card }, "沒選中卡片第一列");
       const chosenSecond = rows[rows.indexOf(chosen) + 1];
-      assert.ok(textOf(chosenSecond).includes("完成傳播 · ETA 20 分"), textOf(chosenSecond));
-      assert.equal(widthOf(chosenSecond), 80, "選中卡片第二列也滿寬");
-      allStyled(chosenSecond, { bg: P.sel, inverse: false }, "選中卡片第二列");
-      assert.equal(chosenSecond.at(-1).bg, P.sel);
+      assert.ok(textOf(chosenSecond).includes("結果提交（D3）"), textOf(chosenSecond));
+      assert.equal(widthOf(chosenSecond), 80, "第一張外派卡第二列也滿寬");
+      allStyled(chosenSecond, { bg: P.card, inverse: false }, "第一張外派卡第二列");
+      assert.equal(chosenSecond.at(-1).bg, P.card);
       const otherSecond = rows[rows.indexOf(other) + 1];
-      assert.ok(textOf(otherSecond).includes("M1 驗收後"), textOf(otherSecond));
+      assert.ok(textOf(otherSecond).includes("host 中斷 · 待續跑"), textOf(otherSecond));
       assert.equal(widthOf(otherSecond), 80, "沒選中卡片第二列也滿寬");
       allStyled(otherSecond, { bg: P.card }, "沒選中卡片第二列");
       assert.equal(otherSecond.at(-1).bg, P.card);
@@ -233,21 +213,17 @@ for (const [theme, P] of Object.entries(PALETTES)) {
     });
   });
 
-  test(`面板樣式（${theme}，46 欄）：進度條在第三列，同樣的顏色與不填色規則`, { timeout: 120_000 }, async () => {
+  test(`面板樣式（${theme}，46 欄）：外派進度條在卡片的第三列，待辦同樣的顏色與不填色規則`, { timeout: 120_000 }, async () => {
     await withPanel(theme, 46, async ({ snapshot, press }) => {
-      const rows = await snapshot(r => barsOf(r).length >= 6);
+      const rows = await snapshot(r => barsOf(r).length >= 1);
       const bars = barsOf(rows);
-      assert.equal(bars.length, 6);
-      allStyled(bars[0].slice(0, 9), { fg: P.busy }, "工作中的填色格");
-      assert.equal(textOf(bars[1]), "·".repeat(20), "排隊中有完成數也不填色");
-      allStyled(bars[1], { fg: P.text3 }, "排隊中的空格");
-      allStyled(bars[3], { fg: P.blocked }, "未確認的點");
-      allStyled(bars[5], { fg: P.error }, "中斷的條");
-      const barRow = rows.find(cells => textOf(cells).includes("2/6 項"));
-      allStyled(part(barRow, "2/6"), { fg: P.text1, bold: true }, "2/6");
+      assert.equal(bars.length, 1);
+      allStyled(bars[0].filter(c => c.ch !== "·"), { fg: P.busy }, "外派中的滑動窗");
+      const barRow = rows.find(cells => barsOf([cells]).length);
       assert.equal(widthOf(barRow), 46, "窄版的條那一列也滿寬");
-      allStyled(barRow, { bg: P.card }, "窄版的條那一列底色");
-      assert.ok(textOf(barRow).trimStart().startsWith("·".repeat(20)), "窄版的條在自己那一列開頭");
+      allStyled(barRow, { bg: P.card }, "窄版的條那一列底色（選中的是等你處理列，外派卡是卡片底色）");
+      allStyled(rowWith(rows, "要看一眼｜Ghostty").slice(1, -1), { bg: P.sel }, "窄版選中的等你處理列");
+      assert.ok(textOf(barRow).trimStart().startsWith(`${"·".repeat(7)}⠒⠶`), "窄版的條在自己那一列開頭");
       await press("g");
       const todo = await snapshot(r => barsOf(r).length >= 3);
       const groupBars = barsOf(todo);

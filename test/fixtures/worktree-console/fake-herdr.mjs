@@ -51,8 +51,10 @@ function converse(agent, text) {
   const file = path.join(tdir, "fake-project", `${agent.agent_session.value}.jsonl`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const ts = new Date().toISOString();
+  // FAKE_HERDR_PASTE_PROMPT: a long prompt lands the way Claude Code records a paste.
+  const content = process.env.FAKE_HERDR_PASTE_PROMPT ? `\n\n<pasted_content id="c63d">\n${text}\n</pasted_content id="c63d">\n` : text;
   const lines = [
-    { type: "user", timestamp: ts, message: { role: "user", content: text } },
+    { type: "user", timestamp: ts, sessionId: agent.agent_session.value, message: { role: "user", content } },
     { type: "assistant", timestamp: ts, message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "依交棒說明：好的。" }] } },
   ];
   fs.appendFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -148,9 +150,10 @@ if (cmd === "agent start") {
   const pane = opt("--pane");
   if (process.env.FAKE_HERDR_START_FAIL) error("agent_not_ready");
   const p = state.panes.find((x) => x.pane_id === pane);
+  const kind = opt("--kind") ?? "claude";
   const argv = args.includes("--") ? args.slice(args.indexOf("--") + 1) : [];
-  const resumed = argv[0] === "--resume" && !process.env.FAKE_HERDR_RESUME_LOST ? argv[1] : null;
-  const agent = { agent: "claude", name: args[2], pane_id: pane, cwd: p?.cwd, agent_status: "idle", agent_session: { kind: "id", value: resumed ?? `sess-${pane.replace(/:/g, "-")}` }, argv };
+  const resumed = (argv[0] === "--resume" || argv[0] === "-r") && !process.env.FAKE_HERDR_RESUME_LOST ? argv[1] : null;
+  const agent = { agent: kind, name: args[2], pane_id: pane, cwd: p?.cwd, agent_status: "idle", agent_session: { kind: "id", value: resumed ?? `sess-${pane.replace(/:/g, "-")}` }, argv };
   state.agents.push(agent);
   save(state);
   if (process.env.FAKE_HERDR_CLAIM_STARTED_TASK) {

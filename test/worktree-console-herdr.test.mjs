@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProjectDir, pendingItems } from "../skills/worktree-console/scripts/lib.mjs";
 import { terminalKind } from "../skills/worktree-console/scripts/terminals.mjs";
-import { transcriptState } from "../skills/worktree-console/scripts/herdr.mjs";
+import { agyTranscriptState, herdrAgent, transcriptState } from "../skills/worktree-console/scripts/herdr.mjs";
 import { evaluate, conclusionLines } from "../skills/worktree-console/scripts/herdr-report.mjs";
 import { emptyFocus, focusStep } from "../skills/worktree-console/scripts/focus.mjs";
 
@@ -64,8 +64,9 @@ function world(agents, { transcripts = {}, screens = {}, extraPanes = [], worksp
   agents.forEach((a, i) => {
     const pane = a.pane ?? `w1:p${i + 2}`;
     const ws = pane.split(":")[0];
-    panes.push({ pane_id: pane, tab_id: `${ws}:t${i + 2}`, workspace_id: ws, cwd: a.cwd, foreground_cwd: a.cwd, agent: "claude", agent_status: a.status });
-    list.push({ agent: "claude", name: `a${i}`, pane_id: pane, cwd: a.cwd, agent_status: a.status, ...(a.session ? { agent_session: { kind: "id", value: a.session } } : {}) });
+    const kind = a.agent ?? "claude";
+    panes.push({ pane_id: pane, tab_id: `${ws}:t${i + 2}`, workspace_id: ws, cwd: a.cwd, foreground_cwd: a.cwd, agent: kind, agent_status: a.status });
+    list.push({ agent: kind, name: `a${i}`, pane_id: pane, cwd: a.cwd, agent_status: a.status, ...(a.session ? { agent_session: { kind: "id", value: a.session, ...(a.sessionPath ? { path: a.sessionPath } : {}) } } : {}) });
   });
   fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ panes, agents: list, workspaces }));
   const env = { CLAUDE_PROJECTS_DIR: projects };
@@ -287,6 +288,16 @@ test("指揮：選單代按送數字鍵、授權允許送 1 拒絕送 Esc、文�
   const blocked = w2.run(["send", "--terminal", "w1:p4", "--tag", "PROJ-203", "--", "hi"]);
   assert.equal(blocked.code, 1);
   assert.match(blocked.out, /\[PROJ-203\] 未送達：送出失敗：agent_blocked/);
+});
+
+test("send 不替 使用者 打離座開關字：別的 session 送「回座」「away」會被擋、什麼都不打", () => {
+  const w = standard();
+  for (const word of ["回座", "away"]) {
+    const refused = w.run(["send", "--terminal", "w1:p6", "--tag", "PROJ-205", "--", word], { SEND_CHECK_TRIES: "1" });
+    assert.equal(refused.code, 1);
+    assert.match(refused.out, /^\[PROJ-205\] 未送出：「.+」是 使用者 本人的離座開關/);
+  }
+  assert.equal(w.sends().length, 0);
 });
 
 test("送訊前對方已閒置超過快取時限：不送，叫總指揮改開新 session 接手並帶上這則訊息", () => {
@@ -662,7 +673,7 @@ test("auto-handoff 名稱沿用最後自訂標題或分頁標籤，升版且改�
   }
 });
 
-test("auto-handoff hook 在 Orca 與 herdr 以外：說明只支援 Orca 與 herdr，並附交棒說明路徑", () => {
+test("auto-handoff hook 在 Rex、Orca 與 herdr 以外：說明只支援這三個，並附交棒說明路徑", () => {
   const dir = fs.mkdtempSync(path.join(tmp, "ah-none-"));
   const home = path.join(dir, "handoff");
   fs.mkdirSync(path.join(home, "notes"), { recursive: true });
@@ -674,7 +685,7 @@ test("auto-handoff hook 在 Orca 與 herdr 以外：說明只支援 Orca 與 her
   stop();
   fs.writeFileSync(path.join(home, "notes", "sess-n.md"), "# 說明\n");
   const msg = JSON.parse(stop().stdout).systemMessage;
-  assert.match(msg, /只支援 Orca 與 herdr/);
+  assert.match(msg, /只支援 Rex、Orca 與 herdr/);
   assert.ok(msg.includes(path.join(home, "notes", "sess-n.md")));
 });
 
@@ -886,4 +897,93 @@ test("focus 每次只讀一份 snapshot，暖快取減少 git 啟動", (t) => {
   assert.equal(counts[0].snapshots, 1);
   assert.equal(counts[1].snapshots, 1);
   assert.ok(counts[1].git < counts[0].git);
+});
+
+test("agyTranscriptState 與 herdrAgent 支援 agy 的對話紀錄、選單與無紀錄阻擋", () => {
+  const entries = [
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-15T02:10:23Z", content: "<USER_REQUEST>\n實作結帳模組\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>" },
+    { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-15T02:10:51Z", tool_calls: [{ name: "ask_question", args: { questions: JSON.stringify([{ question: "選哪一版？", is_multi_select: false, options: ["(Recommended) A", "B"] }]) } }] },
+    { step_index: 2, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: "2026-12-15T02:10:55Z", content: "background task note" },
+  ];
+  const st = agyTranscriptState(entries);
+  assert.equal(st.phase, "tool");
+  assert.equal(st.prompt, "實作結帳模組");
+  assert.equal(st.pending.name, "ask_question");
+
+  const dir = fs.mkdtempSync(path.join(tmp, "agy-brain-"));
+  const convId = "conv-agy-1";
+  const tFile = path.join(dir, convId, ".system_generated", "logs", "transcript.jsonl");
+  fs.mkdirSync(path.dirname(tFile), { recursive: true });
+  fs.writeFileSync(tFile, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+  const prev = process.env.AGY_BRAIN_DIR;
+  process.env.AGY_BRAIN_DIR = dir;
+  try {
+    const blockedMenu = herdrAgent({ agent: "agy", pane_id: "w1:p9", cwd: app(), agent_status: "blocked", agent_session: { kind: "id", value: convId } }, () => []);
+    assert.equal(blockedMenu.kind, "agy");
+    assert.equal(blockedMenu.state, "blocked");
+    assert.equal(blockedMenu.toolName, "ask_question");
+    assert.equal(blockedMenu.toolInput.questions[0].question, "選哪一版？");
+    assert.equal(blockedMenu.toolInput.questions[0].options[0].label, "(Recommended) A");
+    assert.equal(blockedMenu.herdr.inferred, "waiting");
+
+    const items = pendingItems([{ repo: "app", ticket: "PROJ-9", branch: "feat/proj-9", sessions: [{ paneKey: "w1:p9", handle: "w1:p9", agent: blockedMenu, status: { kind: "waiting", menu: blockedMenu.toolInput.questions, text: "" } }] }]);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].kind, "menu");
+
+    const blockedNoTranscript = herdrAgent({ agent: "agy", pane_id: "w1:p10", cwd: app(), agent_status: "blocked" }, () => ["? Trust workspace?", "> 1. Yes"]);
+    assert.equal(blockedNoTranscript.state, "blocked");
+    assert.equal(blockedNoTranscript.toolName, "agy");
+    assert.match(blockedNoTranscript.toolInput, /Trust workspace/);
+  } finally {
+    if (prev === undefined) delete process.env.AGY_BRAIN_DIR;
+    else process.env.AGY_BRAIN_DIR = prev;
+  }
+});
+
+test("board 顯示 agy 分身（blocked 帶選單列為等你，無紀錄 blocked 不誤判為異常）", () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "agy-board-"));
+  const convId = "conv-agy-menu";
+  const tFile = path.join(dir, convId, ".system_generated", "logs", "transcript.jsonl");
+  fs.mkdirSync(path.dirname(tFile), { recursive: true });
+  const entries = [
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-15T02:10:23Z", content: "<USER_REQUEST>\n排查跨 repo 問題\n</USER_REQUEST>" },
+    { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-15T02:10:51Z", tool_calls: [{ name: "ask_question", args: { questions: JSON.stringify([{ question: "要併入 main 嗎？", is_multi_select: false, options: ["(Recommended) 是", "否"] }]) } }] },
+  ];
+  fs.writeFileSync(tFile, entries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+  const w = world(
+    [
+      { cwd: wt("proj-201-menu"), agent: "agy", status: "blocked", session: convId },
+      { cwd: wt("proj-202-perm"), agent: "agy", status: "blocked" },
+      { cwd: wt("proj-205-idle"), agent: "agy", status: "working" },
+    ],
+    { screens: { "w1:p3": ["Allow run_command?", "1. Allow once"] } },
+  );
+  const res = w.run(["board", "--repo", app()], { AGY_BRAIN_DIR: dir });
+  assert.equal(res.code, 0, res.out + res.err);
+  assert.match(res.out, /PROJ-201.*要併入 main 嗎？/);
+  assert.match(res.out, /PROJ-202.*Allow run_command/);
+  assert.doesNotMatch(res.out, /異常/);
+  assert.match(res.out, /PROJ-205/);
+});
+
+test("open 與 start 支援 --kind agy 並拒絕無效 kind", () => {
+  const w = world([]);
+  const bad = w.run(["open", "--path", wt("proj-205-idle"), "--kind", "unknown"]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /不支援的 --kind/);
+
+  const opened = w.run(["open", "--path", wt("proj-205-idle"), "--kind", "agy"]);
+  assert.equal(opened.code, 0, opened.out + opened.err);
+  const startCall = w.calls().find((c) => c[0] === "agent" && c[1] === "start");
+  assert.ok(startCall, "應呼叫 herdr agent start");
+  assert.equal(startCall[startCall.indexOf("--kind") + 1], "agy");
+  assert.match(startCall[2], /^a-/);
+
+  const started = w.run(["start", "--repo", app(), "--branch", "feat/proj-204-unknown", "--dir", "proj-204-unknown", "--kind", "agy", "--", "實作並交卷到任務單"]);
+  assert.equal(started.code, 0, started.out + started.err);
+  const agyStarts = w.calls().filter((c) => c[0] === "agent" && c[1] === "start" && c[c.indexOf("--kind") + 1] === "agy");
+  assert.equal(agyStarts.length, 2);
+  assert.equal(w.sends().at(-1).text, "實作並交卷到任務單");
 });

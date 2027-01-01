@@ -6,10 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentStatus, claudeProjectDir, consoleHome, git, gitWorktrees, goalInTranscript, lastInstruction, realpath, sessionTag, typedPrompt } from "./lib.mjs";
 import { transcriptFor } from "./log.mjs";
+import { callHost } from "./rex.mjs";
 import { terminalError } from "./terminals.mjs";
 import { checkMutation } from "./commander-scope.mjs";
 
 const MENU_TOOL = "AskUserQuestion";
+const MENU_TOOLS = new Set([MENU_TOOL, "ask_question"]);
+const MANAGED_AGENTS = new Set(["claude", "agy"]);
 const REPOS = "herdr-repos.json";
 const WORKTREES = "herdr-worktrees.json";
 export const AUDIT = "herdr-audit.jsonl";
@@ -19,10 +22,6 @@ const INTERRUPTED = /^\[Request interrupted by user/;
 const PROMPT_UI = /Do you want to |Enter to select|Esc to cancel/;
 const PROMPT_UI_LINES = 25;
 const LINEAR = path.join(path.dirname(fileURLToPath(import.meta.url)), "linear.mjs");
-
-export function herdrBin() {
-  return process.env.HERDR_BIN || "herdr";
-}
 
 function parse(text) {
   try {
@@ -35,7 +34,7 @@ function parse(text) {
 // herdr prints `{result}` on success (nothing at all for pane send-text/send-keys) and `{error}` on stderr with exit 1;
 // `raw` keeps stdout as text (pane read).
 export function runHerdr(args, { raw = false } = {}) {
-  const res = spawnSync(herdrBin(), args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10_000 });
+  const res = callHost(args, { timeout: 10_000 });
   if (res.error) return { ok: false, error: { code: "unreachable", message: res.error.message } };
   if (res.status === 0) {
     if (raw) return { ok: true, text: res.stdout };
@@ -145,8 +144,24 @@ function findTranscript(sessionId) {
   return null;
 }
 
+function agyBrainDir() {
+  return process.env.AGY_BRAIN_DIR || path.join(os.homedir(), ".gemini", "antigravity-cli", "brain");
+}
+
+function agyTranscriptFile(agent) {
+  const explicit = agent.agent_session?.path;
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  const id = agent.agent_session?.kind === "id" ? agent.agent_session.value : null;
+  if (id) {
+    const file = path.join(agyBrainDir(), id, ".system_generated", "logs", "transcript.jsonl");
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
 // The session herdr reports in the pane first, then the one the console-log hook registered for it.
 function transcriptFile(agent) {
+  if (agent.agent === "agy") return agyTranscriptFile(agent);
   const id = agent.agent_session?.kind === "id" ? agent.agent_session.value : null;
   if (id) {
     const direct = path.join(claudeProjectDir(agent.cwd || paneCwd(agent)), `${id}.jsonl`);
@@ -236,14 +251,103 @@ export function promptOnScreen(lines) {
   return (lines ?? []).slice(-PROMPT_UI_LINES).some((l) => PROMPT_UI.test(l));
 }
 
+function unwrapAgyArg(value) {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function agyUserRequest(content) {
+  const text = String(content ?? "");
+  const match = text.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+  return (match ? match[1] : text).trim();
+}
+
+function agyToolInput(name, args) {
+  if (!args || typeof args !== "object") return args ?? "";
+  if (name === "ask_question") {
+    const raw = unwrapAgyArg(args.questions);
+    const list = Array.isArray(raw) ? raw : [];
+    if (!list.length) return args;
+    return {
+      questions: list.map((q) => ({
+        question: q.question ?? "",
+        multiSelect: !!(q.is_multi_select ?? q.multiSelect),
+        options: (q.options ?? []).map((o) => (typeof o === "string" ? { label: o, description: "" } : o)),
+      })),
+    };
+  }
+  const pick = args.CommandLine ?? args.Path ?? args.Target ?? args.query ?? args.command ?? args.file_path ?? args.url;
+  return pick !== undefined ? unwrapAgyArg(pick) : args;
+}
+
+export function agyTranscriptState(entries, { truncated = false } = {}) {
+  let prompted = truncated;
+  let prompt = "";
+  let text = "";
+  let at = null;
+  let pending = null;
+  let pendingCount = 0;
+  let lastType = null;
+  for (const e of entries) {
+    const t = Date.parse(e.created_at ?? "");
+    if (!Number.isNaN(t)) at = t;
+    if (e.type === "USER_INPUT" && e.source === "USER_EXPLICIT") {
+      const req = agyUserRequest(e.content);
+      if (req) {
+        prompted = true;
+        prompt = typedPrompt(req);
+        text = "";
+      }
+      pending = null;
+      pendingCount = 0;
+      lastType = "user";
+    } else if (e.type === "PLANNER_RESPONSE") {
+      const calls = Array.isArray(e.tool_calls) ? e.tool_calls : [];
+      if (calls.length > 0) {
+        const lastCall = calls.at(-1);
+        pending = { name: lastCall.name, input: lastCall.args ?? {} };
+        pendingCount = calls.length;
+      } else {
+        pending = null;
+        pendingCount = 0;
+      }
+      const said = typeof e.content === "string" ? e.content.trim() : "";
+      if (said) text = said;
+      lastType = calls.length > 0 ? "tool" : "replied";
+    } else if (pendingCount > 0 && e.type !== "SYSTEM_MESSAGE" && e.source !== "SYSTEM") {
+      pendingCount -= 1;
+      if (pendingCount === 0) pending = null;
+      lastType = "tool_result";
+    }
+  }
+  const phase = pending ? "tool" : !prompted ? "fresh" : lastType === "replied" ? "replied" : "running";
+  return { phase, pending, text, at, prompt };
+}
+
+function screenSummary(lines) {
+  return (lines ?? []).map((l) => l.trim()).filter(Boolean).slice(-6).join(" | ");
+}
+
 // A permission request shows its command or file, not the whole input object.
-function toolInput(name, input) {
-  if (name === MENU_TOOL || !input || typeof input !== "object") return input ?? "";
+function toolInput(name, input, kind = "claude") {
+  if (kind === "agy") return agyToolInput(name, input);
+  if (MENU_TOOLS.has(name) || !input || typeof input !== "object") return input ?? "";
   return input.command ?? input.file_path ?? input.url ?? input.pattern ?? input;
 }
 
 // What the transcript and screen alone say, without herdr's state: the third opinion of the audit.
-function inferredKind(t, file, onScreen) {
+function inferredKind(t, file, onScreen, kind = "claude", raw = "unknown") {
+  if (kind === "agy") {
+    if (raw === "blocked") return t?.pending?.name === "ask_question" ? "waiting" : "permission";
+    if (!t) return raw === "working" ? "busy" : raw === "done" || raw === "idle" ? raw : "unknown";
+    if (t.phase === "fresh") return "idle";
+    if (t.phase === "running" || t.phase === "tool") return "busy";
+    return agentStatus({ state: "done", lastAssistantMessage: t.text }).kind;
+  }
   if (!t) return "unknown";
   if (t.phase === "fresh") return "idle";
   if (t.phase === "running") return "busy";
@@ -255,32 +359,36 @@ function inferredKind(t, file, onScreen) {
 // herdr's idle/working/blocked/done/unknown turned into Orca's agent shape: blocked is told apart by the pending tool
 // in the transcript, unknown is filled in from it, and neither readable makes the session an anomaly.
 export function herdrAgent(a, readScreen = screenLines) {
+  const kind = a.agent ?? "claude";
   const raw = a.agent_status ?? "unknown";
   const file = transcriptFile(a);
   const read = file ? readTranscript(file) : null;
-  const t = read ? transcriptState(read.entries, { truncated: read.truncated }) : null;
+  const t = read ? (kind === "agy" ? agyTranscriptState(read.entries, { truncated: read.truncated }) : transcriptState(read.entries, { truncated: read.truncated })) : null;
   let lines;
   const onScreen = () => (lines ??= readScreen(a.pane_id) ?? []);
   let state;
   if (raw === "working") state = "working";
-  else if (raw === "blocked") state = t?.phase === "tool" ? "blocked" : "anomaly";
+  else if (raw === "blocked") state = kind === "agy" ? "blocked" : t?.phase === "tool" ? "blocked" : "anomaly";
   else if (raw === "done" || raw === "idle") state = !t ? raw : t.phase === "fresh" ? "idle" : "done";
   else if (!t) state = "anomaly";
   else if (t.phase === "tool") state = promptOnScreen(onScreen()) ? "blocked" : "working";
   else state = t.phase === "replied" ? "done" : t.phase === "fresh" ? "idle" : "working";
   const blocked = state === "blocked";
+  const blockedName = blocked ? (t?.pending?.name ?? (kind === "agy" ? "agy" : null)) : null;
+  const blockedInput = blocked ? (t?.pending ? toolInput(t.pending.name, t.pending.input, kind) : kind === "agy" ? screenSummary(onScreen()) : null) : null;
   return {
     paneKey: a.pane_id,
+    kind,
     state,
     sessionId: a.agent_session?.kind === "id" ? a.agent_session.value : null,
     prompt: t?.prompt ?? "",
     lastAssistantMessage: t?.text ?? "",
     stateStartedAt: t?.at ?? null,
-    toolName: blocked ? t.pending.name : null,
-    toolInput: blocked ? toolInput(t.pending.name, t.pending.input) : null,
+    toolName: blockedName,
+    toolInput: blockedInput,
     transcript: t ? file : null,
     ...(state === "anomaly" ? { screen: onScreen() } : {}),
-    herdr: { raw, inferred: inferredKind(t, file, onScreen), transcript: !!t, name: a.name ?? null },
+    herdr: { raw, inferred: inferredKind(t, file, onScreen, kind, raw), transcript: !!t, name: a.name ?? null },
   };
 }
 
@@ -313,7 +421,7 @@ export function workspaceNamed(snap, name) {
   return ids.sort((a, b) => workspaceOrder(a) - workspaceOrder(b))[0] ?? null;
 }
 
-const agentName = (pane) => `c-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
+const agentName = (pane, kind = "claude") => `${kind === "agy" ? "a" : "c"}-${pane.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 32);
 const ok = (res) => (res.ok ? { ok: true } : { ok: false, code: res.error?.code ?? "unknown" });
 
 function linear(args) {
@@ -357,7 +465,7 @@ export const herdrTerminals = {
         leafId: String(p.pane_id).slice(ws.length + 1),
         cwd: paneCwd(p),
         sessionId: (snap.agents ?? []).find((a) => a.pane_id === p.pane_id)?.agent_session?.value ?? null,
-        agentAlive: (snap.agents ?? []).some((a) => a.pane_id === p.pane_id && a.agent === "claude" && a.agent_session?.kind === "id"),
+        agentAlive: (snap.agents ?? []).some((a) => a.pane_id === p.pane_id && MANAGED_AGENTS.has(a.agent) && a.agent_session?.kind === "id"),
         worktreePath: worktreeOf(paneCwd(p), paths),
         agentIdentity: kinds.get(p.pane_id) ?? p.agent ?? null,
         createdAt: paneOrder(p.pane_id),
@@ -365,9 +473,9 @@ export const herdrTerminals = {
         workspace: p.workspace_id,
       };
     });
-    const claude = agents ? (snap.agents ?? []).filter((a) => a.agent === "claude") : [];
-    const where = new Map(claude.map((a) => [a.pane_id, worktreeOf(paneCwd(a), paths)]));
-    const ps = worktrees.map((w) => ({ ...w, agents: claude.filter((a) => where.get(a.pane_id) === w.path).map((a) => herdrAgent(a)) }));
+    const managed = agents ? (snap.agents ?? []).filter((a) => MANAGED_AGENTS.has(a.agent)) : [];
+    const where = new Map(managed.map((a) => [a.pane_id, worktreeOf(paneCwd(a), paths)]));
+    const ps = worktrees.map((w) => ({ ...w, agents: managed.filter((a) => where.get(a.pane_id) === w.path).map((a) => herdrAgent(a)) }));
     return { repos: repos.map((r) => ({ id: r.main, displayName: r.name, path: r.main })), worktrees, ps, terminals };
   },
   terminalList() {
@@ -386,7 +494,7 @@ export const herdrTerminals = {
   },
   agentAt(paneKey) {
     try {
-      const a = (herdrSnapshot().agents ?? []).find((x) => x.pane_id === paneKey && x.agent === "claude");
+      const a = (herdrSnapshot().agents ?? []).find((x) => x.pane_id === paneKey && MANAGED_AGENTS.has(x.agent));
       return a ? herdrAgent(a) : null;
     } catch {
       return null;
@@ -405,6 +513,10 @@ export const herdrTerminals = {
     }
     const file = a ? transcriptFile(a) : null;
     const read = file ? readTranscript(file) : null;
+    if (a?.agent === "agy") {
+      const last = (read?.entries ?? []).filter((e) => e.type === "USER_INPUT" && e.source === "USER_EXPLICIT").at(-1);
+      return last ? agyUserRequest(last.content) : null;
+    }
     const last = (read?.entries ?? []).filter((e) => e.type === "user" && !e.isSidechain && isPrompt(e)).at(-1);
     return last ? promptText(last) : null;
   },
@@ -424,7 +536,8 @@ export const herdrTerminals = {
   key(handle, key) {
     return ok(runHerdr(["pane", "send-keys", handle, key]));
   },
-  create(worktreePath, { args = [], label = null, workspace = null, timeoutMs = 60000 } = {}) {
+  create(worktreePath, { args = [], label = null, workspace = null, timeoutMs = 60000, kind = "claude" } = {}) {
+    if (!MANAGED_AGENTS.has(kind)) return { ok: false, code: `unsupported_kind:${kind}`, launchStage: "not-started" };
     let snap;
     try {
       snap = herdrSnapshot();
@@ -437,7 +550,7 @@ export const herdrTerminals = {
       : runHerdr(["workspace", "create", "--cwd", worktreePath, "--label", repoName(worktreePath), "--no-focus"]);
     const pane = opened.ok ? opened.result?.root_pane?.pane_id : null;
     if (!pane) return { ok: false, code: opened.error?.code ?? "沒有 pane", launchStage: "unknown" };
-    const started = runHerdr(["agent", "start", agentName(pane), "--kind", "claude", "--pane", pane, "--timeout", String(timeoutMs), ...(args.length ? ["--", ...args] : [])]);
+    const started = runHerdr(["agent", "start", agentName(pane, kind), "--kind", kind, "--pane", pane, "--timeout", String(timeoutMs), ...(args.length ? ["--", ...args] : [])]);
     return { ok: true, handle: pane, ready: started.ok, code: started.ok ? null : started.error?.code ?? "unknown" };
   },
   // A named workspace must already exist; without a name the repo's own one, null when it still has to be opened.
@@ -462,6 +575,11 @@ export const herdrTerminals = {
       return null;
     }
   },
+  // herdr's own kind and status for whatever agent runs in the pane, Claude or not; null when no agent does.
+  rawAgent(handle) {
+    const a = (herdrSnapshot().agents ?? []).find((x) => x.pane_id === handle);
+    return a ? { agent: a.agent ?? null, status: a.agent_status ?? "unknown" } : null;
+  },
   waitReady(handle, ms = 60000) {
     return ok(runHerdr(["agent", "wait", handle, "--until", "idle", "--until", "done", "--timeout", String(ms)]));
   },
@@ -474,7 +592,7 @@ export const herdrTerminals = {
     }
     const self = this.selfHandle();
     for (const p of panesIn(snap, worktreePath).filter((p) => p.pane_id !== self)) {
-      const decision = checkMutation(this, { handle: p.pane_id });
+      const decision = checkMutation(this, { handle: p.pane_id, closing: worktreePath });
       if (!decision.ok) return { ok: false, code: decision.reason };
       const res = runHerdr(["pane", "close", p.pane_id]);
       if (!res.ok) return { ok: false, code: res.error?.code ?? "unknown" };
