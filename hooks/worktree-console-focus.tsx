@@ -1588,13 +1588,13 @@ export const register: Register = on => {
       const room = Math.max(0, cols - width(label) - 2 - (cols >= 80 ? buttonsWidth + 2 : 0))
       const raw = commanderLine(c)
       let line = raw
-      if (width(raw) > room && c.handoff && ['confirmed', 'uncertain'].includes(c.handoff.state)) {
+      if (width(raw) > room && c.handoff && raw.includes(c.handoff.path)) {
         const prefix = raw.slice(0, raw.indexOf(c.handoff.path))
-        const suffix = `…/${c.handoff.path.split('/').at(-1)}`
-        line = cut(prefix, Math.max(0, room - width(suffix))) + suffix
+        const file = `/${c.handoff.path.split('/').at(-1)}`
+        line = cut(`${prefix}…`, Math.max(0, room - width(file))) + file
       } else line = cut(raw, room)
       const color = raw.startsWith('!') ? BOARD_THEME.error : raw.startsWith('?') ? BOARD_THEME.blocked : raw.startsWith('✓') ? BOARD_THEME.busy : raw.includes('handoff 撰寫中') || raw.startsWith('› 已送出 Ping') ? BOARD_THEME.self : BOARD_THEME.text2
-      if (raw.startsWith('! 失敗：') && width(raw) > room) {
+      if (raw.startsWith('! ') && width(raw) > room) {
         const version = `${commanderVersion(c)}:${commanderFailure}`
         if (version !== commanderToastVersion) {
           commanderToastVersion = version

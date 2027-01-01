@@ -934,6 +934,16 @@ test('總指揮列沒有「開下一任」：寬版只有寫交接文件、狀�
   expect(await status()).toContain('! 開下一任失敗：開新分頁：no-pane')
   expect(await ui.find({ key: 'commander:next' })).toBeFalsy()
   await ui.unmount()
+  const narrow = await $.ui.mount({ ...pane(36), surface: 'terminal' })
+  const cutStatus = async () => (await narrow.find({ key: 'commander-status' }))!.text
+  // A cut failure reason is also shown whole, once, as a toast.
+  await clock.advance(POLL_MS)
+  expect(w.toasts.filter(text => text.includes('開下一任失敗'))).toEqual(['開下一任失敗：開新分頁：no-pane'])
+  // A handoff written earlier keeps its path in the payload; another action's cut status must not end in that file's name.
+  w.focus.commander = commander({ handoff: { state: 'confirmed', path: '/notes/handoff-v1.md', sentAt: at }, next: { state: 'opened', at, pane: 'w1:p9', name: '任務｜總指揮 v9', auto: 'limit' }, lastAction: { kind: 'next', at, ok: true, reason: null, auto: 'limit' } })
+  await clock.advance(POLL_MS)
+  expect(await cutStatus()).toMatch(/^✓ 額度重置後.*…$/)
+  await narrow.unmount()
 })
 
 test('5 小時額度緊時控制列多一行提示，沒有就不顯示', async ($, on) => {
@@ -1132,6 +1142,12 @@ test('新權威 handoff 確認清除按鈕舊失敗', async ($, on) => {
   expect(confirmed).not.toContain('失敗')
   expect(await ui.find({ key: 'commander:handoff' })).toBeDefined()
   await ui.unmount()
+  // So narrow that the words before the path are cut too: still one ellipsis.
+  const narrow = await $.ui.mount({ ...pane(36), surface: 'terminal' })
+  const squeezed = (await narrow.find({ key: 'commander-status' }))!.text
+  expect(squeezed.endsWith('/handoff-v1.md')).toBe(true)
+  expect(squeezed).not.toContain('……')
+  await narrow.unmount()
 })
 
 test('精簡卡一般兩列、無問題一列，只有選中展開且選取不投遞', async ($, on) => {
