@@ -109,10 +109,9 @@ const needNext = (v, command) => {
 };
 // A group is asked for by name (--group); an add that forgot --criterion used to leave an empty group nobody closes.
 // A group is named for the thing (a ticket, a page, a line), never for when or to which commander it was handed out
-// (「3/14 v12 交辦」 and the like say nothing about the work).
-// Product versions such as v0.7.0 or v2 are names and pass; a commander generation (v12), a date, or 交辦／新要求 do not.
-// A commander generation has two or more digits (v12); v2／v3 are product majors. A date is month-day with a two-digit day.
-const DATED_GROUP = /(?<![\w.])v\d{2,}(?![\w.])|(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)|(?<![\w.])(?:1[0-2]|0?[1-9])[-/](?:[0-2]\d|3[01])(?![\w.])|交辦|新要求|出門前/i;
+// (「3/14 總指揮 v12 交辦」 and the like say nothing about the work).
+// Only a commander generation, a full date (with its year) or 交辦／新要求／出門前 says that; 「Node v22」「retry 1/10」「iOS 9-10」 are names.
+const DATED_GROUP = /總指揮\s*v\d+(?![\w.])|(?<!\d)\d{4}([-/])\d{1,2}\1\d{1,2}(?!\d)|交辦|新要求|出門前/i;
 export function checkGroupTitle(title, command) {
   const found = typeof title === "string" ? DATED_GROUP.exec(title)?.[0] : null;
   if (found) fail("GROUP_TITLE_DATED", `大項名稱「${title}」有「${found}」：大項用事情命名（票名、畫面、工作線），哪天交辦、第幾任總指揮寫在小項的 --source。改名後重送：task ${command} --group-title <事情名稱> …`);

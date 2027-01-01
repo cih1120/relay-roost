@@ -614,7 +614,7 @@ test("a reduced task applies the same --criterion and group rules (flags, --file
 
 test("大項名稱帶日期、總指揮版號或「交辦」就拒收，產品版本號照收", (t) => {
   const task = makeTask(t);
-  for (const title of ["3-14 v12 使用者 交辦", "2026-03-14 盤點", "3/14 回饋", "出門前交代"]) {
+  for (const title of ["3-14 v12 使用者 交辦", "2026-03-14 盤點", "2026/3/14 回饋", "總指揮 v12 的工作", "出門前交代"]) {
     const refused = cli(task, ["item", "add", "--group-title", title, "--title", "小項", "--criterion", "完成", "--next", "做"]);
     assert.equal(refused.json?.code, "GROUP_TITLE_DATED", title);
     assert.match(refused.json.message, /大項用事情命名/);
@@ -628,7 +628,7 @@ test("大項名稱帶日期、總指揮版號或「交辦」就拒收，產品�
 
 test("大項命名規則不誤擋產品版號與一般數字：v2、24/7、Phase 1-2、FY26-27", (t) => {
   const task = makeTask(t);
-  for (const title of ["API v2 串接", "Vue v3 升級", "24/7 監控", "Phase 1-2", "第 3-4 章", "FY26-27 預算"]) {
+  for (const title of ["API v2 串接", "Node v22 upgrade", "Next.js v15", "retry 1/10", "iOS 9-10 layout", "Vue v3 升級", "24/7 監控", "Phase 1-2", "第 3-4 章", "FY26-27 預算"]) {
     const ok = cli(task, ["item", "add", "--group-title", title, "--title", `小項 ${title}`, "--criterion", "完成", "--next", "做"]);
     assert.equal(ok.status, 0, `${title}: ${ok.stdout}${ok.stderr}`);
   }
