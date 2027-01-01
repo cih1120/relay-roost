@@ -187,6 +187,11 @@ test("不參與交棒的環境變數：AUTO_HANDOFF_OFF=1 時用量過門檻也�
   const s = scenario([user("做事"), reply(HAIKU, 150_000)], { config: ON, env: { AUTO_HANDOFF_OFF: "1" } });
   assert.equal(s.run("stop").out, "");
   assert.deepEqual(s.calls(), []);
+  const cache = scenario([user("做事"), reply(OPUS, 160_000), user(CACHE_HANDOFF_TEXT), reply(OPUS, 160_500, "好。")], { env: { AUTO_HANDOFF_OFF: "1" } });
+  assert.equal(cache.run("stop", { last_assistant_message: "好。" }).out, "", "中控台送的快取交棒也不換代");
+  assert.deepEqual(cache.calls(), []);
+  const manual = scenario([user("做事"), reply(OPUS, 160_000), user("<command-name>/worktree-console:handoff</command-name>"), reply(OPUS, 160_500, "收到。")], { env: { AUTO_HANDOFF_OFF: "1" } });
+  assert.equal(manual.run("stop").json.decision, "block", "手動交棒照常");
 });
 
 test("手動觸發：輸入 /relay-roost:handoff 或 /worktree-console:handoff 時用量沒過門檻、沒開啟也直接進入交棒流程；同一次指令不重複觸發", async () => {
@@ -399,6 +404,8 @@ test("takeoverInstruction：bound 寫出 task-bind 絕對指令與任務路徑�
   assert.ok(text.includes(`node ${SCRIPT} task-bind '${TASK}'`), "絕對路徑的 task-bind 指令（任務路徑含空白所以加引號）");
   assert.ok(text.indexOf("task-bind") < text.indexOf("載入 relay-roost:worktree-console skill"));
   assert.match(text, /失敗或不同就停下回報，不要啟動中控台/);
+  assert.ok(text.includes(`node ${SCRIPT} takeover --dir '${TASK}'`), "Herdr 分頁跑 takeover，照接手卡取代啟動步驟");
+  assert.match(text, /照它的收據與接手卡做，取代〈硬需求與啟動〉其他步驟/);
   assert.match(text, /第 6 步掛 watcher 時直接加 --takeover/);
   assert.doesNotMatch(text, /引用完照交棒說明的下一步接著做/, "中控台接手後不再要求照下一步做事");
   assert.match(text, /第 5 步的看板與封存清單只自己讀、不要貼/, "接手的總指揮不貼整張看板");
@@ -481,7 +488,7 @@ test("headless（claude -p）session 不交棒", () => {
 });
 
 for (const [name, presence, cache] of [
-  ["離線時自動交棒寫完說明便暫停，不開接班對話", { offline: true }, false],
+  ["離座加 --no-handoff 時自動交棒寫完說明便暫停，不開接班對話", { away: true, noHandoff: true }, false],
   ["不交接也會暫停快取交棒", { noHandoff: true }, true],
 ]) {
   test(name, () => {
@@ -496,12 +503,27 @@ for (const [name, presence, cache] of [
     assert.match(result.out, /不開接班對話/);
     assert.deepEqual(s.calls(), []);
     assert.equal(s.event().status, "held");
-    assert.equal(s.event().held, cache ? "no-handoff" : "offline");
+    assert.equal(s.event().held, "no-handoff");
     assert.equal(JSON.parse(fs.readFileSync(path.join(s.home, "sessions", `${s.session}.json`))).done, true);
   });
 }
 
-test("離線仍允許手動交棒", async () => {
+// Work keeps running while the owner is away, successors included.
+for (const [name, presence] of [["離座時自動交棒照常開接班對話", { away: true }], ["舊的 offline 檔也照常開接班對話", { offline: true }]]) {
+  test(name, async () => {
+    const s = scenario([user("做事"), reply(HAIKU, 150_000)], { config: ON });
+    fs.mkdirSync(path.join(s.dir, "console"), { recursive: true });
+    fs.writeFileSync(path.join(s.dir, "console", "presence.json"), JSON.stringify(presence));
+    assert.equal(s.run("stop").json.decision, "block");
+    writeNote(s);
+    const result = s.run("stop");
+    assert.doesNotMatch(result.out, /不開接班對話/);
+    assert.notEqual(s.event().status, "held");
+    assert.ok(await closed(s), "the successor opens and the old tab closes");
+  });
+}
+
+test("離座仍允許手動交棒", async () => {
   const s = scenario([user("<command-name>/worktree-console:handoff</command-name>"), reply(HAIKU, 10_000)]);
   fs.mkdirSync(path.join(s.dir, "console"), { recursive: true });
   fs.writeFileSync(path.join(s.dir, "console", "presence.json"), JSON.stringify({ offline: true }));
@@ -509,4 +531,46 @@ test("離線仍允許手動交棒", async () => {
   writeNote(s);
   s.run("stop");
   assert.ok(await closed(s));
+});
+
+// A session that relayed by hand gets no second, automatic successor.
+test("已手動交接（spawn-handoff relay 印出收據）的 session 到門檻也不再自動交棒，只提示一次", () => {
+  const relay = { type: "assistant", uuid: `a${++uuid}`, message: { role: "assistant", model: HAIKU, content: [{ type: "tool_use", id: "tu-relay", name: "Bash", input: { command: '"$HOME/.claude/spawn-handoff.sh" relay /notes/handoff-v8.md /notes 8 結帳總指揮' } }], usage: { input_tokens: 3, cache_creation_input_tokens: 1000, cache_read_input_tokens: 140_000, output_tokens: 50 } } };
+  const receipt = { type: "user", uuid: `u${++uuid}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-relay", content: "handoff-receipt mode=relay gen=8 title=\"結帳總指揮\" handle=w1:p2" }] } };
+  const s = scenario([user("交接"), relay, receipt, reply(HAIKU, 150_000)], { config: ON });
+  const first = s.run("stop");
+  assert.match(first.out, /已手動交接/);
+  assert.notEqual(first.json?.decision, "block");
+  assert.equal(s.run("stop").out, "", "the notice is said once");
+  assert.deepEqual(s.calls(), []);
+  const failed = scenario([user("交接"), relay, { ...receipt, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-relay", is_error: true, content: "relay 前置檢查失敗" }] } }, reply(HAIKU, 150_000)], { config: ON });
+  assert.equal(failed.run("stop").json.decision, "block", "a relay that printed no receipt does not count");
+});
+
+test("5 小時額度已用 85% 以上：自動交棒寫完說明就停、先不開接班對話；額度回落後下一次停下照常交棒", async () => {
+  const file = path.join(tmp, `quota-${seq}.json`);
+  fs.writeFileSync(file, JSON.stringify({ at: Math.floor(Date.now() / 1000), five_hour: 91 }));
+  const s = scenario([user("做事"), reply(HAIKU, 150_000)], { config: ON, env: { WORKTREE_CONSOLE_RATE_LIMITS: file } });
+  assert.equal(s.run("stop").json.decision, "block");
+  writeNote(s);
+  assert.match(s.run("stop").out, /額度已用 91%.*不開接班對話/);
+  assert.deepEqual(s.calls(), []);
+  assert.deepEqual([s.event().status, s.event().held, s.event().quota], ["held", "quota", 91]);
+  assert.equal(s.run("stop").out, "", "the hold is said once");
+  assert.deepEqual(s.calls(), []);
+  // The quota drops: the next stop opens the successor from the same note; the session was never muted.
+  fs.writeFileSync(file, JSON.stringify({ at: Math.floor(Date.now() / 1000), five_hour: 40 }));
+  s.run("stop");
+  assert.ok(await closed(s), "handed off once the quota is back");
+});
+
+test("只存文件（doc）留下的交接標記不算手動交接：之後到門檻照常自動交棒", () => {
+  const receipts = path.join(tmp, `receipts-${seq}`);
+  fs.mkdirSync(receipts, { recursive: true });
+  const s = scenario([user("做事"), reply(HAIKU, 150_000)], { config: ON, env: { COMMANDER_RECEIPTS_DIR: receipts } });
+  fs.writeFileSync(path.join(receipts, `${s.session}.handed-off`), "handoff-receipt mode=doc gen=- title=\"-\" handle=w1:p2 tokens=120000 session=x\n");
+  assert.equal(s.run("stop").json.decision, "block", "a doc marker does not mute the automatic handoff");
+  const r = scenario([user("做事"), reply(HAIKU, 150_000)], { config: ON, env: { COMMANDER_RECEIPTS_DIR: receipts } });
+  fs.writeFileSync(path.join(receipts, `${r.session}.handed-off`), "handoff-receipt mode=relay gen=3 title=\"x\" handle=w1:p2\n");
+  assert.match(r.run("stop").out, /已手動交接/);
 });

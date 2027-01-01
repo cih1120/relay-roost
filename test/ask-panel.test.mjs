@@ -5,10 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { makeTask, cli } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, cardFlags } from "./fixtures/task-cli.mjs";
 import { bindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 import { displayWidth } from "../skills/worktree-console/scripts/display-width.mjs";
-import { chatQuestions, menuQuestion } from "../hooks/ask-panel.mjs";
+import { chatQuestions, menuQuestion, menuProblems, statusContext, stopReason } from "../hooks/ask-panel.mjs";
 
 const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "hooks", "ask-panel.mjs");
 const PANE = "w1:p1";
@@ -53,22 +53,26 @@ test("enable／disable 只改 askPanel，保留設定檔其他鍵；status 不�
 
 const MENU = [
   { header: "部署", question: "mod-polish 已經過 review。要現在把它合進 integ 並部署嗎？", multiSelect: false,
-    options: [{ label: "現在合併並部署 (Recommended)", description: "" }, { label: "先不要", description: "" }] },
-  { header: "範圍", question: "要不要順便清理舊的 handoff 筆記？", multiSelect: false, options: [{ label: "要", description: "" }, { label: "不要", description: "" }] },
+    options: [{ label: "現在合併並部署 (Recommended)", description: "今天就上線，之後有問題再回滾" }, { label: "先不要", description: "維持現狀，等下次一起部署" }] },
+  { header: "範圍", question: "要不要順便清理舊的 handoff 筆記？", multiSelect: false, options: [{ label: "要", description: "筆記搬到封存，面板變乾淨" }, { label: "不要", description: "筆記先留著，下次再整理" }] },
 ];
 const menu = (answers) => ({ tool_name: "AskUserQuestion", tool_use_id: "toolu_1", tool_input: { questions: MENU }, ...(answers ? { tool_response: { questions: MENU, answers } } : {}) });
 
-test("選單開出前每題都登記：標題＋最後一句不超過 28 格、選項去掉建議標記、建議選項、全文當來源", (t) => {
+test("選單開出前每題都登記：header 是對象、整句題目不裁、每個選項附後果、去掉建議標記、全文當來源", (t) => {
   const c = commander(t);
   c.run("pre-tool-use", menu());
   const [a, b] = c.questions();
   assert.equal(a.id, "auq-toolu_1-0");
   assert.equal(a.status, "open");
-  assert.ok(a.text.startsWith("部署：要現在把它合進") && displayWidth(a.text) <= 28, a.text);
+  assert.equal(a.subject, "部署");
+  assert.equal(a.text, MENU[0].question);
+  assert.equal(a.textFull, undefined);
+  assert.equal(a.via, "menu");
   assert.deepEqual(a.options, ["現在合併並部署", "先不要"]);
+  assert.deepEqual(a.consequences, ["今天就上線，之後有問題再回滾", "維持現狀，等下次一起部署"]);
   assert.equal(a.recommendation, "現在合併並部署");
   assert.equal(a.sourceRef, `AskUserQuestion: ${MENU[0].question}`);
-  assert.ok(b.text.startsWith("範圍：要不要順便清理") && displayWidth(b.text) <= 28, b.text);
+  assert.deepEqual([b.subject, b.text], ["範圍", MENU[1].question]);
   assert.equal(b.recommendation, undefined);
 });
 
@@ -78,12 +82,30 @@ test("綁在筆記資料夾的總指揮登記到 README 指向的正本", (t) =>
   assert.deepEqual(c.questions().map((q) => q.id), ["auq-toolu_1-0", "auq-toolu_1-1"]);
 });
 
-test("太長的題目與選項以「…」裁到上限，（建議）也算建議標記", () => {
-  const q = menuQuestion({ header: "很長的標題", question: "前情提要。".repeat(3) + "這是一個非常非常非常長的最後一句問題要問嗎？", options: [{ label: "一個超過二十四格寬度的非常長選項標籤（建議）" }] });
-  assert.ok(displayWidth(q.text) <= 28 && q.text.endsWith("…"), q.text);
-  assert.ok(q.text.startsWith("很長的標題：這是"), q.text);
+test("太長的選項以「…」裁到上限（完整版另存），題目整句不裁，（建議）也算建議標記", () => {
+  const question = "前情提要。".repeat(3) + "這是一個非常非常非常長的最後一句問題要問嗎？";
+  const label = "一個超過二十四格寬度的非常長選項標籤";
+  const q = menuQuestion({ header: "很長的標題", question, options: [{ label: `${label}（建議）`, description: "照這個做" }] });
+  assert.equal(q.text, question);
+  assert.equal(q.subject, "很長的標題");
   assert.ok(displayWidth(q.options[0]) <= 24 && q.options[0].endsWith("…"));
   assert.equal(q.recommend, q.options[0]);
+  assert.deepEqual(q.full, { options: [label], recommend: label });
+  assert.deepEqual(q.consequences, ["照這個做"]);
+});
+
+test("選單沒有 header、選項沒有 description 或寫了內部編號，menuProblems 逐項指出", () => {
+  assert.deepEqual(menuProblems(MENU[0]), []);
+  assert.equal(menuProblems({ ...MENU[0], header: "" }).length, 1);
+  assert.match(menuProblems({ ...MENU[0], header: "" })[0], /沒有 header/);
+  const noDescription = menuProblems({ ...MENU[0], options: [MENU[0].options[0], { label: "先不要", description: " " }] });
+  assert.equal(noDescription.length, 1);
+  assert.match(noDescription[0], /選項「先不要」沒有 description/);
+  assert.match(menuProblems({ ...MENU[0], question: "要處理 3f9a2c1e 嗎？" })[0], /內部編號「3f9a2c1e」/);
+});
+
+test("選單的 header 只寫項數時指出來並附改好的例子", () => {
+  assert.match(menuProblems({ ...MENU[0], header: "結案 2 項" }).join(), /標題「結案 2 項」只寫了項數.*例：「做完的工作」/);
 });
 
 test("選完記下所選選項（去掉建議標記），自由輸入照存", (t) => {
@@ -107,7 +129,7 @@ test("開出前沒登記到的選單題，選完補登記成已答", (t) => {
 
 test("總指揮已手動登記的同一題不重登，選單的答案記到那一題", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", "--id", "q-manual"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", ...cardFlags(0), "--id", "q-manual"]).status, 0);
   c.run("pre-tool-use", menu());
   assert.deepEqual(c.questions().map((q) => q.id), ["q-manual", "auq-toolu_1-0"]);
   c.run("post-tool-use", menu({ [MENU[1].question]: "要" }));
@@ -117,7 +139,7 @@ test("總指揮已手動登記的同一題不重登，選單的答案記到那�
 
 test("選單回答重送一次，答案仍只記在手動登記的那一題，不另補一筆", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", "--id", "q-manual"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "要不要順便清理舊的", ...cardFlags(0), "--id", "q-manual"]).status, 0);
   const only = { tool_name: "AskUserQuestion", tool_use_id: "toolu_1", tool_input: { questions: [MENU[1]] }, tool_response: { questions: [MENU[1]], answers: { [MENU[1].question]: "要" } } };
   c.run("pre-tool-use", only);
   c.run("post-tool-use", only);
@@ -125,12 +147,12 @@ test("選單回答重送一次，答案仍只記在手動登記的那一題，�
   assert.deepEqual(c.questions().map((q) => [q.id, q.status, q.answer]), [["q-manual", "answered", "要"]]);
 });
 
-test("兩個選單題裁切後一樣但全文不同，各自登記，答案各記各的", (t) => {
+test("兩個選單題只差一個詞，各自登記，答案各記各的", (t) => {
   const c = commander(t);
-  const entry = (where) => ({ header: "部署", question: `要不要把這個版本部署到${where}？`, multiSelect: false, options: [{ label: "要", description: "" }, { label: "不要", description: "" }] });
+  const entry = (where) => ({ header: "部署", question: `要不要把這個版本部署到${where}？`, multiSelect: false, options: [{ label: "要", description: "上線" }, { label: "不要", description: "不上線" }] });
   const deploy = (id, q, answers) => ({ tool_name: "AskUserQuestion", tool_use_id: id, tool_input: { questions: [q] }, ...(answers ? { tool_response: { questions: [q], answers } } : {}) });
   const [staging, prod] = [entry("測試站"), entry("正式站")];
-  assert.equal(menuQuestion(staging).text, menuQuestion(prod).text);
+  assert.notEqual(menuQuestion(staging).text, menuQuestion(prod).text);
   c.run("pre-tool-use", deploy("toolu_a", staging));
   c.run("pre-tool-use", deploy("toolu_b", prod));
   c.run("post-tool-use", deploy("toolu_b", prod, { [prod.question]: "不要" }));
@@ -206,6 +228,9 @@ test("結尾問句沒登記時 Stop 擋一次並附確切的登記指令", (t) =
   const { out } = c.run("stop", { transcript_path: file, last_assistant_message: "要先修登入還是結帳？" });
   assert.equal(out.decision, "block");
   assert.ok(out.reason.includes(`task question ask --dir ${c.root}`), out.reason);
+  for (const flag of ["--subject", "--text", "--situation", "--option", "--consequence", "--if-unanswered"]) assert.ok(out.reason.includes(flag), `${flag}: ${out.reason}`);
+  assert.equal(out.reason, stopReason(c.root));
+  assert.doesNotMatch(out.reason, /28 格/);
   assert.equal(c.run("stop", { transcript_path: file, last_assistant_message: "要先修登入還是結帳？", stop_hook_active: true }).out, null);
 });
 
@@ -215,7 +240,7 @@ const askResult = (id, output) => ({ type: "user", message: { role: "user", cont
 
 test("本回合真的登記了（question ask 印出的 id 在面板上，或選單有登記）、或不是問句時 Stop 放行", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "先修登入還是結帳", "--id", "q1"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "先修登入還是結帳", ...cardFlags(0), "--id", "q1"]).status, 0);
   const filed = transcript(c, [prompt("看一下"), askCall("b1"), askResult("b1", '{"result":{"id":"q1"},"revision":9}'), said("要先修登入還是結帳？")]);
   assert.equal(c.run("stop", { transcript_path: filed }).out, null);
   c.run("pre-tool-use", menu());
@@ -239,14 +264,14 @@ test("Stop：question ask 失敗、或沒印出面板上的 id、或選單沒登
 
 test("Stop：別的 session 同時登記了題目，這個 session 自己沒登記的新題仍擋", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "worker 自己的題目", "--id", "w1"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "worker 自己的題目", ...cardFlags(0), "--id", "w1"]).status, 0);
   const mine = transcript(c, [prompt("看一下"), said("要先修登入還是結帳？")]);
   assert.equal(c.run("stop", { transcript_path: mine }).out.decision, "block");
 });
 
 test("選單兩題中只有第二題是新登記的，也算本回合有登記", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "部署：要現在把它合進 integ 並部署嗎？", "--source", "AskUserQuestion: mod-polish 已經過 review。要現在把它合進 integ 並部署嗎？", "--id", "q-old"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "部署：要現在把它合進 integ 並部署嗎？", "--source", "AskUserQuestion: mod-polish 已經過 review。要現在把它合進 integ 並部署嗎？", ...cardFlags(0), "--id", "q-old"]).status, 0);
   c.run("pre-tool-use", menu());
   const turn = transcript(c, [prompt("看一下"), toolWithId("toolu_1", "AskUserQuestion", { questions: MENU }), said("收到，要先修哪個？")]);
   assert.equal(c.run("stop", { transcript_path: turn }).out, null);
@@ -254,40 +279,92 @@ test("選單兩題中只有第二題是新登記的，也算本回合有登記",
 
 test("前幾輪已登記、這輪重提的問題 Stop 放行", (t) => {
   const c = commander(t);
-  assert.equal(cli(c, ["question", "ask", "--text", "要不要併進整合分支", "--id", "q1"]).status, 0);
+  assert.equal(cli(c, ["question", "ask", "--text", "要不要併進整合分支", ...cardFlags(0), "--id", "q1"]).status, 0);
   const again = transcript(c, [prompt("嗯"), said("還有一題：mod-polish 要不要併進整合分支？")]);
   assert.equal(c.run("stop", { transcript_path: again }).out, null);
   const plusNew = transcript(c, [prompt("嗯"), said("mod-polish 要不要併進整合分支？另外要不要今天部署？")]);
   assert.equal(c.run("stop", { transcript_path: plusNew }).out.decision, "block");
 });
 
-test("離線時任何 session 的選單都拒絕且不登記", (t) => {
+test("離座時任何 session 的選單都拒絕且不登記（舊的 offline 檔也算離座）", (t) => {
   for (const registered of [true, false]) {
     const c = commander(t, { registered, enabled: registered, bound: registered });
     fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true, since: "2026-11-03T23:10:00Z" }));
     const output = c.run("pre-tool-use", menu()).out.hookSpecificOutput;
     assert.equal(output.permissionDecision, "deny");
-    assert.match(output.permissionDecisionReason, /2026-11-03T23:10:00Z.*不開選單/);
+    assert.match(output.permissionDecisionReason, /離座（自 \d\d-\d\d \d\d:\d\d）：不開選單.*問我/);
     assert.deepEqual(c.questions(), []);
   }
 });
 
-test("使用者訊息先附離線提醒再附待回答提醒", (t) => {
+test("離座時一般訊息先附離座規則再附待回答提醒；規則不叫模型自己切開關", (t) => {
   const c = commander(t);
-  cli(c, ["question", "ask", "--text", "要選哪個", "--id", "q-offline"]);
-  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
+  cli(c, ["question", "ask", "--text", "要選哪個", ...cardFlags(0), "--id", "q-offline"]);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true, since: "2026-11-29T01:00:00Z" }));
   const text = c.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext;
-  assert.match(text, /^（中控台自動提醒）使用者 目前標記離線/);
-  assert.ok(text.indexOf("owner online") < text.indexOf("任務待回答"));
+  assert.match(text, /^（中控台自動提醒，不是使用者的新指令）使用者 離座中/);
+  assert.match(text, /不主動貼狀況或回報給本人.*題目卡並寫建議.*工作照跑.*離座不是授權.*本人打「回座」才恢復/);
+  assert.doesNotMatch(text, /owner online|owner back/);
+  assert.ok(text.indexOf("離座中") < text.indexOf("任務待回答"));
   const worker = commander(t, { registered: false, bound: false, enabled: false });
-  fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
-  assert.match(worker.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext, /owner online/);
+  fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true }));
+  assert.match(worker.run("user-prompt", { prompt: "繼續" }).out.hookSpecificOutput.additionalContext, /使用者 離座中/);
 });
 
-test("自動訊息不附離線提醒", (t) => {
+test("自動訊息：中控台訊息什麼都不附，通知與 peer 訊息只附離座規則", (t) => {
   const c = commander(t);
-  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ offline: true }));
-  for (const prompt of ["（中控台自動提醒）繼續", "<worker>繼續</worker>"]) assert.equal(c.run("user-prompt", { prompt }).out, null);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true }));
+  assert.equal(c.run("user-prompt", { prompt: "（中控台自動訊息，不是使用者的新指令）只回「收到」兩個字" }).out, null);
+  const note = c.run("user-prompt", { prompt: "<task-notification>done</task-notification>" }).out.hookSpecificOutput.additionalContext;
+  assert.match(note, /^（中控台自動提醒，不是使用者的新指令）使用者 離座中/);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: false }));
+  assert.equal(c.run("user-prompt", { prompt: "<worker>繼續</worker>" }).out, null);
+});
+
+const presence = (c) => JSON.parse(fs.readFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), "utf8"));
+
+test("擁有者打「離座」（或 away）就記下離座，hook 叫模型回一行；任何 session 都可以，askPanel 關著也一樣", (t) => {
+  for (const [word, opts] of [["離座", {}], [" away ", { registered: false, bound: false, enabled: false }], ["Away。", {}]]) {
+    const c = commander(t, opts);
+    const text = c.run("user-prompt", { prompt: word }).out.hookSpecificOutput.additionalContext;
+    assert.match(text, /^（中控台自動附上，不是使用者的新指令）已記下 使用者 離座（自 \d\d-\d\d \d\d:\d\d）。回一行短句確認就好/, word);
+    assert.match(text, /離座不是授權/);
+    assert.equal(presence(c).away, true, word);
+    assert.ok(Number.isFinite(Date.parse(presence(c).since)));
+  }
+});
+
+test("自動訊息與只是提到這個字的訊息不切開關", (t) => {
+  const c = commander(t);
+  for (const prompt of ["<task-notification>離座</task-notification>", "<teammate-message>back</teammate-message>", "（中控台自動提醒）離座", "我等等要離座", "away from keyboard", "回座了嗎？"]) {
+    c.run("user-prompt", { prompt });
+    assert.equal(fs.existsSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json")) && presence(c).away, false, prompt);
+  }
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true, since: "2026-11-29T01:00:00Z" }));
+  for (const prompt of ["<task-notification>回座</task-notification>", "（中控台自動附上）回座", "<peer>back</peer>"]) {
+    c.run("user-prompt", { prompt });
+    assert.equal(presence(c).away, true, prompt);
+  }
+});
+
+test("擁有者打「回座」：綁定任務的總指揮只貼 task status 範本、題目等本人說「問我」；其他 session 只回一行", (t) => {
+  const c = commander(t);
+  cli(c, ["question", "ask", "--text", "要選哪個", ...cardFlags(0), "--id", "q-away"]);
+  fs.writeFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true, since: "2026-11-29T01:00:00Z", noHandoff: true }));
+  const text = c.run("user-prompt", { prompt: "回座" }).out.hookSpecificOutput.additionalContext;
+  assert.match(text, /^（中控台自動附上，不是使用者的新指令）已記下 使用者 回座（離座自 \d\d-\d\d \d\d:\d\d）。這則回覆只貼下面 task status/);
+  assert.match(text, /本人說「問我」再照題目卡一次問一題/);
+  assert.match(text, /# 📍 狀況｜/);
+  assert.doesNotMatch(text, /任務待回答 \d 題/, "the open-question reminder waits for 問我");
+  assert.deepEqual(presence(c), { away: false, noHandoff: false, since: null, reason: null });
+  const unswitched = commander(t, { enabled: false });
+  assert.match(unswitched.run("user-prompt", { prompt: "回座" }).out.hookSpecificOutput.additionalContext, /# 📍 狀況｜/, "the status view does not depend on askPanel");
+  const worker = commander(t, { registered: false, bound: false, enabled: false });
+  fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true }));
+  const ack = worker.run("user-prompt", { prompt: "back" }).out.hookSpecificOutput.additionalContext;
+  assert.match(ack, /已記下 使用者 回座.*回一行短句確認就好/);
+  assert.doesNotMatch(ack, /task status/);
+  assert.equal(presence(worker).away, false);
 });
 
 test("選單開了但沒有完成（取消或失敗）時，提醒標出「選單沒有完成」；選完就不標", (t) => {
@@ -302,17 +379,17 @@ test("選單開了但沒有完成（取消或失敗）時，提醒標出「選�
 
 test("選單題的完整選項與建議存進面板，面板列是截短版", (t) => {
   const c = commander(t);
-  const long = [{ header: "版面", question: "展示頁要先改哪個版面？", multiSelect: false, options: [{ label: "先改作品集 zoom-out-ux 展示頁的全部文字 (Recommended)", description: "" }, { label: "面板", description: "" }] }];
+  const long = [{ header: "版面", question: "展示頁要先改哪個版面？", multiSelect: false, options: [{ label: "先改商品頁 landing-demo 展示頁的全部文字 (Recommended)", description: "商品頁先好看" }, { label: "面板", description: "面板先能讀" }] }];
   c.run("pre-tool-use", { tool_name: "AskUserQuestion", tool_use_id: "toolu_long", tool_input: { questions: long } });
   const question = c.questions()[0];
   assert.ok(displayWidth(question.options[0]) <= 24);
-  assert.deepEqual(question.optionsFull, ["先改作品集 zoom-out-ux 展示頁的全部文字", "面板"]);
-  assert.equal(question.recommendation, "先改作品集 zoom-out-ux 展示頁的全部文字");
+  assert.deepEqual(question.optionsFull, ["先改商品頁 landing-demo 展示頁的全部文字", "面板"]);
+  assert.equal(question.recommendation, "先改商品頁 landing-demo 展示頁的全部文字");
 });
 
 test("選單裡指向別處的題目或選項，關閉後以 PostToolUse 提醒下一題要各自讀得懂；看得懂的選單不出聲", (t) => {
   const c = commander(t);
-  const pointing = [{ header: "版本", question: "三版的全文在上一則，要用哪一版？", multiSelect: false, options: [{ label: "第 2 版 (Recommended)", description: "" }, { label: "只差 push ->", description: "" }] }];
+  const pointing = [{ header: "版本", question: "三版的全文在上一則，要用哪一版？", multiSelect: false, options: [{ label: "第 2 版 (Recommended)", description: "用第二版的寫法" }, { label: "只差 push ->", description: "維持原樣" }] }];
   const input = { tool_name: "AskUserQuestion", tool_use_id: "toolu_w", tool_input: { questions: pointing }, tool_response: { questions: pointing, answers: { [pointing[0].question]: "第 2 版" } } };
   c.run("pre-tool-use", input);
   const { out } = c.run("post-tool-use", input);
@@ -322,4 +399,35 @@ test("選單裡指向別處的題目或選項，關閉後以 PostToolUse 提醒�
   assert.equal(c.questions()[0].status, "answered", "the answer is still recorded");
   c.run("pre-tool-use", menu());
   assert.equal(c.run("post-tool-use", menu({ [MENU[0].question]: "先不要" })).out, null);
+});
+
+test("選單的選項沒有 description、沒有 header 或寫了內部編號時，PreToolUse 拒絕開出並且什麼都不登記", (t) => {
+  const c = commander(t);
+  const bare = [{ ...MENU[0], options: [{ label: "現在合併並部署 (Recommended)", description: "" }, MENU[0].options[1]] }];
+  const denied = c.run("pre-tool-use", { tool_name: "AskUserQuestion", tool_use_id: "toolu_bare", tool_input: { questions: bare } }).out.hookSpecificOutput;
+  assert.equal(denied.hookEventName, "PreToolUse");
+  assert.equal(denied.permissionDecision, "deny");
+  assert.match(denied.permissionDecisionReason, /選單沒有開/);
+  assert.match(denied.permissionDecisionReason, /選項「現在合併並部署」沒有 description/);
+  assert.deepEqual(c.questions(), []);
+  for (const bad of [{ ...MENU[0], header: "" }, { ...MENU[0], question: "要處理 9b1d7e4a 那筆嗎？" }]) {
+    const out = c.run("pre-tool-use", { tool_name: "AskUserQuestion", tool_use_id: "toolu_bad", tool_input: { questions: [MENU[1], bad] } }).out;
+    assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
+    assert.deepEqual(c.questions(), [], "the good entry beside a bad one is not filed either");
+  }
+  // The same menu with every description written opens and files.
+  assert.equal(c.run("pre-tool-use", menu()).out, null);
+  assert.equal(c.questions().length, 2);
+});
+
+test("statusContext：不是「狀況」的訊息回 null，「狀況」與「<線> 狀況」附上 task status 的範本", (t) => {
+  const c = commander(t);
+  for (const text of ["好", "現在狀況如何？請整理", "狀況很糟", "繼續", ""]) assert.equal(statusContext(c.root, text), null, text);
+  const whole = statusContext(c.root, "狀況");
+  assert.match(whole, /^（中控台自動附上，不是使用者的新指令）/);
+  assert.match(whole, /# 📍 狀況｜/);
+  assert.equal(statusContext(c.root, "不存在的線 狀況"), null, "task status fails on an unknown line, so nothing is attached");
+  assert.equal(c.run("user-prompt", { prompt: "好" }).out, null);
+  const prompted = c.run("user-prompt", { prompt: "狀況" }).out.hookSpecificOutput.additionalContext;
+  assert.match(prompted, /# 📍 狀況｜/);
 });

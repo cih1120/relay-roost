@@ -6,6 +6,7 @@ import { readTask } from "../skills/worktree-console/scripts/task-store.mjs";
 import { clip, conversation, gitStatus, realPrompt, textOf } from "./auto-handoff.mjs";
 import { backgroundItems } from "./handoff-background.mjs";
 import { ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
+import { openQuestionLines } from "../skills/worktree-console/scripts/task-handoff-doc.mjs";
 
 export const ROLLING_NAME = "handoff-rolling.md";
 const HANDOFF = /^handoff-v(\d+)(?:-.*)?\.md$/;
@@ -55,14 +56,16 @@ export function latestHandoff(folder) {
   return { file: rolling, kind: "rolling", at: rollingAt };
 }
 
+// Task notifications and console relays arrive as prompts or queued text too; they start with a tag or the relay mark.
+const typed = (text) => text && !text.startsWith("<") && !text.startsWith("（中控台");
 // What the owner last typed: a prompt, or text queued while the session was busy (recorded as a queue-operation, not a user entry).
 function lastWords(entries) {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i];
-    if (e.type === "queue-operation" && e.operation === "enqueue" && typeof e.content === "string" && e.content.trim()) return e.content.trim();
+    if (e.type === "queue-operation" && e.operation === "enqueue" && typeof e.content === "string" && typed(e.content.trim())) return e.content.trim();
     if (realPrompt(e) && !e.isMeta) {
       const text = textOf(e.message?.content).trim();
-      if (text && !text.startsWith("<") && !text.startsWith("（中控台")) return text;
+      if (typed(text)) return text;
     }
   }
   return null;
@@ -93,6 +96,10 @@ export function rollingNote({ entries, cwd, task, session, pane, transcript, now
     `## ${ownerName()} 最後一句原話`,
     "",
     words ? clip(words, 2000) : "（找不到）",
+    "",
+    `## 待 ${ownerName()}（照抄任務狀態的題目卡）`,
+    "",
+    ...(state ? openQuestionLines(state) : ["（讀不到任務狀態）"]),
     "",
     "## 還在跑的背景工作",
     "",

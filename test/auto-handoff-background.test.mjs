@@ -102,9 +102,21 @@ function rig(entries, { config = {}, env = {} } = {}) {
     for (let i = 0; i < 200 && !calls().some((c) => c[1] === "close"); i++) await new Promise((r) => setTimeout(r, 20));
     return { ask, res, closed: calls().some((c) => c[1] === "close") };
   };
-  return { run, handoff, event, state, hasState, calls, append, note };
+  return { run, handoff, event, state, hasState, calls, append, note, transcript };
 }
 
+// An Agent launched without run_in_background: only its result record says it went to the background.
+const asyncLaunch = (id) => assistant([{ type: "tool_use", id, name: "Agent", input: { description: "x", prompt: "p" } }], 400_000);
+const result = (id, toolUseResult) => ({ type: "user", uuid: `u${++uuid}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, toolUseResult });
+const launched = (id, agentId) => result(id, { isAsync: true, status: "async_launched", agentId });
+function subagentRecord(transcript, agentId, ageMinutes) {
+  const file = path.join(path.dirname(transcript), "t", "subagents", `agent-${agentId}.jsonl`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{}\n");
+  const at = new Date(Date.now() - ageMinutes * 60_000);
+  fs.utimesSync(file, at, at);
+  return file;
+}
 const base = (...mid) => [user("做事"), ...mid, reply()];
 const ON = { waitForBackground: true };
 
@@ -281,4 +293,75 @@ test("中控台的 watch.mjs 監看不算背景工作：只有它在跑時照常
   const other = assistant([{ type: "tool_use", id: "toolu_o", name: "Bash", input: { description: "別的", command: "node ./my/watch.mjs", run_in_background: true } }], 400_000);
   const unrelated = rig(base(other), { config: ON });
   assert.equal(unrelated.run().json, null, "another project's watch.mjs is still background work");
+});
+
+test("沒帶 run_in_background 的 Agent 以啟動結果的 isAsync 辨認為背景工作", () => {
+  const s = rig(base(asyncLaunch("toolu_a"), launched("toolu_a", "a1")), { config: ON });
+  assert.equal(backgroundRunning(s.transcript), 1);
+  assert.equal(s.run().json, null);
+  assert.equal(s.event().background, 1);
+  s.append(notification("toolu_a", "completed"));
+  assert.equal(backgroundRunning(s.transcript), 0);
+});
+
+test("前景 Agent（結果 status completed）不算背景工作", () => {
+  const s = rig(base(asyncLaunch("toolu_a"), result("toolu_a", { status: "completed", agentId: "a1" })), { config: ON });
+  assert.equal(backgroundRunning(s.transcript), 0);
+  assert.ok(s.run().json?.reason.includes("交棒說明"));
+});
+
+test("子代理紀錄檔 15 分鐘內有更新：延後不計次，超過上限次數的 Stop 仍延後", async () => {
+  const s = rig(base(asyncLaunch("toolu_a"), launched("toolu_a", "a1")), { config: { ...ON, waitForBackgroundMax: 1 } });
+  subagentRecord(s.transcript, "a1", 14);
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(s.run().json, null, `stop ${i}`);
+    assert.deepEqual([s.event().deferred, s.event().background, s.event().deferrals, s.event().liveAgents], ["background", 1, 0, 1]);
+  }
+  assert.equal(s.calls().length, 0);
+  s.append(notification("toolu_a", "completed"), reply());
+  const { closed } = await s.handoff();
+  assert.ok(closed);
+  assert.deepEqual([s.event().deferred, s.event().deferrals, s.event().liveAgents], [undefined, undefined, undefined]);
+});
+
+test("子代理紀錄檔超過 15 分鐘沒動或不存在：照原本計次，到上限放行", async () => {
+  for (const age of [16, null]) {
+    const s = rig(base(asyncLaunch("toolu_a"), launched("toolu_a", "a1")), { config: { ...ON, waitForBackgroundMax: 1 } });
+    if (age !== null) subagentRecord(s.transcript, "a1", age);
+    assert.equal(s.run().json, null);
+    assert.deepEqual([s.event().deferrals, s.event().liveAgents], [1, undefined]);
+    const { closed } = await s.handoff();
+    assert.ok(closed);
+    assert.equal(s.event().backgroundWait.proceeded, true);
+  }
+});
+
+test("交棒說明列出中斷的子代理紀錄檔路徑與重派提示", async () => {
+  const s = rig(base(asyncLaunch("toolu_a"), launched("toolu_a", "a1"), launch("Bash", "toolu_b")), { config: { ...ON, waitForBackgroundMax: 1 } });
+  const record = subagentRecord(s.transcript, "a1", 16);
+  assert.equal(s.run().json, null);
+  const { closed } = await s.handoff();
+  assert.ok(closed);
+  const note = fs.readFileSync(s.note, "utf8");
+  assert.ok(note.includes("## 交棒時仍在跑的背景工作\n\n這些工作隨舊分頁關閉而中斷，結果不會送到接手者；要結果就照紀錄裡的工作單重派。\n"), note);
+  assert.ok(note.includes(`- Agent：x（toolu_a；子代理紀錄 ${record}）`), note);
+  assert.ok(note.includes("- Bash：x（toolu_b）"), note);
+});
+
+test("沒有真的跑起來（啟動被拒）與自己停掉的背景工作不算還在跑；停止失敗的仍算", async () => {
+  const { backgroundItems } = await import("../hooks/handoff-background.mjs");
+  const launch = (id, name) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: { description: id, run_in_background: true } }] } });
+  const result = (id, content, { toolUseResult, ...block } = {}) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...block }] }, ...(toolUseResult ? { toolUseResult } : {}) });
+  const stop = (id, task) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "TaskStop", input: { task_id: task } }] } });
+  const file = path.join(tmp, "stopped-background.jsonl");
+  fs.writeFileSync(file, [
+    launch("refused", "Agent"), result("refused", "has no model", { is_error: true }),
+    launch("stopped", "Bash"), result("stopped", "Command running in background", { toolUseResult: { backgroundTaskId: "b1" } }),
+    stop("s1", "b1"), result("s1", "Successfully stopped task: b1"),
+    launch("agent-stopped", "Agent"), result("agent-stopped", "launched", { toolUseResult: { agentId: "a1" } }),
+    stop("s2", "a1"), result("s2", "Successfully stopped task: a1"),
+    launch("still", "Bash"), result("still", "Command running in background", { toolUseResult: { backgroundTaskId: "b2" } }),
+    stop("s3", "b2"), result("s3", "No task found", { is_error: true }),
+  ].map((entry) => JSON.stringify(entry)).join("\n"));
+  assert.deepEqual(backgroundItems(file).map((item) => item.label), ["still"]);
 });

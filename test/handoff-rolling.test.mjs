@@ -82,6 +82,15 @@ test("handoffFolder 選筆記資料夾；latestHandoff 取正式與滾動交接�
   assert.equal(latestHandoff(path.join(w.root, "registry")), null);
 });
 
+test("排隊送進來的背景任務通知不算 使用者 的原話", () => {
+  const entries = [
+    { type: "user", uuid: "u1", entrypoint: "cli", message: { role: "user", content: "照這樣改" } },
+    { type: "queue-operation", operation: "enqueue", content: "<task-notification>\n<task-id>b1</task-id>\n</task-notification>" },
+  ];
+  const text = rollingNote({ entries, cwd: os.tmpdir(), task: "/nonexistent", session: "s" });
+  assert.match(text, /## 使用者 最後一句原話\n\n照這樣改\n/);
+});
+
 test("rollingNote 讀不到任務狀態時照樣產出", () => {
   const text = rollingNote({ entries: [], cwd: os.tmpdir(), task: "/nonexistent", session: "s" });
   assert.match(text, /讀不到任務狀態/);

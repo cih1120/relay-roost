@@ -341,11 +341,11 @@ for (const host of HOSTS) {
 test("herdr：綁定任務的總指揮仍用自己釘的 --model opus[1m] --effort high，忽略說明裡的 Effort", async () => {
   const s = rig("herdr", { config: { effortFromNote: "low" }, bound: true });
   await s.handoff(NOTE_WITH("medium"));
-  assert.deepEqual(s.launchArgv(), ["-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"]);
+  assert.deepEqual(s.launchArgv(), ["-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}', "--permission-mode", "acceptEdits"]);
   assert.equal(s.event().effort, undefined, "總指揮的 effort 不來自說明");
   const pinned = rig("herdr", { config: { effortFromNote: "low", claudeArgs: ["--effort", "low"] }, bound: true });
   await pinned.handoff(NOTE_WITH("medium"));
-  assert.deepEqual(pinned.launchArgv(), ["--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--permission-mode", "acceptEdits"], "總指揮的 claudeArgs 照舊，後面釘的 high 為準");
+  assert.deepEqual(pinned.launchArgv(), ["--effort", "low", "-n", "交棒接手 v2", "--model", "opus[1m]", "--effort", "high", "--settings", '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000","AUTO_HANDOFF_OFF":"1"}}', "--permission-mode", "acceptEdits"], "總指揮的 claudeArgs 照舊，後面釘的 high 為準");
 });
 
 test("status 在設了 effortFromNote 時列出它，沒設時不列", () => {

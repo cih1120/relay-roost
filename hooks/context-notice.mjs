@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handoffHome, handoffLimit, interactive, measure, readConfig, readEntries, readJson, throwaway, truthy } from "./auto-handoff.mjs";
+import { handoffHome, handoffLimit, interactive, measure, readConfig, readEntries, readJson, rexCommander, throwaway, truthy } from "./auto-handoff.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const DEFAULT_BANDS = [30, 50, 70];
@@ -45,7 +45,7 @@ export function noticeText(m, handoffAt) {
 function postToolOrPrompt(event, input) {
   const session = input.session_id;
   if (!session || !input.transcript_path) return;
-  if (truthy(process.env.AUTO_HANDOFF_OFF) || throwaway(input.cwd)) return;
+  if (truthy(process.env.AUTO_HANDOFF_OFF) || throwaway(input.cwd) || rexCommander(session)) return;
   const notice = readNotice();
   if (!notice.enabled) return;
 

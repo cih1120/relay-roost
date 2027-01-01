@@ -6,7 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { makeTask, cli } from "./fixtures/task-cli.mjs";
+import { makeTask, cli, cardFlags } from "./fixtures/task-cli.mjs";
 import { bindTask } from "../skills/worktree-console/scripts/task-home.mjs";
 
 const hook = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "hooks", "outward-check.mjs");
@@ -72,7 +72,7 @@ test("Stop blocks once until the action is settled with an existing item", (t) =
   const transcriptPath = transcript(t, task.home);
   task.run("post-tool-use", push());
   // An unrelated panel write is not a settlement.
-  assert.equal(cli(task, ["question", "ask", "--text", "要不要接著部署"]).status, 0);
+  assert.equal(cli(task, ["question", "ask", "--text", "要不要接著部署", ...cardFlags(0)]).status, 0);
   const blocked = task.run("stop", { transcript_path: transcriptPath });
   assert.equal(blocked.out.decision, "block");
   assert.match(blocked.out.reason, new RegExp(hookId));

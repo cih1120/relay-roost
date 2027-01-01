@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Fork-only: questions a bound commander asks land in the task's 待回答 by themselves.
 // AskUserQuestion menus are filed and answered by the pre/post hooks, a reply that ends on a chat question
-// blocks the Stop once, and every prompt reminds the commander of the open questions. Off until `enable`.
+// blocks the Stop once, every prompt reminds the commander of the open questions, and a 「狀況」 prompt gets the printed
+// status view to paste. Menus are question cards (question-card.mjs); one that would not read alone is sent back. Off until `enable`.
+// Presence is not behind that switch: the owner's typed 「離座」／「回座」 flips it in any session, and while they are away every menu is
+// refused and every prompt carries the away rules.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,12 +14,12 @@ import { consoleRoleFor, quote } from "./console-handoff-role.mjs";
 import { taskIdentity } from "../skills/worktree-console/scripts/commander-scope.mjs";
 import { wordingWarnings } from "../skills/worktree-console/scripts/question-wording.mjs";
 import { displayWidth, graphemes } from "../skills/worktree-console/scripts/display-width.mjs";
-import { readPresence } from "../skills/worktree-console/scripts/presence.mjs";
 import { escapeRegExp, ownerName } from "../skills/worktree-console/scripts/owner-name.mjs";
+import { awayRules, comeBack, goAway, NOT_AUTHORIZATION, presenceTrigger, readPresence, sinceLabel } from "../skills/worktree-console/scripts/presence.mjs";
 import { DISPLAY_LIMITS } from "../skills/worktree-console/scripts/task-schema.mjs";
+import { MENU_HEADER_HINT, internalId, subjectProblem } from "../skills/worktree-console/scripts/question-card.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
-const TEXT_MAX = DISPLAY_LIMITS.questionText;
 const OPTION_MAX = DISPLAY_LIMITS.option;
 const REMIND_MAX = 5;
 const MENU_SOURCE = "AskUserQuestion: ";
@@ -25,12 +28,18 @@ const RECOMMENDED = /\s*[(（]\s*(?:recommended|建議|推薦)\s*[)）]\s*$/i;
 const configFile = () => path.join(handoffHome(), "config.json");
 const enabled = () => readJson(configFile(), {}).askPanel?.enabled === true;
 
-// The task state folder of a registered commander bound to a task, or null.
-export function askTarget(sessionId, env = process.env) {
-  if (!enabled() || !env.HERDR_PANE_ID) return null;
+// The task state folder of the registered commander bound in this herdr pane, or null.
+export function boundTask(sessionId, env = process.env) {
+  if (!env.HERDR_PANE_ID) return null;
   const role = consoleRoleFor({ handle: env.HERDR_PANE_ID, sessionId: sessionId || env.CLAUDE_CODE_SESSION_ID, env });
-  if (role.kind !== "bound") return null;
-  const root = taskIdentity(role.task, env);
+  return role.kind === "bound" ? taskIdentity(role.task, env) : null;
+}
+
+// The bound task and its questions while the panel switch is on, or null.
+export function askTarget(sessionId, env = process.env) {
+  if (!enabled()) return null;
+  const root = boundTask(sessionId, env);
+  if (!root) return null;
   const state = readJson(path.join(root, "task-state.json"), null);
   return Array.isArray(state?.questions) ? { root, questions: state.questions } : null;
 }
@@ -51,33 +60,46 @@ const lastSentence = (text) => oneLine(text).split(/(?<=[。！？!?])\s*/).filt
 const plainLabel = (label) => oneLine(label).replace(RECOMMENDED, "");
 const normal = (text) => String(text ?? "").normalize("NFC").replace(/[\p{P}\p{S}\s]/gu, "").toLowerCase();
 
-// What one AskUserQuestion entry files: the panel row is header + last sentence; the full wording goes to the source.
+// What one AskUserQuestion entry files: header is the card's subject, the question its text, each option's description what
+// choosing it does. The CLI keeps the whole wording; only option labels are clipped for the panel, their originals kept beside.
 export function menuQuestion(q) {
-  const header = oneLine(q?.header);
-  const last = lastSentence(q?.question);
-  const options = (Array.isArray(q?.options) ? q.options : []).map((o) => oneLine(o?.label)).filter(Boolean);
-  const recommended = options.find((o) => RECOMMENDED.test(o));
-  const text = header && last ? `${header}：${last}` : header || last;
+  const options = (Array.isArray(q?.options) ? q.options : []).filter((o) => oneLine(o?.label));
+  const recommended = options.find((o) => RECOMMENDED.test(oneLine(o.label)));
+  const labels = options.map((o) => plainLabel(o.label));
   return {
-    text: clip(text, TEXT_MAX),
-    options: options.map((o) => clip(plainLabel(o), OPTION_MAX)),
-    recommend: recommended === undefined ? null : clip(plainLabel(recommended), OPTION_MAX),
+    subject: oneLine(q?.header),
+    text: oneLine(q?.question),
+    options: labels.map((label) => clip(label, OPTION_MAX)),
+    consequences: options.map((o) => oneLine(o?.description)),
+    recommend: recommended === undefined ? null : clip(plainLabel(recommended.label), OPTION_MAX),
     source: `${MENU_SOURCE}${oneLine(q?.question)}`,
-    // The CLI clips these the same way and keeps the originals beside the panel copy.
-    full: { text, options: options.map(plainLabel), recommend: recommended === undefined ? null : plainLabel(recommended) },
+    full: { options: labels, recommend: recommended === undefined ? null : plainLabel(recommended.label) },
   };
 }
 
-// An open question the commander already filed for the same menu entry.
-// A menu question carries its full wording, so two of them are the same only when that wording is; their clipped texts can collide.
+/** Why a menu entry would not read as a card (question-card.mjs): no subject, an option without its consequence, an internal id. */
+export function menuProblems(q) {
+  const filed = menuQuestion(q);
+  const problems = [];
+  if (!filed.subject) problems.push(`「${clip(filed.text, 20)}」沒有 header：${MENU_HEADER_HINT}`);
+  const vague = subjectProblem(filed.subject, { menu: true });
+  if (vague) problems.push(vague);
+  filed.full.options.forEach((label, i) => { if (!filed.consequences[i]) problems.push(`選項「${label}」沒有 description：寫選了會怎樣`); });
+  for (const value of [filed.subject, filed.text, ...filed.full.options, ...filed.consequences]) {
+    const id = internalId(value);
+    if (id) problems.push(`「${clip(value, 20)}」有內部編號「${id}」：本人查不到，改寫成名稱`);
+  }
+  return problems;
+}
+
+// An open question the commander already filed for the same menu entry: the same wording, or one contains the other.
 export function sameOpen(questions, q, filed = menuQuestion(q)) {
   const full = normal(q?.question);
-  const short = normal(filed.text);
   return questions.find((x) => {
     if (x.status !== "open") return false;
     if (String(x.sourceRef ?? "").startsWith(MENU_SOURCE)) return normal(x.sourceRef) === normal(filed.source);
-    const t = normal(x.text);
-    return t === short || (t.length >= 6 && full.includes(t)) || (short.length >= 6 && t.includes(short)) || (!!full && normal(x.sourceRef).includes(full));
+    const t = normal(x.textFull ?? x.text);
+    return t === full || (t.length >= 6 && full.includes(t)) || (full.length >= 6 && t.includes(full)) || (!!full && normal(x.sourceRef).includes(full));
   }) ?? null;
 }
 
@@ -88,10 +110,10 @@ function runTask(root, args) {
 }
 
 function ask(root, id, filed) {
-  const full = filed.full ?? filed;
-  const args = ["question", "ask", "--id", id, "--text", full.text, "--source", filed.source];
-  for (const o of full.options) args.push("--option", o);
-  if (full.recommend !== null) args.push("--recommend", full.recommend);
+  // Values go as --flag=value: a description that starts with 「-」 would otherwise be read as a flag and the menu go unfiled.
+  const args = ["question", "ask", `--id=${id}`, "--menu", `--subject=${filed.subject}`, `--text=${filed.text}`, `--source=${filed.source}`];
+  filed.full.options.forEach((o, i) => args.push(`--option=${o}`, `--consequence=${filed.consequences[i]}`));
+  if (filed.full.recommend !== null) args.push(`--recommend=${filed.full.recommend}`);
   return runTask(root, args);
 }
 
@@ -127,12 +149,18 @@ export const unfinishedMenuIds = () => new Set(Object.values(readJson(menusFile(
 
 function preToolUse(input) {
   const presence = readPresence();
-  if (presence.offline && input.tool_name === "AskUserQuestion") {
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `${ownerName()} 離線（自 ${presence.since ?? "不明"}）：不開選單。照每題的建議做（推送、部署等對外動作仍等本人），並用 task question ask 登記題目與建議，本人回來再看。` } }));
+  if (presence.away && input.tool_name === "AskUserQuestion") {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `${ownerName()} 離座（自 ${sinceLabel(presence.since)}）：不開選單。照每題的建議做（推送、部署、合併、改設定仍等本人），並用 task question ask 登記題目卡與建議，本人回座後說「問我」再問。` } }));
     return;
   }
   const target = askTarget(input.session_id);
   if (!target || !input.tool_use_id) return;
+  // The menu is the card the owner reads; one that would not read alone is sent back before it opens, not filed half-written.
+  const problems = menuEntries(input).flatMap(menuProblems);
+  if (problems.length) {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `（中控台檢查）選單沒有開：${problems.join("；")}。補好再開同一個選單；題目句本身要寫出現況（日期、數字、票名）。` } }));
+    return;
+  }
   menuEntries(input).forEach((q, i) => {
     const id = menuId(input.tool_use_id, i);
     if (linkedId(input.tool_use_id, i) || target.questions.some((x) => x.id === id)) return;
@@ -181,17 +209,65 @@ export function reminderText(root, open, unfinished = new Set()) {
   return `（中控台自動提醒，不是使用者的新指令）任務待回答 ${open.length} 題：${list}${more}。如果這則訊息是在回答其中一題，先執行 \`node ${quote(CONSOLE_SCRIPT)} task question answer --dir ${quote(root)} --id <id> --answer '<本人的原話>'\`，再照答案做事；不是就忽略這則提醒。`;
 }
 
+// 「狀況」 or 「<線> 狀況」, typed or sent by the panel's button.
+const STATUS_ASK = /^(?:(\S+)\s+)?狀況\s*[。.!！?？]?$/;
+const PASTE_AS_IS = "整段原樣貼出（不改寫、不重排、不加編號，也不要再跑一次 task status），最後可加「**補充**」最多 3 行，只寫狀態裡沒有的（測試網址或 port、合併狀態、報告草稿）";
+function statusView(root, line) {
+  const run = spawnSync(process.execPath, [CONSOLE_SCRIPT, "task", "status", ...(line ? ["--line", line] : []), "--dir", root], { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" });
+  return run.status === 0 && run.stdout.trim() ? run.stdout.trim() : null;
+}
+/** 範本 A printed by the tool, handed to the commander to paste as is; null when it is not a 狀況 prompt or the view fails. */
+export function statusContext(root, prompt) {
+  const match = STATUS_ASK.exec(prompt);
+  if (!match) return null;
+  const view = statusView(root, match[1]);
+  if (!view) return null;
+  return `（中控台自動附上，不是使用者的新指令）${ownerName()} 要「狀況」：下面是 task status 剛印好的範本。回覆＝${PASTE_AS_IS}。\n\n${view}`;
+}
+
+/**
+ * The owner's typed 「離座」／「回座」: the switch is flipped here, before the model reads the message, and the model is told what to say.
+ * Back in a bound commander, the reply is the status view alone; questions filed while the owner was away wait for 「問我」.
+ */
+export function switchContext(kind, sessionId) {
+  const head = "（中控台自動附上，不是使用者的新指令）";
+  if (kind === "away") {
+    const presence = goAway();
+    return `${head}已記下 ${ownerName()} 離座（自 ${sinceLabel(presence.since)}）。回一行短句確認就好（例如「好，離座中：不問你、不報狀況，工作照跑」），接著照離座規則繼續手上的工作，沒有就結束這一輪。${NOT_AUTHORIZATION}`;
+  }
+  const was = readPresence();
+  comeBack();
+  const back = `${head}已記下 ${ownerName()} 回座${was.away ? `（離座自 ${sinceLabel(was.since)}）` : "（本來就在座）"}。`;
+  const root = boundTask(sessionId);
+  if (!root) return `${back}回一行短句確認就好。`;
+  const wait = "離座期間登記的題目留在待決：這則不逐題問、不開選單，本人說「問我」再照題目卡一次問一題。";
+  const view = statusView(root);
+  if (!view) return `${back}這則回覆只貼狀況：執行 \`node ${quote(CONSOLE_SCRIPT)} task status --dir ${quote(root)}\`，${PASTE_AS_IS}。${wait}`;
+  return `${back}這則回覆只貼下面 task status 剛印好的狀況範本：${PASTE_AS_IS}。${wait}\n\n${view}`;
+}
+
+const say = (context) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context.join("\n") } }));
+
+// Console prompts (「（中控台…」: keepalive, cache handoff, these reminders) carry nothing; other automated messages (「<…」: task
+// notifications, peers) carry only the away rules. Neither can flip presence, and a typed switch carries nothing else.
 function userPrompt(input) {
   const prompt = String(input.prompt ?? "").trim();
-  if (!prompt || prompt.startsWith("（中控台") || prompt.startsWith("<")) return;
+  if (!prompt || prompt.startsWith("（中控台")) return;
+  const presence = readPresence();
+  if (prompt.startsWith("<")) {
+    if (presence.away) say([awayRules(presence)]);
+    return;
+  }
+  const flip = presenceTrigger(prompt);
+  if (flip) return say([switchContext(flip, input.session_id)]);
   const target = askTarget(input.session_id);
   const open = target?.questions.filter((q) => q.status === "open") ?? [];
-  const presence = readPresence();
   const context = [];
-  if (presence.offline) context.push(`（中控台自動提醒）${ownerName()} 目前標記離線（自 ${presence.since ?? "不明"}）。如果這則訊息是本人送的，先執行 \`node ${quote(CONSOLE_SCRIPT)} owner online\` 再回覆；是 worker 或自動訊息就維持離線。`);
+  const status = target && statusContext(target.root, prompt);
+  if (status) context.push(status);
+  if (presence.away) context.push(awayRules(presence));
   if (open.length) context.push(reminderText(target.root, open, unfinishedMenuIds()));
-  if (!context.length) return;
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context.join("\n") } }));
+  if (context.length) say(context);
 }
 
 function proseLines(text) {
@@ -243,11 +319,11 @@ export function chatQuestions(text) {
   return found;
 }
 
-// A question restated in a later turn is already in the panel; only the short text can be compared.
+// A question restated in a later turn is already in the panel.
 const alreadyOpen = (questions, asked) => {
   const a = normal(asked);
   return questions.some((x) => {
-    const t = normal(x.text);
+    const t = normal(x.textFull ?? x.text);
     return x.status === "open" && ((t.length >= 6 && a.includes(t)) || (a.length >= 6 && t.includes(a)));
   });
 };
@@ -289,7 +365,7 @@ function lastAssistantText(entries) {
 }
 
 export function stopReason(root) {
-  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 ${ownerName()}，但任務待回答沒有登記這題，面板看不到。如果真的要本人回答：用本人看得懂的白話短句（最多 28 格，約 14 個中文字）執行 \`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --text '<短題目>' --source '<完整問題>'\`（有選項加 --option，建議加 --recommend），然後直接結束這一輪，不用重問。如果這題其實已經在待回答裡，或那不是要本人回答的問題，直接結束這一輪，不要再登記。`;
+  return `（中控台自動檢查，不是使用者的新指令）你這輪最後在問 ${ownerName()}，但任務待回答沒有登記這題，面板看不到。如果真的要本人回答：照題目卡寫完整再登記，\`node ${quote(CONSOLE_SCRIPT)} task question ask --dir ${quote(root)} --subject '<問題本身>' --text '<完整題目>' --situation '<現況>' --option '<選項>' --consequence '<選了會怎樣>'（每個選項各一組） --recommend '<建議選項>' --if-unanswered '<不回答的話你會怎麼做>' --source '<本人的原話或報告路徑>'\`，然後直接結束這一輪，不用重問。如果這題其實已經在待回答裡，或那不是要本人回答的問題，直接結束這一輪，不要再登記。`;
 }
 
 function stop(input) {
