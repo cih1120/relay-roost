@@ -16,6 +16,9 @@ worktree-console 的核心設計與構想皆出自 [Chris Kang](https://github.c
 - **待辦時間軸**：以類似 git 線圖的方式列出交給總指揮的待辦，區分大待辦與小待辦，並以狀態圖示標示進度。
 - **狀態圖示**：工作中固定顯示 ✳；待回答、待授權及事件提示依既有規則動畫。
 - **配色與樣式**：調整為符合我終端機環境的配色與視覺風格。
+- **題目卡與固定的狀況範本**：要你決定的事寫齊現況、每個選項的後果與不回答會怎樣；「狀況」由指令印出，不由模型改寫。
+- **離座／回座**：你不在時工作照跑、不開選單，題目先登記，回來再一題一題問。
+- **Rex 分頁裡的總指揮**：總指揮可以住在 Rex，worker 留在 herdr。
 
 這些改動以獨立的小模組為原則，避免改動原專案的預設行為。
 
@@ -72,6 +75,9 @@ In my workflow, one commander session coordinates several worker sessions for on
 - **A todo timeline**: todos handed to the commander, drawn like a git graph, split into large and small items, with status icons showing progress.
 - **Status icons**: the working glyph ✳ stays static; waiting, authorization and event cues keep their existing animation rules.
 - **Colors and styling**: a palette and visual style that match my terminal setup.
+- **Question cards and a fixed status view**: a question states the situation, what each option leads to and what happens without an answer; a script prints the status, not the model.
+- **Away and back**: work goes on while you are away, no menus open, and questions wait on the task until you return.
+- **A commander in a Rex tab**, with its workers in herdr.
 
 These changes are intended as small, separate modules that avoid changing upstream defaults.
 
