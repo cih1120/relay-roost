@@ -452,6 +452,9 @@ function commanderLine(c: Commander): string {
   return c.pingBlocked || (c.pingUntil ? `快取 ${c.pingUntil} 到期` : '快取到期時間不明')
 }
 
+// The widest status a press leaves behind (› 已送出「狀況」 15:01).
+const STATUS_MIN = 22
+
 let todoActionKeys: string[] = []
 async function commanderPress($: EngineInterface, args: string[]) {
   if (commanderSending) return
@@ -1364,9 +1367,12 @@ export const register: Register = on => {
       const chipWidth = (label: string) => width(label) + padOf(label)[0] + padOf(label)[1] + cap * 2
       const nextLabel = '開下一任'
       const rowWidth = (list: string[]) => list.reduce((sum, label) => sum + chipWidth(label), 0) + list.length - 1
-      // 開下一任 is the one a narrow pane drops; the 照推薦 slot is always reserved, so the others stay put when a recommendation shows up or goes.
+      const label = `本視窗${c.pin ? ' ⌖' : ''}`
+      // 開下一任 goes first: in a narrow pane, and in a one-row strip where it would leave the status under STATUS_MIN cells.
+      // The 照推薦 slot is always reserved, so the others stay put when a recommendation shows up or goes.
       const full = [handoffLabel, nextLabel, '狀況', '繼續', '照推薦']
-      const showNext = rowWidth(full) <= cols
+      const beside = cols >= 80 ? width(label) + 2 + STATUS_MIN + 2 : 0
+      const showNext = cols >= 46 && rowWidth(full) + beside <= cols
       const labels = showNext ? full : full.filter(label => label !== nextLabel)
       const buttonsWidth = rowWidth(labels)
       const button = (key: string, label: string, disabled: boolean, args: string[]) => {
@@ -1397,17 +1403,16 @@ export const register: Register = on => {
         </Box>
         )
       }
-      const label = `本視窗${c.pin ? ' ⌖' : ''}`
       const room = Math.max(0, cols - width(label) - 2 - (cols >= 80 ? buttonsWidth + 2 : 0))
       const raw = commanderLine(c)
       let line = raw
-      if (width(raw) > room && c.handoff && ['confirmed', 'uncertain'].includes(c.handoff.state)) {
+      if (width(raw) > room && c.handoff && raw.includes(c.handoff.path)) {
         const prefix = raw.slice(0, raw.indexOf(c.handoff.path))
-        const suffix = `…/${c.handoff.path.split('/').at(-1)}`
-        line = cut(prefix, Math.max(0, room - width(suffix))) + suffix
+        const file = `/${c.handoff.path.split('/').at(-1)}`
+        line = cut(`${prefix}…`, Math.max(0, room - width(file))) + file
       } else line = cut(raw, room)
       const color = raw.startsWith('!') ? BOARD_THEME.error : raw.startsWith('?') ? BOARD_THEME.blocked : raw.startsWith('✓') ? BOARD_THEME.busy : raw.includes('handoff 撰寫中') || raw.startsWith('› 已送出 Ping') ? BOARD_THEME.self : BOARD_THEME.text2
-      if (raw.startsWith('! 失敗：') && width(raw) > room) {
+      if (raw.startsWith('! ') && width(raw) > room) {
         const version = `${commanderVersion(c)}:${commanderFailure}`
         if (version !== commanderToastVersion) {
           commanderToastVersion = version
@@ -1646,6 +1651,7 @@ export const register: Register = on => {
           {quiet('sep1', ' · ')}
           {rowLabel('legend', 'l 圖例', BOARD_THEME.text3, false, () => toggle('legend'))}
           {!!staleNote && <Text key="stale" color={BOARD_THEME.blocked} wrap="truncate-end">{cut(` · ${staleNote}`, Math.max(0, cols - width('d 密集 · l 圖例')))}</Text>}
+          {!!focus.quota && <Text key="quota" color={BOARD_THEME.blocked} wrap="truncate-end">{cut(` · ${focus.quota}`, Math.max(0, cols - width('d 密集 · l 圖例') - (staleNote ? width(` · ${staleNote}`) : 0)))}</Text>}
         </Box>
         <Box key="task-keys-2" flexDirection="row" height={1} width={cols}>{second}</Box>
       </Box>

@@ -856,7 +856,7 @@ test('總指揮列有狀況與繼續，照推薦只在有建議時出現，三�
   await ui.press({ key: 'commander:recommend' })
   expect(w.calls.filter(args => args[0] === 'commander-recommend')).toEqual([['commander-recommend', '--id', 'q-deploy']])
   expect((await ui.find({ key: 'commander-status' }))!.text).toContain('已照推薦回答')
-  w.focus.commander = commander({ sayBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作', recommend: { id: 'q-deploy', answer: '現在部署' } })
+  w.focus.commander = commander({ sayBlocked: '這輪結束後可操作', handoffBlocked: '這輪結束後可操作', nextBlocked: '這輪結束後可操作', recommend: { id: 'q-deploy', answer: '現在部署' } })
   await clock.advance(POLL_MS)
   expect(await keys()).toEqual(['commander:recommend'])
   await ui.unmount()
@@ -866,22 +866,41 @@ test('開下一任：按下走 commander-next，狀態列依開啟中／已開�
   const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander() }))
   const clock = await start($, on, w)
   await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  let ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
   expect((await ui.find({ key: 'commander:next' }))!.props.label).toBe('開下一任')
   await ui.press({ key: 'commander:next' })
   expect(w.calls.filter(args => args[0] === 'commander-next')).toEqual([['commander-next']])
-  const status = async () => (await ui.find({ key: 'commander-status' }))!.text
+  // At 80 columns the status shares its row with the buttons and is cut; 120 shows it whole.
+  const cutStatus = async () => (await ui.find({ key: 'commander-status' }))!.text
+  const status = async () => {
+    await ui.unmount()
+    const wide = await $.ui.mount({ ...pane(120), surface: 'terminal' })
+    const text = (await wide.find({ key: 'commander-status' }))!.text
+    await wide.unmount()
+    ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+    return text
+  }
   const at = Date.now()
   w.focus.commander = commander({ nextBlocked: '下一任開啟中', next: { state: 'opening', at, handoff: '/notes/handoff-rolling.md' }, lastAction: { kind: 'next', at, ok: true, reason: null } })
   await clock.advance(POLL_MS)
   expect(await status()).toContain('下一任開啟中（讀 handoff-rolling.md）')
+  expect(await cutStatus()).toContain('› 下一任開啟中')
   expect(await ui.find({ key: 'commander:next' })).toBeFalsy()
   w.focus.commander = commander({ nextBlocked: '已開下一任', next: { state: 'opened', at, pane: 'w1:p9', name: '任務｜總指揮 v9' }, lastAction: { kind: 'next', at, ok: true, reason: null } })
   await clock.advance(POLL_MS)
   expect(await status()).toContain('✓ 已開下一任 任務｜總指揮 v9（w1:p9）')
+  expect(await cutStatus()).toContain('✓ 已開下一任')
+  // A handoff written earlier keeps its path in the payload; the cut status must not end in that file's name.
+  w.focus.commander = { ...w.focus.commander, handoff: { state: 'confirmed', path: '/notes/handoff-v1.md', sentAt: at } }
+  await clock.advance(POLL_MS)
+  expect(await cutStatus()).toMatch(/^✓ 已開下一任 .*…$/)
+  expect(await ui.find({ key: 'commander:next' })).toBeFalsy()
   w.focus.commander = commander({ next: { state: 'failed', at, reason: '開新分頁：no-pane' }, lastAction: { kind: 'next', at, ok: true, reason: null } })
   await clock.advance(POLL_MS)
   expect(await status()).toContain('! 開下一任失敗：開新分頁：no-pane')
+  expect(await cutStatus()).toContain('! 開下一任失敗：')
+  await clock.advance(POLL_MS)
+  expect(w.toasts.filter(text => text.includes('開下一任失敗'))).toEqual(['開下一任失敗：開新分頁：no-pane'])
   expect((await ui.find({ key: 'commander:next' }))!.props.label).toBe('開下一任')
   await ui.unmount()
   const narrow = await $.ui.mount({ ...pane(36), surface: 'terminal' })
@@ -891,15 +910,40 @@ test('開下一任：按下走 commander-next，狀態列依開啟中／已開�
   await narrow.unmount()
 })
 
+test('開下一任：沒有任務看板的 session 分頁，80 欄同一列放不下狀態時先收起，更寬才出現', async ($, on) => {
+  const w = world(focusOf('perm', [], { commander: commander() }))
+  await start($, on, w)
+  for (const [cols, shown] of [[80, false], [100, true]] as const) {
+    const ui = await $.ui.mount({ ...pane(cols), surface: 'terminal' })
+    expect(!!(await ui.find({ key: 'commander:next' }))).toBe(shown)
+    expect((await ui.find({ key: 'commander-status' }))!.text).toBe('快取 15:01 到期')
+    await ui.unmount()
+  }
+})
+
 test('5 小時額度緊時控制列多一行提示，沒有就不顯示', async ($, on) => {
   const w = world(focusOf('perm', [], { taskBoard: taskBoard(), commander: commander(), quota: '5 小時額度已用 91%：暫停開新 worker' }))
   const clock = await start($, on, w)
   await openPane($)
-  const ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  let ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  // A bound task draws its own key row in place of the session tabs' control row; both carry the line.
+  expect((await ui.find({ key: 'task-keys-1' }))!.text).toContain('5 小時額度已用 91%：暫停開新 worker')
+  await ui.unmount()
+  ui = await $.ui.mount({ ...pane(46), surface: 'terminal' })
+  expect((await ui.find({ key: 'task-keys-1' }))!.text).toContain('5 小時額度已用 91%')
+  expect(cardWidth((await ui.find({ key: 'task-keys-1' }))!.text)).toBeLessThanOrEqual(46)
+  await ui.unmount()
+  ui = await $.ui.mount({ ...pane(80), surface: 'terminal' })
+  const board = w.focus.taskBoard
+  delete w.focus.taskBoard
+  await clock.advance(POLL_MS)
   expect((await ui.find({ key: 'panel-controls' }))!.text).toContain('5 小時額度已用 91%：暫停開新 worker')
   delete (w.focus as { quota?: string }).quota
   await clock.advance(POLL_MS)
   expect((await ui.find({ key: 'panel-controls' }))!.text).not.toContain('5 小時額度')
+  w.focus.taskBoard = board
+  await clock.advance(POLL_MS)
+  expect((await ui.find({ key: 'task-keys-1' }))!.text).not.toContain('5 小時額度')
   await ui.unmount()
 })
 
@@ -954,7 +998,7 @@ test('總指揮實心按鈕在 36、46、80 格同寬占位，窄版移除半格
     expect((await ui.find({ key: 'commander-box:handoff' }))?.props.width).toBe(handoff?.props.width)
     expect((await ui.find({ key: 'commander:handoff' }))?.props.hotkey).toBeUndefined()
     expect((await ui.find({ key: 'commander:handoff' }))?.props.label).toBe('寫交接文件')
-    expect((await ui.find({ key: 'commander-buttons' }))?.props.width).toBe(cols < 46 ? 27 : 35)
+    expect((await ui.find({ key: 'commander-buttons' }))?.props.width).toBe(cols < 46 ? 27 : 46)
     expect((await ui.find({ key: 'commander-buttons' }))?.text.includes('▐')).toBe(cols >= 46)
     expect((await ui.find({ key: 'commander-fill:handoff' }))?.props.backgroundColor).toBe(BOARD_THEME.button)
     w.focus.commander = commander({ handoffBlocked: '這輪結束後可操作' })
@@ -1050,6 +1094,7 @@ test('新權威 handoff 確認清除按鈕舊失敗', async ($, on) => {
   await clock.advance(POLL_MS)
   const confirmed = (await ui.find({ key: 'commander-status' }))!.text
   expect(confirmed).toContain('✓ handoff')
+  expect(confirmed).not.toContain('……')
   expect(confirmed.endsWith('…/handoff-v1.md')).toBe(true)
   expect(confirmed).not.toContain('失敗')
   expect(await ui.find({ key: 'commander:handoff' })).toBeDefined()
@@ -2872,7 +2917,7 @@ test('固定列 46 欄：兩行本視窗與按鈕、兩行鍵位；沒有 worker
   expect((await ui.find({ key: 'task-window' }))!.props.height).toBe(40 - 5 - (1 + 2 + 2))
   const all = (await texts(ui)).join('\n')
   expect(all).not.toContain('本任務：總指揮')
-  expect((await texts(ui)).filter(value => value === '▌')).toHaveLength(4)
+  expect((await texts(ui)).filter(value => value === '▌')).toHaveLength(5)
   await hotkey(ui, 'g')
   expect(await rowText(ui, 'task-keys-2')).toBe('t 工作線 · Enter 展開／收合')
   await ui.unmount()
