@@ -72,7 +72,7 @@ A notes folder (the folder whose README has a `state: <task folder>` line) may h
 
 ## Away and back
 
-Type 「離座」 (or `away`) as a whole message in any Claude Code tab before you leave, and 「回座」 (or `back`) when you return; the panel has the same switch, and `console.mjs owner away|back|status` does it from a shell. One switch covers every task.
+Type 「離座」 as a whole message in any Claude Code tab before you leave, and 「回座」 when you return (in a commander bound to a task, `away` and `back` work too; elsewhere they are ordinary text); the panel has the same switch, and `console.mjs owner away|back|status` does it from a shell. One switch covers every task.
 
 - While you are away, work goes on: workers, keep-warm and automatic handoffs run as usual. No session opens a menu; questions are filed on the task with a recommendation, and routine worker reports reach the commander in batches (`WATCH_AWAY_DIGEST_MS`, 10 minutes by default; urgent ones at once).
 - When you are back, a bound commander answers with the status view only, and asks the filed questions one at a time once you say 「問我」.

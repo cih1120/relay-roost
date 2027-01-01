@@ -115,6 +115,16 @@ test("選完記下所選選項（去掉建議標記），自由輸入照存", (t
   assert.deepEqual(c.questions().map((q) => [q.status, q.answer]), [["answered", "現在合併並部署"], ["answered", "先留著，下週再說"]]);
 });
 
+test("以「-」開頭的選單答案照樣記下", (t) => {
+  const c = commander(t);
+  c.run("pre-tool-use", menu());
+  c.run("post-tool-use", menu({ [MENU[0].question]: "- keep both", [MENU[1].question]: "--不要" }));
+  assert.deepEqual(c.questions().map((q) => q.answer), ["- keep both", "--不要"]);
+  const late = commander(t);
+  late.run("post-tool-use", menu({ [MENU[0].question]: "- keep both" }));
+  assert.equal(late.questions()[0].answer, "- keep both");
+});
+
 test("多選的答案以「、」串起，每個都去掉建議標記、略過空值", (t) => {
   const c = commander(t);
   c.run("post-tool-use", menu({ [MENU[0].question]: ["現在合併並部署（建議）", "", "先不要"] }));
@@ -323,8 +333,8 @@ test("自動訊息：中控台訊息什麼都不附，通知與 peer 訊息只�
 
 const presence = (c) => JSON.parse(fs.readFileSync(path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json"), "utf8"));
 
-test("擁有者打「離座」（或 away）就記下離座，hook 叫模型回一行；任何 session 都可以，askPanel 關著也一樣", (t) => {
-  for (const [word, opts] of [["離座", {}], [" away ", { registered: false, bound: false, enabled: false }], ["Away。", {}]]) {
+test("擁有者打「離座」（任何 session）或 away（綁定任務的總指揮）就記下離座，hook 叫模型回一行；askPanel 關著也一樣", (t) => {
+  for (const [word, opts] of [["離座", {}], ["離座", { registered: false, bound: false, enabled: false }], [" away ", { enabled: false }], ["Away。", {}]]) {
     const c = commander(t, opts);
     const text = c.run("user-prompt", { prompt: word }).out.hookSpecificOutput.additionalContext;
     assert.match(text, /^（中控台自動附上，不是使用者的新指令）已記下 使用者 離座（自 \d\d-\d\d \d\d:\d\d）。回一行短句確認就好/, word);
@@ -332,6 +342,16 @@ test("擁有者打「離座」（或 away）就記下離座，hook 叫模型回�
     assert.equal(presence(c).away, true, word);
     assert.ok(Number.isFinite(Date.parse(presence(c).since)));
   }
+});
+
+test("沒綁任務的 session 裡，單獨的 away、back 是一般訊息", (t) => {
+  const c = commander(t, { registered: false, bound: false, enabled: false });
+  const file = path.join(c.env.WORKTREE_CONSOLE_HOME, "presence.json");
+  assert.equal(c.run("user-prompt", { prompt: "away" }).out, null);
+  assert.equal(fs.existsSync(file), false);
+  fs.writeFileSync(file, JSON.stringify({ away: true }));
+  assert.match(c.run("user-prompt", { prompt: "back" }).out.hookSpecificOutput.additionalContext, /使用者 離座中/);
+  assert.equal(presence(c).away, true);
 });
 
 test("自動訊息與只是提到這個字的訊息不切開關", (t) => {
@@ -361,7 +381,7 @@ test("擁有者打「回座」：綁定任務的總指揮只貼 task status 範�
   assert.match(unswitched.run("user-prompt", { prompt: "回座" }).out.hookSpecificOutput.additionalContext, /# 📍 狀況｜/, "the status view does not depend on askPanel");
   const worker = commander(t, { registered: false, bound: false, enabled: false });
   fs.writeFileSync(path.join(worker.env.WORKTREE_CONSOLE_HOME, "presence.json"), JSON.stringify({ away: true }));
-  const ack = worker.run("user-prompt", { prompt: "back" }).out.hookSpecificOutput.additionalContext;
+  const ack = worker.run("user-prompt", { prompt: "回座" }).out.hookSpecificOutput.additionalContext;
   assert.match(ack, /已記下 使用者 回座.*回一行短句確認就好/);
   assert.doesNotMatch(ack, /task status/);
   assert.equal(presence(worker).away, false);

@@ -91,7 +91,7 @@ are English.
 
 ## Presence (fork)
 
-- 離座：`presence.mjs` 共用資料目錄（`state-dirs.mjs` 的 `dataHome`）下的 `presence.json`（`away`；舊檔的 `offline: true` 讀成離座，檔案遺失或損壞視為在座）。開關只有三個入口：擁有者打的整則訊息「離座／回座／away／back」（`presenceTrigger`，ask-panel 的 UserPromptSubmit 在模型讀到前就切，任何 session、不看 askPanel 開關）、面板控制列的「離座／回座」鈕（`owner away|back --json`）、`console.mjs owner away|back`（`offline`／`online` 是舊名）。「（中控台」開頭的訊息什麼都不附，「<」開頭的自動訊息只附離座規則，兩者都不切；`sendText`（`send`／`reply`）拒送開關字。`back` 也清除不交接。
+- 離座：`presence.mjs` 共用資料目錄（`state-dirs.mjs` 的 `dataHome`）下的 `presence.json`（`away`；舊檔的 `offline: true` 讀成離座，檔案遺失或損壞視為在座）。開關只有三個入口：擁有者打的整則訊息「離座／回座／away／back」（`presenceTrigger`，ask-panel 的 UserPromptSubmit 在模型讀到前就切，不看 askPanel 開關；「離座／回座」任何 session，「away／back」只有綁定任務的總指揮，別處是一般訊息）、面板控制列的「離座／回座」鈕（`owner away|back --json`）、`console.mjs owner away|back`（`offline`／`online` 是舊名）。「（中控台」開頭的訊息什麼都不附，「<」開頭的自動訊息只附離座規則，兩者都不切；`sendText`（`send`／`reply`）拒送開關字。`back` 也清除不交接。
 - 離座時工作照跑：自動交棒照常開接班對話、續命與快取交棒照常；只有 `noHandoff`（`--no-handoff`、`owner no-handoff on`）讓自動交棒只寫說明、watcher 不送快取交棒（續命保留），手動交棒照常。離座對所有 session 拒絕 AskUserQuestion，不登記選單；每則非中控台訊息附 `awayRules` 一行；takeover 收據的第一則只貼接手那段。回座時綁定任務的總指揮（`boundTask`，不看 askPanel）拿到 `task status` 範本只貼它，題目等本人說「問我」；總指揮面板按「回座」再送 `commander-say --text back`（停下時才送，否則只提示）。
 - 離座不是授權：推送、部署、合併、改設定仍等本人明確點頭。測試在 `test/presence.test.mjs`、`test/ask-panel.test.mjs`、`test/auto-handoff.test.mjs`、`test/worktree-console-keepalive.test.mjs`、`test/task-digest.test.mjs`、`test/takeover.test.mjs`、`test/commander-actions.test.mjs`、`test/worktree-console-herdr.test.mjs`（send 拒送）與面板 mod 測試。
 

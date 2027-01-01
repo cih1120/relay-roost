@@ -192,14 +192,14 @@ function postToolUse(input) {
     const id = menuId(input.tool_use_id, i);
     const filedId = linkedId(input.tool_use_id, i) ?? (target.questions.some((x) => x.id === id) ? id : null);
     if (filedId) {
-      if (target.questions.find((x) => x.id === filedId)?.status === "open") runTask(target.root, ["question", "answer", "--id", filedId, "--answer", answer]);
+      if (target.questions.find((x) => x.id === filedId)?.status === "open") runTask(target.root, ["question", "answer", "--id", filedId, `--answer=${answer}`]);
       return;
     }
     const same = sameOpen(target.questions, q);
     const to = same ? same.id : ask(target.root, id, menuQuestion(q)) ? id : null;
     if (!to) return;
     link(input.tool_use_id, i, to);
-    runTask(target.root, ["question", "answer", "--id", to, "--answer", answer]);
+    runTask(target.root, ["question", "answer", "--id", to, `--answer=${answer}`]);
   });
 }
 
@@ -226,7 +226,7 @@ export function statusContext(root, prompt) {
 }
 
 /**
- * The owner's typed 「離座」／「回座」: the switch is flipped here, before the model reads the message, and the model is told what to say.
+ * The owner's typed 「離座」／「回座」 (or away／back): the switch is flipped here, before the model reads the message, and the model is told what to say.
  * Back in a bound commander, the reply is the status view alone; questions filed while the owner was away wait for 「問我」.
  */
 export function switchContext(kind, sessionId) {
@@ -258,7 +258,9 @@ function userPrompt(input) {
     if (presence.away) say([awayRules(presence)]);
     return;
   }
-  const flip = presenceTrigger(prompt);
+  // 離座／回座 work anywhere; a bare away or back is a switch only in a bound commander, elsewhere it is an ordinary message.
+  const word = presenceTrigger(prompt);
+  const flip = word && (!/^[a-z]/i.test(prompt) || boundTask(input.session_id)) ? word : null;
   if (flip) return say([switchContext(flip, input.session_id)]);
   const target = askTarget(input.session_id);
   const open = target?.questions.filter((q) => q.status === "open") ?? [];
