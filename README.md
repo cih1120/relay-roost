@@ -61,7 +61,7 @@ Requirements:
 
 - [herdr](https://github.com/herdrdev/herdr) or [Orca](https://github.com/stablyai/orca). The console runs inside one of their tabs; a commander can also live in a Rex tab.
 - macOS or Linux, with [Node.js](https://nodejs.org/) 22.18 or later.
-- Claude Code. The focus band and side panel need a build with mods (plugin function hooks).
+- Claude Code 2.1.333 or later. On older versions the focus band and side panel do not load.
 - Optional: Linear access through Orca (`orca linear …`) for ticket kickoff.
 
 In Claude Code:

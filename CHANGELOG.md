@@ -2,10 +2,11 @@
 
 ## 3.0.0
 
-從 2.2.0 升級有十一處行為不同，先看這段。
+從 2.2.0 升級有十二處要注意，先看這段。
 
 ### 升級前要知道
 
+- 要 Claude Code 2.1.333 以上；更舊的版本載不起橫條與側邊面板。
 - 題目要寫齊才收：`task question ask` 缺 `--subject`、`--situation`、每個選項的 `--consequence` 或 `--if-unanswered` 會被拒絕，並印出要補哪個。舊題目照常顯示。
 - 出自你的決定要寫由誰去做：`task decision record` 的出處是擁有者時，`--item`、`--sequence`、`--no-work "<理由>"` 三選一，沒寫就不寫入。
 - 離座時工作照跑：`owner offline` 現在等於 `owner away`，不再停止自動交棒。要連接班對話都停，加 `--no-handoff`。
